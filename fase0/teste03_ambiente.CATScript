@@ -1,0 +1,23 @@
+' teste03_ambiente.CATScript - versao do CATIA e documentos abertos
+' So le. Nao altera nada.
+' Uso: abrir antes, pelo SmarTeam, a montagem 3D de um PN qualquer; depois rodar no CATIA.
+Sub CATMain()
+    Dim t, i, d, sh, fso, arq, caminho
+    t = "TESTE 0.3 - Ambiente CATIA - " & Now & vbCrLf
+    On Error Resume Next
+    t = t & "Versao: V" & CATIA.SystemConfiguration.Version & " R" & CATIA.SystemConfiguration.Release & " SP" & CATIA.SystemConfiguration.ServicePack & vbCrLf
+    t = t & "Documento ativo: " & CATIA.ActiveDocument.Name & " (" & TypeName(CATIA.ActiveDocument) & ")" & vbCrLf
+    t = t & "Documentos abertos: " & CATIA.Documents.Count & vbCrLf
+    For i = 1 To CATIA.Documents.Count
+        Set d = CATIA.Documents.Item(i)
+        t = t & i & ") " & d.Name & " | " & d.FullName & vbCrLf
+    Next
+    On Error GoTo 0
+    Set sh = CreateObject("WScript.Shell")
+    caminho = sh.SpecialFolders("MyDocuments") & "\teste03_resultado.txt"
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set arq = fso.CreateTextFile(caminho, True)
+    arq.Write t
+    arq.Close
+    MsgBox t & vbCrLf & "Salvo em: " & caminho
+End Sub

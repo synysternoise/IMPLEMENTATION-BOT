@@ -1,0 +1,6 @@
+*.vbs        text eol=crlf
+*.CATScript  text eol=crlf
+*.bas        text eol=crlf
+*.cls        text eol=crlf
+*.frm        text eol=crlf
+*.catvba     binary
