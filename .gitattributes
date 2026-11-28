@@ -3,4 +3,5 @@
 *.bas        text eol=crlf
 *.cls        text eol=crlf
 *.frm        text eol=crlf
+*.txt        text eol=crlf
 *.catvba     binary

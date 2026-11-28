@@ -1,0 +1,29 @@
+# Copie este arquivo para C:\CicloPN\config.txt e ajuste.
+# Linhas com # sao comentarios. Formato: CHAVE=valor
+
+# SIMULADO = casa, sem servidor. REAL = SmarTeam de verdade (depois da Fase 0).
+MODO=SIMULADO
+
+# Pasta do vault simulado (por seguranca, precisa ter sim_vault no nome)
+SIM_VAULT=C:\CicloPN\sim_vault
+
+# Esquema de revisao: primeira revisao e letras que a empresa pula
+SIM_REV_INICIAL=A
+SIM_REV_PULAR=IO
+
+# 1 = libera operacoes de admin (descartar documento ja com check-in)
+SIM_ADMIN=0
+
+# 1 = ao liberar uma revisao, a anterior vira Obsoleta
+SIM_OBSOLETAR_ANTERIOR=1
+
+# Forca falha numa operacao para testar o rollback.
+# Opcoes: Pesquisar, AcharDesenho, Abrir, SaveAs, NewRelease, CheckIn, Descartar
+SIM_FALHAR_EM=
+
+# 1 = nao mostra MsgBox no fim (para rodar sem ninguem olhando)
+SEM_MSGBOX=0
+
+# Cenario usado pela macro SimCriarCenario
+CENARIO_PN=PN1000
+CENARIO_REV=A
