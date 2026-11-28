@@ -1,0 +1,235 @@
+"""Ciclo completo (Fases 3 a 8) de ponta a ponta, com SmarTeam simulado e CATIA falso."""
+from pathlib import Path
+
+from ciclopn.catia import falso
+from ciclopn.catia.base import posicao_confere
+from ciclopn.catia.falso import CatiaFalso
+from ciclopn.ciclo import Ciclo
+from ciclopn.modelos import REIDENTIFICACAO, REVISAO, PedidoMudanca, Posicao
+from ciclopn.smarteam_sim import somente_leitura
+
+from .apoio import POS_A, POS_B, BaseTeste
+
+REID = PedidoMudanca("PN1000", "PN2000", REIDENTIFICACAO)
+REV = PedidoMudanca("PN1000", "PN1000", REVISAO)
+
+
+class FalhaNoCheckInDe(object):
+    """Envolve o simulador e faz o check-in de um tipo/PN falhar (ex.: so o do 2D)."""
+
+    def __init__(self, sim, tipo):
+        self.sim, self.tipo = sim, tipo
+
+    def __getattr__(self, nome):
+        return getattr(self.sim, nome)
+
+    def check_in(self, doc, link3d=None, componentes=None):
+        if doc.tipo == self.tipo and not doc.componentes:
+            from ciclopn.erros import ErroSmarTeam
+            raise ErroSmarTeam("check_in: falha simulada no {}".format(self.tipo))
+        return self.sim.check_in(doc, link3d=link3d, componentes=componentes)
+
+
+class TesteCicloReidentificacao(BaseTeste):
+    def setUp(self):
+        super().setUp()
+        self.doc3d, self.doc2d, self.docm = self.cenario_completo()
+        self.catia = CatiaFalso()
+
+    def rodar(self, pedido=REID, catia=None, st=None, ensaio=False):
+        return Ciclo(self.config, st or self.sim, catia or self.catia).executar(pedido, ensaio=ensaio)
+
+    def test_caminho_feliz_completo(self):
+        r = self.rodar()
+        self.assertTrue(r.sucesso, r.erro)
+        # 3D novo: PN novo, Part Number trocado dentro do arquivo, check-in feito
+        self.assertEqual((r.novo3d.pn, r.novo3d.rev, r.novo3d.estado), ("PN2000", "A", "Checked-in"))
+        self.assertEqual(falso.ler(self.sim.caminho(r.novo3d))["part_number"], "PN2000")
+        self.assertTrue(somente_leitura(self.sim.caminho(r.novo3d)))
+        # Montagem: rev B, aponta para o 3D novo, posicoes preservadas, outro componente intocado
+        m = r.montagens[0]
+        self.assertEqual((m.pn, m.rev, m.estado), ("M500", "B", "Checked-in"))
+        self.assertEqual(m.componentes, [r.novo3d.id])
+        comps = falso.ler(self.sim.caminho(m))["componentes"]
+        self.assertEqual([c["part_number"] for c in comps], ["PN2000", "PN2000", "PARAFUSO"])
+        self.assertEqual(comps[0]["posicao"], POS_A)
+        self.assertEqual(comps[1]["posicao"], POS_B)
+        self.assertEqual(Path(comps[0]["arquivo"]), self.sim.caminho(r.novo3d))
+        # 2D novo: PN novo, todas as vistas no 3D novo, link no catalogo
+        self.assertEqual((r.novo2d.pn, r.novo2d.estado, r.novo2d.link3d), ("PN2000", "Checked-in", r.novo3d.id))
+        vistas = falso.ler(self.sim.caminho(r.novo2d))["vistas"]
+        self.assertTrue(all(Path(v["link"]) == self.sim.caminho(r.novo3d) for v in vistas))
+        # Originais Liberados intocados
+        self.assertEqual(self.sim.estado(self.doc3d.id), "Liberado")
+        self.assertEqual(falso.ler(self.sim.caminho(self.doc3d))["part_number"], "PN1000")
+        self.assertEqual(self.catia.abertos, [])
+
+    def test_ensaio_nao_altera_nada(self):
+        antes = len(self.sim.listar())
+        r = self.rodar(ensaio=True)
+        self.assertTrue(r.sucesso)
+        self.assertEqual(len(self.sim.listar()), antes)
+
+    def test_posicao_perdida_na_troca_e_restaurada(self):
+        r = self.rodar(catia=CatiaFalso(perder_posicao=True))
+        self.assertTrue(r.sucesso, r.erro)
+        comps = falso.ler(self.sim.caminho(r.montagens[0]))["componentes"]
+        self.assertEqual(comps[0]["posicao"], POS_A)
+        self.assertTrue(any("restaurada" in p for p in r.passos))
+
+    def test_pn_novo_que_ja_existe_para_antes_de_criar_qualquer_coisa(self):
+        self.sim.registrar(self.arquivo_ficticio("x.CATPart"), "PN2000", "A", "3D", "Liberado")
+        antes = len(self.sim.listar())
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertIn("ja existe", r.erro)
+        self.assertEqual(len(self.sim.listar()), antes)
+
+    def test_revisao_em_andamento_bloqueia(self):
+        self.sim.new_release(self.doc3d)
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertIn("revisao em andamento", r.erro)
+
+    def test_cotas_perdidas_param_e_desfazem_tudo(self):
+        r = self.rodar(catia=CatiaFalso(perder_cotas=True))
+        self.assertFalse(r.sucesso)
+        self.assertIn("cotas", r.erro)
+        self._nada_sobrou()
+
+    def test_macro_existente_e_chamada_com_o_desenho_aberto(self):
+        self.config.definir("MACRO_BIBLIOTECA", r"C:\Macros")
+        self.config.definir("MACRO_PROGRAMA", "Carimbo.CATScript")
+        r = self.rodar()
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual(self.catia.macros_executadas[0]["programa"], "Carimbo.CATScript")
+
+    def test_falha_na_macro_desfaz_tudo(self):
+        self.config.definir("MACRO_BIBLIOTECA", r"C:\Macros")
+        r = self.rodar(catia=CatiaFalso(falhar_macro=True))
+        self.assertFalse(r.sucesso)
+        self._nada_sobrou()
+
+    def test_rollback_em_cada_etapa_do_smarteam(self):
+        for operacao in ("pesquisar", "achar_desenho", "onde_usado", "save_as", "new_release"):
+            with self.subTest(operacao=operacao):
+                self.config.definir("SIM_FALHAR_EM", operacao)
+                r = self.rodar()
+                self.assertFalse(r.sucesso)
+                self.assertIn("falha forcada", r.erro)
+                self.config.definir("SIM_FALHAR_EM", "")
+                self._nada_sobrou()
+
+    def test_rollback_em_cada_etapa_do_catia(self):
+        for metodo in ("abrir", "definir_part_number", "salvar", "substituir_componente", "religar_desenho"):
+            with self.subTest(metodo=metodo):
+                catia = CatiaFalso(falhar_em=metodo)
+                r = self.rodar(catia=catia)
+                self.assertFalse(r.sucesso)
+                self._nada_sobrou()
+                self.assertEqual(catia.abertos, [], "documento ficou aberto no CATIA")
+
+    def test_falha_no_primeiro_check_in_nao_deixa_nada(self):
+        self.config.definir("SIM_FALHAR_EM", "check_in")
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertEqual(r.acoes_manuais, [])
+        self._nada_sobrou()
+
+    def test_falha_no_check_in_do_2d_vira_acao_manual_para_o_que_ja_subiu(self):
+        r = self.rodar(st=FalhaNoCheckInDe(self.sim, "2D"))
+        self.assertFalse(r.sucesso)
+        self.assertTrue(any("3D PN2000" in a for a in r.acoes_manuais), r.acoes_manuais)
+        self.assertTrue(any("M500" in a for a in r.acoes_manuais), r.acoes_manuais)
+        # o 2D novo, que nao subiu, foi descartado
+        self.assertFalse(self.sim.existe_pn("PN2000", "2D"))
+
+    def test_montagens_desligadas_no_config(self):
+        self.config.definir("CICLO_MONTAGENS_REID", "0")
+        r = self.rodar()
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual(r.montagens, [])
+        self.assertEqual(self.sim.estado(self.docm.id), "Liberado")
+
+    def test_pn_dentro_de_submontagem_para_com_mensagem_clara(self):
+        caminho_m = self.sim.caminho(self.docm)
+        caminho_m.chmod(0o666)
+        falso.criar_montagem(caminho_m, "M500", [
+            {"instancia": "SUB.1", "arquivo": "sub", "part_number": "SUB", "posicao": POS_A,
+             "componentes": [{"instancia": "PN1000.1", "part_number": "PN1000", "posicao": POS_A}]}])
+        caminho_m.chmod(0o444)
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertIn("submontagem", r.erro)
+        self._nada_sobrou()
+
+    def test_sem_desenho_bloqueia_por_padrao_e_segue_se_configurado(self):
+        self.config.definir("SIM_ADMIN", "1")
+        self.sim.descartar  # noqa: B018 (so para deixar claro que o 2D vai sumir abaixo)
+        caminho = self.sim.caminho(self.doc2d)
+        # tira o 2D do catalogo para simular PN sem desenho
+        docs = [d for d in self.sim.listar() if d.id != self.doc2d.id]
+        self.sim._salvar(max(d.id for d in docs) + 10, docs)
+        caminho.chmod(0o666)
+        caminho.unlink()
+        self.config.definir("SIM_ADMIN", "0")
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.config.definir("CICLO_EXIGE_DESENHO", "0")
+        r = self.rodar()
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertIsNone(r.novo2d)
+
+    def _nada_sobrou(self):
+        """Depois de um rollback: nenhum documento novo e os originais Liberados."""
+        docs = self.sim.listar()
+        self.assertEqual([d.descricao() for d in docs if d.estado != "Liberado"], [])
+        self.assertFalse(self.sim.existe_pn("PN2000", "3D"))
+        self.assertEqual(self.sim.estado(self.doc3d.id), "Liberado")
+        nomes = sorted(p.name for p in self.sim.pasta_arquivos.iterdir())
+        self.assertEqual(nomes, ["M500_A.CATProduct", "PN1000_A.CATDrawing", "PN1000_A.CATPart"])
+
+
+class TesteCicloRevisao(BaseTeste):
+    def setUp(self):
+        super().setUp()
+        self.doc3d, self.doc2d, self.docm = self.cenario_completo()
+
+    def test_revisao_gera_rev_b_do_3d_e_do_2d(self):
+        r = Ciclo(self.config, self.sim, CatiaFalso()).executar(REV)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual((r.novo3d.pn, r.novo3d.rev), ("PN1000", "B"))
+        self.assertEqual((r.novo2d.rev, r.novo2d.link3d), ("B", r.novo3d.id))
+        vistas = falso.ler(self.sim.caminho(r.novo2d))["vistas"]
+        self.assertTrue(all(Path(v["link"]) == self.sim.caminho(r.novo3d) for v in vistas))
+        # Part Number nao muda na revisao
+        self.assertEqual(falso.ler(self.sim.caminho(r.novo3d))["part_number"], "PN1000")
+        # Montagens nao sao mexidas na revisao por padrao
+        self.assertEqual(r.montagens, [])
+
+    def test_revisao_com_montagens_ligadas(self):
+        self.config.definir("CICLO_MONTAGENS_REV", "1")
+        r = Ciclo(self.config, self.sim, CatiaFalso()).executar(REV)
+        self.assertTrue(r.sucesso, r.erro)
+        comps = falso.ler(self.sim.caminho(r.montagens[0]))["componentes"]
+        self.assertEqual(Path(comps[0]["arquivo"]), self.sim.caminho(r.novo3d))
+        self.assertEqual(comps[1]["posicao"], POS_B)
+
+
+class TestePosicao(BaseTeste):
+    def test_tolerancia(self):
+        a = Posicao(list(POS_A))
+        b = Posicao([v + 0.0005 for v in POS_A])
+        c = Posicao([v + 0.01 for v in POS_A])
+        self.assertTrue(posicao_confere(a, b, 0.001))
+        self.assertFalse(posicao_confere(a, c, 0.001))
+
+
+class TesteEnsaioSemCatia(BaseTeste):
+    def test_ensaio_roda_sem_catia_e_execucao_real_exige_catia(self):
+        self.cenario_completo()
+        self.assertTrue(Ciclo(self.config, self.sim, None).executar(REID, ensaio=True).sucesso)
+        r = Ciclo(self.config, self.sim, None).executar(REID)
+        self.assertFalse(r.sucesso)
+        self.assertIn("CATIA nao conectado", r.erro)
+        self.assertFalse(self.sim.existe_pn("PN2000", "3D"))

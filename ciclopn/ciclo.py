@@ -1,0 +1,242 @@
+"""Fases 3 a 8 - O ciclo completo de troca de PN, com rollback.
+
+Ordem:
+  1. Validar tudo antes de criar qualquer coisa (PN Liberado, desenho, revisao em andamento,
+     PN novo livre, montagens que usam o PN).
+  2. 3D: Save As (reidentificacao) ou New Release (revisao); na reidentificacao, troca o
+     Part Number dentro do arquivo.
+  3. Montagens que usam o PN (se ligado no config): New Release, troca do componente com a
+     posicao garantida.
+  4. 2D: Save As ou New Release, religar as vistas ao 3D novo, conferir cotas, rodar a macro
+     existente.
+  5. Check-ins, so no fim, na ordem 3D -> montagens -> 2D. Enquanto nada subiu, o rollback
+     consegue desfazer tudo sozinho.
+Rollback: fecha o que estiver aberto sem salvar e descarta, do ultimo para o primeiro, o que
+foi criado. O que ja tiver check-in e o SmarTeam nao deixar descartar vira "acao manual".
+Modo ensaio: so valida e mostra o plano, nao cria nada.
+"""
+import logging
+from dataclasses import dataclass, field
+from typing import Any, List, Optional
+
+from .catia.base import Catia
+from .config import Config
+from .erros import ErroCicloPN, ErroSmarTeam
+from .modelos import REIDENTIFICACAO, TIPO_2D, TIPO_3D, Documento, PedidoMudanca
+from .smarteam import SmarTeam
+
+log = logging.getLogger("ciclopn.ciclo")
+
+
+@dataclass
+class ResultadoCiclo:
+    sucesso: bool
+    pedido: PedidoMudanca
+    ensaio: bool = False
+    erro: str = ""
+    passos: List[str] = field(default_factory=list)
+    acoes_manuais: List[str] = field(default_factory=list)
+    novo3d: Optional[Documento] = None
+    novo2d: Optional[Documento] = None
+    montagens: List[Documento] = field(default_factory=list)
+
+    def resumo(self) -> str:
+        if self.ensaio:
+            return "ENSAIO OK - nada foi alterado ({})".format(self.pedido.descricao())
+        if self.sucesso:
+            return "SUCESSO - {}".format(self.pedido.descricao())
+        texto = "FALHOU - {} | {}".format(self.pedido.descricao(), self.erro)
+        if self.acoes_manuais:
+            texto += " | ACOES MANUAIS: " + "; ".join(self.acoes_manuais)
+        return texto
+
+
+class Ciclo:
+    def __init__(self, config: Config, smarteam: SmarTeam, catia: Optional[Catia]):
+        self.config = config
+        self.st = smarteam
+        self.catia = catia
+        self._criados: List[Documento] = []        # na ordem em que foram criados
+        self._com_checkin: List[int] = []          # IDs que ja subiram
+        self._abertos: List[Any] = []
+        self._resultado: Optional[ResultadoCiclo] = None
+
+    # ------------------------------------------------------------ entrada
+
+    def executar(self, pedido: PedidoMudanca, ensaio: bool = False) -> ResultadoCiclo:
+        self._criados, self._com_checkin, self._abertos = [], [], []
+        self._resultado = ResultadoCiclo(sucesso=False, pedido=pedido, ensaio=ensaio)
+        log.info("CICLO | inicio | %s%s", pedido.descricao(), " | ENSAIO" if ensaio else "")
+        try:
+            plano = self._validar(pedido)
+            if ensaio:
+                self._resultado.sucesso = True
+                log.info("CICLO | ensaio concluido, nada foi alterado")
+                return self._resultado
+            if self.catia is None:
+                raise ErroCicloPN("CATIA nao conectado: so o modo ensaio roda sem CATIA")
+            self._executar_plano(pedido, plano)
+            self._resultado.sucesso = True
+            log.info("CICLO | %s", self._resultado.resumo())
+        except Exception as e:   # qualquer falha (inclusive do COM) precisa acionar o rollback
+            self._resultado.erro = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
+            log.error("CICLO | falhou: %s", self._resultado.erro)
+            self._rollback()
+            log.error("CICLO | %s", self._resultado.resumo())
+        return self._resultado
+
+    # ------------------------------------------------------------ 1. validacao
+
+    def _validar(self, pedido: PedidoMudanca) -> dict:
+        doc3d = self.st.pesquisar(pedido.pn_antigo, TIPO_3D)
+        self._passo("3D Liberado encontrado: {}".format(doc3d.descricao()))
+
+        doc2d = None
+        try:
+            doc2d = self.st.achar_desenho(doc3d)
+            self._passo("2D Liberado encontrado: {}".format(doc2d.descricao()))
+        except ErroSmarTeam:
+            if self.config.get_bool("CICLO_EXIGE_DESENHO", True):
+                raise
+            self._passo("sem desenho Liberado (CICLO_EXIGE_DESENHO=0, segue sem 2D)")
+
+        for tipo in (TIPO_3D, TIPO_2D):
+            if self.st.revisao_em_andamento(pedido.pn_antigo, tipo):
+                raise ErroCicloPN("{} ({}) ja tem revisao em andamento; termine ou cancele antes".format(
+                    pedido.pn_antigo, tipo))
+        if pedido.tipo == REIDENTIFICACAO:
+            for tipo in (TIPO_3D, TIPO_2D):
+                if self.st.existe_pn(pedido.pn_novo, tipo):
+                    raise ErroCicloPN("PN novo {} ({}) ja existe no SmarTeam".format(pedido.pn_novo, tipo))
+
+        montagens: List[Documento] = []
+        chave = "CICLO_MONTAGENS_REID" if pedido.tipo == REIDENTIFICACAO else "CICLO_MONTAGENS_REV"
+        if self.config.get_bool(chave, pedido.tipo == REIDENTIFICACAO):
+            montagens = self.st.onde_usado(doc3d)
+            for m in montagens:
+                if self.st.revisao_em_andamento(m.pn, TIPO_3D):
+                    raise ErroCicloPN("montagem {} ja tem revisao em andamento".format(m.pn))
+            self._passo("montagens que usam o PN: {}".format(", ".join(m.pn for m in montagens) or "nenhuma"))
+        else:
+            self._passo("montagens nao serao atualizadas ({}=0)".format(chave))
+
+        return {"doc3d": doc3d, "doc2d": doc2d, "montagens": montagens}
+
+    # ------------------------------------------------------------ 2 a 5. execucao
+
+    def _executar_plano(self, pedido: PedidoMudanca, plano: dict) -> None:
+        doc3d: Documento = plano["doc3d"]
+        doc2d: Optional[Documento] = plano["doc2d"]
+        reid = pedido.tipo == REIDENTIFICACAO
+
+        # 2. 3D
+        novo3d = self.st.save_as(doc3d, pedido.pn_novo) if reid else self.st.new_release(doc3d)
+        self._criado(novo3d, "3D")
+        if reid:
+            documento = self._abrir(self.st.caminho(novo3d))
+            self.catia.definir_part_number(documento, pedido.pn_novo)
+            self.catia.salvar(documento)
+            self._fechar(documento)
+            self._passo("Part Number do 3D novo trocado para {}".format(pedido.pn_novo))
+
+        # 3. Montagens
+        tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
+        novas_montagens = []
+        for m in plano["montagens"]:
+            nova_m = self.st.new_release(m)
+            self._criado(nova_m, "montagem")
+            documento = self._abrir(self.st.caminho(nova_m))
+            trocas = self.catia.substituir_componente(documento, pedido.pn_antigo, self.st.caminho(novo3d),
+                                                      tolerancia)
+            self.catia.salvar(documento)
+            self._fechar(documento)
+            for t in trocas:
+                self._passo("montagem {}: {} trocado, posicao {} (diferenca {:.6f})".format(
+                    nova_m.pn, t.instancia, "restaurada" if t.restaurada else "mantida",
+                    t.posicao_antes.diferenca(t.posicao_depois)))
+            componentes = [c for c in nova_m.componentes if c != doc3d.id] + [novo3d.id]
+            novas_montagens.append((nova_m, componentes))
+
+        # 4. 2D
+        novo2d = None
+        if doc2d is not None:
+            novo2d = self.st.save_as(doc2d, pedido.pn_novo) if reid else self.st.new_release(doc2d)
+            self._criado(novo2d, "2D")
+            desenho = self._abrir(self.st.caminho(novo2d))
+            r = self.catia.religar_desenho(desenho, self.st.caminho(doc3d), self.st.caminho(novo3d))
+            self._passo("2D: {} de {} vista(s) religadas, cotas {} -> {}".format(
+                r.vistas_religadas, r.vistas_total, r.cotas_antes, r.cotas_depois))
+            if r.vistas_ainda_no_antigo:
+                raise ErroCicloPN("vistas ainda apontando para o 3D antigo: {}".format(
+                    ", ".join(r.vistas_ainda_no_antigo)))
+            if r.cotas_depois != r.cotas_antes and not self.config.get_bool("DESENHO_ACEITA_COTAS_DIFERENTES"):
+                raise ErroCicloPN("quantidade de cotas mudou de {} para {} ao religar o desenho".format(
+                    r.cotas_antes, r.cotas_depois))
+            self._rodar_macro()
+            self.catia.salvar(desenho)
+            self._fechar(desenho)
+
+        # 5. Check-ins, so no fim
+        novo3d = self._checkin(novo3d)
+        montagens_finais = [self._checkin(nova_m, componentes=componentes) for nova_m, componentes in novas_montagens]
+        if novo2d is not None:
+            novo2d = self._checkin(novo2d, link3d=novo3d.id)
+
+        self._resultado.novo3d = novo3d
+        self._resultado.novo2d = novo2d
+        self._resultado.montagens = montagens_finais
+
+    def _rodar_macro(self) -> None:
+        biblioteca = self.config.get("MACRO_BIBLIOTECA", "")
+        if not biblioteca:
+            self._passo("macro existente: nao configurada (MACRO_BIBLIOTECA vazio), pulando")
+            return
+        self.catia.executar_macro(biblioteca, self.config.get("MACRO_TIPO", "catscript"),
+                                  self.config.get("MACRO_PROGRAMA", ""), self.config.get("MACRO_FUNCAO", "CATMain"),
+                                  [])
+        self._passo("macro existente executada: {}".format(self.config.get("MACRO_PROGRAMA", biblioteca)))
+
+    # ------------------------------------------------------------ rollback
+
+    def _rollback(self) -> None:
+        log.warning("ROLLBACK | inicio")
+        for documento in list(self._abertos):
+            if self.catia is not None:
+                self.catia.fechar(documento)
+        self._abertos = []
+        for doc in reversed(self._criados):
+            try:
+                self.st.descartar(doc)
+                log.warning("ROLLBACK | descartado %s", doc.descricao())
+            except Exception as e:
+                acao = "descartar {} {} rev {} no SmarTeam (com o admin): {}".format(doc.tipo, doc.pn, doc.rev, e)
+                self._resultado.acoes_manuais.append(acao)
+                log.error("ROLLBACK | ACAO MANUAL: %s", acao)
+        log.warning("ROLLBACK | fim")
+
+    # ------------------------------------------------------------ apoio
+
+    def _criado(self, doc: Documento, papel: str) -> None:
+        self._criados.append(doc)
+        self._passo("{} criado: {}".format(papel, doc.descricao()))
+
+    def _checkin(self, doc: Documento, link3d: Optional[int] = None,
+                 componentes: Optional[List[int]] = None) -> Documento:
+        atualizado = self.st.check_in(doc, link3d=link3d, componentes=componentes)
+        self._com_checkin.append(doc.id)
+        self._passo("check-in: {}".format(atualizado.descricao()))
+        return atualizado
+
+    def _abrir(self, caminho) -> Any:
+        documento = self.catia.abrir(caminho)
+        self._abertos.append(documento)
+        return documento
+
+    def _fechar(self, documento: Any) -> None:
+        self.catia.fechar(documento)
+        if documento in self._abertos:
+            self._abertos.remove(documento)
+
+    def _passo(self, texto: str) -> None:
+        self._resultado.passos.append(texto)
+        log.info("CICLO | %s", texto)

@@ -1,0 +1,48 @@
+# Copie este arquivo para C:\CicloPN\config.txt e ajuste.
+# Linhas com # sao comentarios. Formato: CHAVE=valor
+
+# ---------------- Modo
+# SIMULADO = SmarTeam simulado (casa). REAL = SmarTeam de verdade (so depois da Fase 0).
+MODO=SIMULADO
+
+# ---------------- SmarTeam simulado
+SIM_VAULT=C:\CicloPN\sim_vault
+SIM_REV_INICIAL=A
+SIM_REV_PULAR=IO
+# 1 = permite descartar documento ja com check-in (operacao de admin)
+SIM_ADMIN=0
+# 1 = ao liberar uma revisao, a anterior vira Obsoleta
+SIM_OBSOLETAR_ANTERIOR=1
+# Forca falha numa operacao para testar o rollback:
+# pesquisar, achar_desenho, onde_usado, save_as, new_release, check_in, descartar
+SIM_FALHAR_EM=
+
+# ---------------- SmarTeam real (Fase 0 confirma)
+# SMARTEAM_PROGID=SmApplic.SmApplication
+
+# ---------------- CRF (Fase 2). Varias opcoes separadas por |
+CRF_ROTULO_PN_ANTIGO=PN ANTIGO|PN ATUAL|PART NUMBER ANTIGO|PART NUMBER ATUAL|PN DE
+CRF_ROTULO_PN_NOVO=PN NOVO|NOVO PN|PART NUMBER NOVO|PN PARA
+CRF_ROTULO_TIPO=TIPO DE MUDANCA|TIPO DE ALTERACAO|TIPO DA MUDANCA|TIPO DA ALTERACAO|TIPO
+CRF_VALOR_REID=REIDENTIFICACAO|REIDENTIFICAR|REID
+CRF_VALOR_REV=REVISAO|REVISAR|NEW RELEASE|REV
+# Planilha especifica do Excel (vazio = todas)
+CRF_ABA=
+
+# ---------------- Ciclo (Fases 3 a 8)
+# 1 = para se o PN nao tiver desenho Liberado
+CICLO_EXIGE_DESENHO=1
+# Atualizar as montagens que usam o PN (nova revisao da montagem com o componente trocado)
+CICLO_MONTAGENS_REID=1
+CICLO_MONTAGENS_REV=0
+# Diferenca maxima aceita na matriz de posicao depois da troca de componente
+POSICAO_TOLERANCIA=0.001
+# 1 = aceita que a quantidade de cotas do desenho mude ao religar (padrao: para com erro)
+DESENHO_ACEITA_COTAS_DIFERENTES=0
+
+# ---------------- Macro existente da empresa (Fase 7). Vazio = nao roda macro.
+# MACRO_TIPO: catscript (biblioteca = pasta, programa = arquivo) ou catvba (biblioteca = .catvba, programa = modulo)
+MACRO_BIBLIOTECA=
+MACRO_TIPO=catscript
+MACRO_PROGRAMA=
+MACRO_FUNCAO=CATMain

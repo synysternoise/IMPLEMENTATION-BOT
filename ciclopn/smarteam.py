@@ -1,0 +1,66 @@
+"""Fachada do SmarTeam.
+
+O resto do codigo so conversa com a classe SmarTeam. A funcao criar_smarteam escolhe,
+pelo config, entre o simulador (MODO=SIMULADO) e o SmarTeam real (MODO=REAL).
+Toda operacao recusada levanta ErroSmarTeam com a explicacao; nada falha em silencio.
+"""
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import List, Optional
+
+from .config import Config
+from .erros import ErroCicloPN
+from .modelos import Documento
+
+
+class SmarTeam(ABC):
+    @abstractmethod
+    def pesquisar(self, pn: str, tipo: str) -> Documento:
+        """Revisao Liberada mais recente do PN."""
+
+    @abstractmethod
+    def achar_desenho(self, doc3d: Documento) -> Documento:
+        """Desenho Liberado mais recente ligado ao 3D."""
+
+    @abstractmethod
+    def onde_usado(self, doc3d: Documento) -> List[Documento]:
+        """Montagens Liberadas (revisao mais recente) que usam este 3D."""
+
+    @abstractmethod
+    def revisao_em_andamento(self, pn: str, tipo: str) -> bool:
+        """True se ja existe revisao do PN ainda nao liberada."""
+
+    @abstractmethod
+    def existe_pn(self, pn: str, tipo: str) -> bool:
+        """True se o PN ja existe, em qualquer revisao e estado."""
+
+    @abstractmethod
+    def caminho(self, doc: Documento) -> Path:
+        """Arquivo do documento no disco, pronto para o CATIA abrir."""
+
+    @abstractmethod
+    def save_as(self, doc: Documento, novo_pn: str) -> Documento:
+        """Reidentificacao: copia com PN novo, nasce no estado Novo."""
+
+    @abstractmethod
+    def new_release(self, doc: Documento) -> Documento:
+        """Revisao: revisao seguinte do mesmo PN, a partir de um Liberado."""
+
+    @abstractmethod
+    def check_in(self, doc: Documento, link3d: Optional[int] = None,
+                 componentes: Optional[List[int]] = None) -> Documento:
+        """Sobe o documento. Desenho: link3d = ID do 3D. Montagem: componentes = IDs usados."""
+
+    @abstractmethod
+    def descartar(self, doc: Documento) -> None:
+        """Descarta o que foi criado e ainda nao subiu (freio de emergencia do rollback)."""
+
+
+def criar_smarteam(config: Config) -> SmarTeam:
+    if config.modo == "SIMULADO":
+        from .smarteam_sim import SmarTeamSimulado
+        return SmarTeamSimulado(config)
+    if config.modo == "REAL":
+        from .smarteam_real import SmarTeamReal
+        return SmarTeamReal(config)
+    raise ErroCicloPN("MODO invalido no config: {} (use SIMULADO ou REAL)".format(config.modo))

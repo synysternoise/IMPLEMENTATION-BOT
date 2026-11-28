@@ -1,7 +1,14 @@
+* text=auto
+*.py         text eol=lf
+*.md         text eol=lf
+*.txt        text eol=crlf
+*.bat        text eol=crlf
 *.vbs        text eol=crlf
 *.CATScript  text eol=crlf
-*.bas        text eol=crlf
-*.cls        text eol=crlf
-*.frm        text eol=crlf
-*.txt        text eol=crlf
 *.catvba     binary
+*.CATPart    binary
+*.CATProduct binary
+*.CATDrawing binary
+*.xlsx       binary
+*.docx       binary
+*.pdf        binary

@@ -1,16 +1,16 @@
-# Projeto: Ciclo de PN — CATIA V5 + SmarTeam
+# Projeto: Ciclo de PN — CATIA V5 + SmarTeam (Python)
 
 Este arquivo dá o contexto para cada sessão do Claude Code neste repositório. Leia antes de agir.
 
 ## O que é
 
-Macro VBA no CATIA V5 que faz sozinha o ciclo de troca de PN:
+Automação em Python (pywin32) do ciclo de troca de PN:
 CRF → pesquisa no SmarTeam → 3D Liberado → Save As (reidentificação) ou New Release (revisão) →
-substituir o PN e garantir a posição → check-in do 3D → 2D Liberado → Save As ou New Release →
-trocar o link do 2D → macro existente da empresa → check-in do 2D.
+troca do Part Number → montagens que usam o PN (posição garantida) → 2D Liberado → Save As ou
+New Release → religar vistas → macro existente da empresa → check-ins (3D, montagens, 2D).
 
 - 3D e 2D partem **Liberados**: não há check-out no início.
-- A liberação (Release) fica com o fluxo de aprovação, fora da macro.
+- A liberação (Release) fica com o fluxo de aprovação, fora da automação.
 - O usuário fala português. Responda em português, direto e sem jargão desnecessário.
 
 Plano completo, painel de fases, decisões e diário de bordo:
@@ -19,56 +19,51 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 
 ## Onde estamos
 
-- Fase 0 (descoberta no PC do trabalho): testes prontos em `fase0/`, ainda não rodados.
-- Fase 1 (fundação e simulador do SmarTeam): código em `fase1/`, **nunca compilado ainda**.
-  Primeiro objetivo desta sessão: montar o projeto VBA no PC de casa e chegar a 29/29 no `TesteSimulador`.
-- PC de casa: CATIA real (versão a confirmar), SmarTeam **simulado**. PC do trabalho: CATIA V5 R32 (a confirmar) e SmarTeam real.
+- Todas as fases têm código. Lógica testada com SmarTeam simulado e CATIA falso (`tests/`).
+- **Nunca rodou no CATIA real.** Primeira tarefa no PC de casa:
+  1. `python -m unittest discover -s tests -t .` (tudo OK)
+  2. `python -m ciclopn diagnostico`
+  3. Montar o cenário (README) e usar as sondas: `sonda abrir`, `sonda componentes`, `sonda vistas`.
+  4. Corrigir o que estiver marcado `VALIDAR` em `ciclopn/catia/com.py` conforme o CATIA responder.
+  5. `ciclo crf.txt --ensaio`, depois o ciclo real no vault simulado.
+- PC de casa: CATIA real (versão a confirmar), SmarTeam **simulado**.
+- PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
+- CRF real ainda não foi visto: o leitor usa rótulos configuráveis (`CRF_ROTULO_*` no config).
 
 ## Regras do projeto (não negociáveis)
 
-1. Uma fase só começa quando o critério de saída da anterior foi cumprido.
-2. Nada roda no SmarTeam real nem em PNs de produção antes do piloto (Fase 9).
+1. Uma fase só avança quando o critério de saída da anterior foi cumprido.
+2. Nada roda no SmarTeam real nem em PN de produção antes do piloto (Fase 9).
 3. `MODO=SIMULADO` é o padrão. Nunca mude para `REAL` sem o usuário pedir explicitamente.
 4. Todo passo grava log. Nada falha em silêncio. Erro para o ciclo e aciona o rollback.
-5. Para rodar sem ninguém olhando: `SEM_MSGBOX=1` no `C:\CicloPN\config.txt`.
-   Uma MsgBox ou um erro de VBA sem tratamento abre uma janela e trava tudo.
-6. Quando não souber algo do ambiente, proponha um teste para descobrir. Não chute.
-7. Mensagens de log e código VBA sem acentos (os arquivos de texto são lidos em ANSI).
+5. Nenhuma janela pode travar a execução sem ninguém olhando: `DisplayFileAlerts = False` no CATIA,
+   nada de `input()` ou caixas de diálogo no fluxo.
+6. Quando não souber algo do ambiente, use uma sonda ou proponha um teste. Não chute.
+7. Toda mudança de lógica vem com teste em `tests/`. Rode a suíte inteira antes de cada commit.
+8. Compatível com Python 3.9: nada de `match`, `X | Y` em tipos, nem outras sintaxes 3.10+.
 
 ## Estrutura
 
 | Caminho | Conteúdo |
 | --- | --- |
-| `fase0/` | Testes de descoberta para o PC do trabalho (só leitura) |
-| `fase1/*.bas` | Módulos VBA: modConfig, modLog, modSmarTeam (fachada), modSmarTeamSim, modTesteSim |
-| `fase1/config.exemplo.txt` | Modelo do `C:\CicloPN\config.txt` |
-| `ferramentas/rodar_macro.vbs` | Roda uma macro do `CicloPN.catvba` pelo terminal e mostra o log |
+| `ciclopn/config.py` | Config em `C:\CicloPN\config.txt` (ou `CICLOPN_RAIZ`) |
+| `ciclopn/log.py` | Log por execução em `<raiz>\logs` |
+| `ciclopn/modelos.py` | Documento, PedidoMudanca, Posicao, resultados |
+| `ciclopn/smarteam.py` | Fachada (interface) + `criar_smarteam` pelo MODO |
+| `ciclopn/smarteam_sim.py` | Simulador (vault em pasta + `catalogo.json`) |
+| `ciclopn/smarteam_real.py` | SmarTeam real: só conexão; operações dependem da Fase 0 |
+| `ciclopn/crf.py` | Leitor do CRF (xlsx, csv, docx, pdf, txt) por rótulos |
+| `ciclopn/catia/base.py` | Interface do CATIA usada pelo ciclo |
+| `ciclopn/catia/com.py` | CATIA real via pywin32 (pontos `VALIDAR`) + sondas só de leitura |
+| `ciclopn/catia/falso.py` | CATIA falso (arquivos JSON) para os testes |
+| `ciclopn/ciclo.py` | Orquestrador das Fases 3 a 8, com rollback e modo ensaio |
+| `ciclopn/diagnostico.py` | Fase 0 |
+| `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
+| `tests/` | Testes `unittest`, rodam sem CATIA |
 
-Fora do repositório, no PC: `C:\CicloPN\` com `config.txt`, `CicloPN.catvba`, `logs\` e `sim_vault\`.
+## Fluxo de trabalho
 
-## Como rodar as macros pelo terminal
-
-Com o CATIA aberto e o projeto `C:\CicloPN\CicloPN.catvba` montado:
-
-```
-cscript //nologo ferramentas\rodar_macro.vbs modTesteSim TesteSimulador
-```
-
-A saída mostra o log da execução. Leia o log, não peça print ao usuário.
-
-## Fluxo de mudança no código VBA
-
-1. Edite o `.bas` no repositório.
-2. Os módulos precisam ser reimportados no `CicloPN.catvba` (Alt+F11 > remover o módulo antigo >
-   Arquivo > Importar). Enquanto isso não estiver automatizado, peça ao usuário para reimportar e diga quais módulos mudaram.
-3. Rode os testes pelo `rodar_macro.vbs`.
-4. Commit com mensagem clara em português, só quando o teste passar.
-5. Avise o usuário para atualizar o diário de bordo do plano, ou entregue a linha pronta para colar.
-
-## Arquitetura (resumo)
-
-- `modSmarTeam` é a única porta para o SmarTeam. Toda função devolve True/False; o motivo do erro fica em `StUltimoErro` e no log.
-- Documento = `Scripting.Dictionary` com ID, PN, REV, TIPO (3D/2D), ESTADO, ARQUIVO, LINK3D, ATUALIZADO.
-- Estados: Novo, Checked-in, Checked-out, Liberado, Obsoleto.
-- O simulador força falhas com `SIM_FALHAR_EM=<operacao>` para testar o rollback.
-- Próximos módulos: modCRF, modCatia3D, modCatia2D, modMacro, modMain, modSmarTeamReal.
+1. Mudança de código → teste em `tests/` → `python -m unittest discover -s tests -t .`
+2. Mudança que toca o CATIA real → validar com sonda ou ciclo no vault simulado, ler o log.
+3. Commit em português, só com a suíte verde. Push para `main`.
+4. Entregue ao usuário a linha pronta para o diário de bordo do plano.

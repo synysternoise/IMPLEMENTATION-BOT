@@ -1,54 +1,95 @@
-# Ciclo de PN — CATIA V5 + SmarTeam
+# Ciclo de PN — CATIA V5 + SmarTeam (Python)
 
 Automação do ciclo de troca de PN: leitura do CRF, pesquisa no SmarTeam, nova versão do 3D
-(Save As na reidentificação, New Release na revisão), substituição do PN com posição garantida,
-check-in, nova versão do 2D, troca de link, macro existente e check-in final.
+(Save As na reidentificação, New Release na revisão), troca do Part Number, atualização das
+montagens com posição garantida, nova versão do 2D, troca de link, macro existente e check-ins.
 
 Plano completo, status e decisões: documento "Plano de Implementação — Ciclo de Substituição de PN".
 
-## Estrutura
+## Como está o código
 
-| Pasta | Conteúdo |
-| --- | --- |
-| `fase0/` | Testes de descoberta no PC do trabalho. Só leem informação, não alteram nada |
-| `fase1/` | Base do projeto (config, log), fachada do SmarTeam, simulador do SmarTeam e seus testes |
+| Fase | Módulo | Testado aqui (sem CATIA) | Falta validar no PC |
+| --- | --- | --- | --- |
+| 0 Diagnóstico | `ciclopn/diagnostico.py` | Parte que não depende do Windows | Rodar no PC de casa e no do trabalho |
+| 1 Base e simulador | `config.py`, `log.py`, `smarteam*.py` | Sim | — |
+| 2 CRF | `crf.py` | Sim (txt, csv, xlsx, docx, pdf) | Um CRF real da empresa |
+| 3 a 8 Ciclo e rollback | `ciclo.py` | Sim, com CATIA falso | Ciclo com o CATIA real |
+| 4 Montagem e posição | `catia/com.py` | Lógica sim, COM não | `sonda componentes` e um ciclo |
+| 6 Desenho e links | `catia/com.py` | Lógica sim, COM não | `sonda vistas` e um ciclo |
+| 7 Macro existente | `catia/com.py` | Lógica sim, COM não | Configurar e rodar a macro |
+| SmarTeam real | `smarteam_real.py` | — | Depende da Fase 0 |
 
-## Fase 0 — como rodar (PC do trabalho)
+No código, os pontos que só o CATIA real confirma estão marcados com `VALIDAR`.
 
-| Arquivo | Onde roda | Resultado |
+## Instalação
+
+Precisa do Python 3.9 ou mais novo.
+
+```
+git clone https://github.com/synysternoise/IMPLEMENTATION-BOT
+cd IMPLEMENTATION-BOT
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Crie a pasta `C:\CicloPN` e copie `config.exemplo.txt` para `C:\CicloPN\config.txt`.
+Para usar outra pasta, defina a variável de ambiente `CICLOPN_RAIZ` ou use `--raiz`.
+
+## Testes automáticos
+
+```
+python -m unittest discover -s tests -t .
+```
+
+Rodam sem CATIA e sem SmarTeam. Esperado: todos OK.
+
+## Comandos
+
+| Comando | O que faz | Altera algo? |
 | --- | --- | --- |
-| `fase0/teste01_progids.vbs` | Fora do CATIA, dois cliques | `teste01_resultado.txt` na mesma pasta |
-| `fase0/teste02_conexao.CATScript` | CATIA, com SmarTeam aberto e logado | `teste02_resultado.txt` em Documentos |
-| `fase0/teste03_ambiente.CATScript` | CATIA, com uma montagem aberta pelo SmarTeam | `teste03_resultado.txt` em Documentos |
+| `python -m ciclopn diagnostico [--smarteam]` | Fase 0: Python, pywin32, versão do CATIA, documentos abertos, nomes de automação do SmarTeam | Não |
+| `python -m ciclopn crf <arquivo> [--detalhe]` | Lê o CRF e mostra o pedido. `--detalhe` mostra o que achou em cada rótulo | Não |
+| `python -m ciclopn sonda abrir <arquivo>` | Abre no CATIA e mostra o Part Number | Não |
+| `python -m ciclopn sonda componentes <montagem>` | Lista os componentes e as posições | Não |
+| `python -m ciclopn sonda vistas <desenho>` | Lista as vistas, a que 3D cada uma aponta e as cotas | Não |
+| `python -m ciclopn cenario --pn PN1000 [--montagem M500]` | Registra no vault simulado os arquivos salvos em `files\` | Vault simulado |
+| `python -m ciclopn listar` | Mostra o catálogo do vault simulado | Não |
+| `python -m ciclopn zerar --confirmar` | Apaga o vault simulado | Vault simulado |
+| `python -m ciclopn ciclo <crf> --ensaio` | Valida tudo e mostra o plano, sem CATIA | Não |
+| `python -m ciclopn ciclo <crf>` | Ciclo completo | Sim |
 
-## Fase 1 — montar o projeto VBA (PC de casa)
+Cada execução grava um log em `C:\CicloPN\logs`.
 
-O código vai num projeto VBA do CATIA (`CicloPN.catvba`). Os módulos estão em `.bas` para o Git
-conseguir mostrar as diferenças entre versões.
+## Montar um cenário no PC de casa
 
-1. Crie a pasta `C:\CicloPN` e copie `fase1/config.exemplo.txt` para `C:\CicloPN\config.txt`.
-2. No CATIA: **Ferramentas > Macro > Macros > Bibliotecas de macros**. Em tipo, escolha
-   **Projetos VBA** e crie a biblioteca `C:\CicloPN\CicloPN.catvba`.
-3. Abra o editor VBA (**Alt+F11**). No projeto CicloPN, use **Arquivo > Importar arquivo** e importe,
-   nesta ordem: `modConfig.bas`, `modLog.bas`, `modSmarTeam.bas`, `modSmarTeamSim.bas`, `modTesteSim.bas`.
-4. Menu **Depurar > Compilar**. Se aparecer erro, me mande o print com a linha marcada.
-5. Rode a macro `TesteSimulador`. Esperado: **29 passaram, 0 falharam**. O log fica em `C:\CicloPN\logs`.
-
-### Criar um cenário real no vault simulado
-
-1. No CATIA, faça uma peça simples e salve como `C:\CicloPN\sim_vault\files\PN1000_A.CATPart`.
+1. No CATIA, faça uma peça e salve como `C:\CicloPN\sim_vault\files\PN1000_A.CATPart`.
 2. Faça o desenho dessa peça e salve como `C:\CicloPN\sim_vault\files\PN1000_A.CATDrawing`.
-3. Rode a macro `SimCriarCenario`. Ela registra os dois como Liberados, rev A, com o desenho ligado à peça.
-4. Os arquivos ficam somente leitura, como um Liberado no SmarTeam.
+3. Opcional: faça uma montagem com essa peça (duas instâncias em posições diferentes) e salve como
+   `C:\CicloPN\sim_vault\files\M500_A.CATProduct`.
+4. Rode `python -m ciclopn cenario --pn PN1000 --montagem M500`. Os arquivos ficam somente leitura,
+   como um Liberado no SmarTeam.
+5. Escreva um CRF de teste (`crf.txt`):
+   ```
+   PN antigo: PN1000
+   PN novo: PN2000
+   Tipo de mudança: Reidentificação
+   ```
+6. `python -m ciclopn ciclo crf.txt --ensaio`, depois `python -m ciclopn ciclo crf.txt`.
 
-### Simulado ou real
+## Como o ciclo funciona
 
-`MODO=SIMULADO` no `config.txt` usa o simulador. `MODO=REAL` vai usar o SmarTeam de verdade quando
-esse módulo for escrito, depois da Fase 0. O resto do código não muda: tudo passa por `modSmarTeam`.
-Sem `config.txt`, o padrão é SIMULADO, para nunca tocar o servidor real por engano.
+1. Valida tudo antes de criar qualquer coisa: PN Liberado, desenho, revisão em andamento, PN novo livre, montagens.
+2. 3D novo (Save As ou New Release). Na reidentificação, troca o Part Number dentro do arquivo.
+3. Montagens que usam o PN: nova revisão, troca do componente, posição conferida e restaurada se mudar.
+4. 2D novo, vistas religadas ao 3D novo, cotas conferidas, macro existente.
+5. Check-ins só no fim, na ordem 3D, montagens, 2D.
+
+Se algo falhar, o rollback fecha os arquivos sem salvar e descarta o que foi criado. O que já tiver
+subido e o SmarTeam não deixar descartar aparece como **ação manual** no fim do log.
 
 ## Regras do projeto
 
-- Nada roda em produção antes do piloto.
+- Nada roda no SmarTeam real nem em PN de produção antes do piloto.
+- `MODO=SIMULADO` é o padrão. Sem `config.txt`, também é simulado.
 - Uma fase só começa quando o critério de saída da anterior foi cumprido.
-- Os arquivos usam quebra de linha do Windows (CRLF), garantida pelo `.gitattributes`.

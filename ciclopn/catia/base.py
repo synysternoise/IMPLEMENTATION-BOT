@@ -1,0 +1,58 @@
+"""Interface do CATIA usada pelo ciclo.
+
+O ciclo so conversa com esta interface. Existem duas implementacoes:
+  - CatiaCOM (catia/com.py): o CATIA V5 de verdade, via pywin32.
+  - CatiaFalso (catia/falso.py): imita os arquivos em JSON, para testar o ciclo
+    inteiro sem CATIA (testes automaticos).
+"""
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any, List, Sequence
+
+from ..erros import ErroCicloPN
+from ..modelos import Posicao, ResultadoDesenho, ResultadoSubstituicao
+
+
+class ErroCatia(ErroCicloPN):
+    """Falha numa operacao no CATIA."""
+
+
+class Catia(ABC):
+    @abstractmethod
+    def abrir(self, caminho: Path) -> Any:
+        """Abre o arquivo e devolve o documento."""
+
+    @abstractmethod
+    def salvar(self, documento: Any) -> None:
+        """Salva no mesmo arquivo. Falha se o arquivo for somente leitura (Liberado)."""
+
+    @abstractmethod
+    def fechar(self, documento: Any) -> None:
+        """Fecha sem salvar."""
+
+    @abstractmethod
+    def part_number(self, documento: Any) -> str:
+        """Part Number gravado dentro do arquivo."""
+
+    @abstractmethod
+    def definir_part_number(self, documento: Any, novo_pn: str) -> None:
+        """Troca o Part Number gravado dentro do arquivo."""
+
+    @abstractmethod
+    def substituir_componente(self, montagem: Any, pn_antigo: str, caminho_novo: Path,
+                              tolerancia: float) -> List[ResultadoSubstituicao]:
+        """Troca todas as instancias de pn_antigo (filhas diretas da montagem) pelo arquivo novo,
+        garantindo a mesma posicao. Levanta ErroCatia se o PN estiver so em submontagem."""
+
+    @abstractmethod
+    def religar_desenho(self, desenho: Any, caminho_antigo: Path, caminho_novo: Path) -> ResultadoDesenho:
+        """Faz as vistas que apontam para o 3D antigo apontarem para o novo e atualiza."""
+
+    @abstractmethod
+    def executar_macro(self, biblioteca: str, tipo: str, programa: str, funcao: str,
+                       parametros: Sequence[Any]) -> Any:
+        """Roda uma macro existente (CATScript, catvba ou catvbs)."""
+
+
+def posicao_confere(antes: Posicao, depois: Posicao, tolerancia: float) -> bool:
+    return antes.diferenca(depois) <= tolerancia

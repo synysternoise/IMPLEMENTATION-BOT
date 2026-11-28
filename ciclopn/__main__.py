@@ -1,0 +1,157 @@
+"""Linha de comando do Ciclo de PN.
+
+    python -m ciclopn diagnostico [--smarteam]      Fase 0: ambiente, CATIA, SmarTeam
+    python -m ciclopn crf <arquivo> [--detalhe]     Fase 2: le o CRF e mostra o pedido
+    python -m ciclopn cenario --pn PN1000 [...]     registra arquivos no vault simulado
+    python -m ciclopn listar                        mostra o catalogo do vault simulado
+    python -m ciclopn zerar --confirmar             apaga o vault simulado
+    python -m ciclopn ciclo <crf> [--ensaio]        Fase 8: ciclo completo
+    python -m ciclopn sonda abrir|componentes|vistas <arquivo>
+                                                    le um arquivo no CATIA real, sem alterar nada
+
+Codigo de saida: 0 = ok, 1 = falhou.
+"""
+import argparse
+import sys
+from pathlib import Path
+
+from .config import Config
+from .erros import ErroCicloPN
+from .log import configurar_log
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m ciclopn", description="Ciclo de PN - CATIA V5 + SmarTeam")
+    parser.add_argument("--raiz", help="pasta raiz do projeto (padrao C:\\CicloPN ou CICLOPN_RAIZ)")
+    sub = parser.add_subparsers(dest="comando", required=True)
+
+    p = sub.add_parser("diagnostico", help="Fase 0: verifica o ambiente (so leitura)")
+    p.add_argument("--smarteam", action="store_true", help="tambem tenta conectar no SmarTeam")
+
+    p = sub.add_parser("crf", help="Fase 2: le um CRF e mostra o pedido")
+    p.add_argument("arquivo")
+    p.add_argument("--detalhe", action="store_true", help="mostra tudo o que achou para cada rotulo")
+
+    p = sub.add_parser("cenario", help="registra no vault simulado os arquivos salvos em files/")
+    p.add_argument("--pn", required=True)
+    p.add_argument("--rev", default="A")
+    p.add_argument("--montagem", help="PN da montagem que usa a peca (arquivo MONTAGEM_REV.CATProduct)")
+    p.add_argument("--rev-montagem", default="A")
+
+    sub.add_parser("listar", help="mostra o catalogo do vault simulado")
+
+    p = sub.add_parser("zerar", help="apaga o vault simulado")
+    p.add_argument("--confirmar", action="store_true")
+
+    p = sub.add_parser("ciclo", help="Fase 8: executa o ciclo completo a partir de um CRF")
+    p.add_argument("crf")
+    p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
+
+    p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
+    p.add_argument("o_que", choices=["abrir", "componentes", "vistas"])
+    p.add_argument("arquivo")
+
+    args = parser.parse_args(argv)
+    config = Config.carregar(args.raiz)
+    configurar_log(config, "comando: {}".format(" ".join(sys.argv[1:] if argv is None else argv)))
+
+    try:
+        return _executar(args, config)
+    except ErroCicloPN as e:
+        print("ERRO: {}".format(e))
+        return 1
+
+
+def _executar(args, config: Config) -> int:
+    if args.comando == "diagnostico":
+        from .diagnostico import executar
+        executar(config, testar_smarteam=args.smarteam)
+        return 0
+
+    if args.comando == "crf":
+        from .crf import campos_encontrados, ler_crf
+        if args.detalhe:
+            for campo, valores in campos_encontrados(args.arquivo, config).items():
+                print("{}: {}".format(campo, valores or "(nada)"))
+        pedido = ler_crf(args.arquivo, config)
+        print("Pedido: {} | PN antigo={} PN novo={} tipo={}".format(
+            pedido.descricao(), pedido.pn_antigo, pedido.pn_novo, pedido.tipo))
+        return 0
+
+    if args.comando in ("cenario", "listar", "zerar"):
+        from .smarteam_sim import SmarTeamSimulado
+        sim = SmarTeamSimulado(config)
+        if args.comando == "listar":
+            docs = sim.listar()
+            for d in docs:
+                extra = " link3d={}".format(d.link3d) if d.link3d else ""
+                extra += " componentes={}".format(d.componentes) if d.componentes else ""
+                print("{} | {}{}".format(d.descricao(), d.arquivo, extra))
+            print("{} documento(s) em {}".format(len(docs), sim.vault))
+            return 0
+        if args.comando == "zerar":
+            if not args.confirmar:
+                print("Isto apaga o vault simulado {}. Repita com --confirmar.".format(sim.vault))
+                return 1
+            sim.zerar()
+            print("Vault simulado zerado: {}".format(sim.vault))
+            return 0
+        return _cenario(args, sim)
+
+    if args.comando == "ciclo":
+        from .catia.com import CatiaCOM
+        from .ciclo import Ciclo
+        from .crf import ler_crf
+        from .smarteam import criar_smarteam
+        pedido = ler_crf(args.crf, config)
+        catia = None if args.ensaio else CatiaCOM(config)   # o ensaio so valida, nao precisa do CATIA
+        resultado = Ciclo(config, criar_smarteam(config), catia).executar(pedido, ensaio=args.ensaio)
+        print(resultado.resumo())
+        return 0 if resultado.sucesso else 1
+
+    if args.comando == "sonda":
+        return _sonda(args, config)
+
+    return 1
+
+
+def _sonda(args, config: Config) -> int:
+    from .catia.com import CatiaCOM
+    catia = CatiaCOM(config)
+    documento = catia.abrir(Path(args.arquivo))
+    try:
+        if args.o_que == "abrir":
+            print("Aberto: {} | Part Number: {} | somente leitura: {}".format(
+                documento.FullName, catia.part_number(documento), documento.ReadOnly))
+        elif args.o_que == "componentes":
+            for nome, pn, filhos, pos in catia.listar_componentes(documento):
+                print("{} | PN {} | {} filho(s) | posicao {}".format(
+                    nome, pn, filhos, ", ".join("{:.3f}".format(v) for v in pos.valores)))
+        else:
+            for folha, vista, ligado, cotas in catia.listar_vistas(documento):
+                print("{} / {} | ligado a: {} | {} cota(s)".format(folha, vista, ligado or "(sem link 3D)", cotas))
+    finally:
+        catia.fechar(documento)
+    return 0
+
+
+def _cenario(args, sim) -> int:
+    pasta = sim.pasta_arquivos
+    peca = pasta / "{}_{}.CATPart".format(args.pn, args.rev)
+    desenho = pasta / "{}_{}.CATDrawing".format(args.pn, args.rev)
+    doc3d = sim.registrar(peca, args.pn, args.rev, "3D", "Liberado")
+    print("3D registrado: {}".format(doc3d.descricao()))
+    if desenho.exists():
+        doc2d = sim.registrar(desenho, args.pn, args.rev, "2D", "Liberado", link3d=doc3d.id)
+        print("2D registrado: {}".format(doc2d.descricao()))
+    else:
+        print("Sem desenho {} (opcional)".format(desenho.name))
+    if args.montagem:
+        arq = pasta / "{}_{}.CATProduct".format(args.montagem, args.rev_montagem)
+        m = sim.registrar(arq, args.montagem, args.rev_montagem, "3D", "Liberado", componentes=[doc3d.id])
+        print("Montagem registrada: {}".format(m.descricao()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
