@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 .venv/
 *.log
+
+# CRF real nunca entra no repositorio (dados da empresa)
+*.xlsx
+*.xlsm
+*.xls
