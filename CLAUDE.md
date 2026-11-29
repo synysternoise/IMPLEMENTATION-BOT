@@ -45,6 +45,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   CATIA Part=687 (TN_CATIA_PART), CATIA Product=688, CATIA Drawing=684, Parts/Items=376 (TN_ITEMS),
   links CATIA Reference=778, CATIA Design=779, Documents Tree=8, CATIA Instance Link=933.
   A busca pelo arquivo do Work (NewSearchObjectsByReferencedFile) NAO acha nada: o Work e copia local.
+  **O SmarTeam abre janela modal de erro** em parametro invalido (NewQuery com Role "A" -> Error 02201
+  "Invalid Role ... Expected null, Class Id or one of F S L"). Nada de chutar parametros na API.
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no

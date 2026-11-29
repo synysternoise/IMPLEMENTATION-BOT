@@ -202,7 +202,7 @@ class TesteSonda(unittest.TestCase):
         self.assertFalse(achou)
         self.assertIn("NAO achei o objeto do PN X de nenhuma forma", texto)
         self.assertIn("SELECT * FROM TN_DOCUMENTATION WHERE PART_NUMBER", texto)
-        self.assertIn("consulta NewQuery classe 687 PART_NUMBER = X falhou: consulta nao suportada aqui", texto)
+        self.assertNotIn("NewQuery", texto)   # abre janela de erro no SmarTeam real (Error 02201)
 
     def test_componentes_de_operacao_so_le_os_nomes(self):
         def sem_biblioteca():

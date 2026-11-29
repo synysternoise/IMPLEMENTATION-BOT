@@ -10,6 +10,9 @@ O que mostra, para escrever o smarteam_real.py com base no que o SmarTeam da emp
      (integracao, ciclo de vida, Design Copy): so os nomes dos comandos, sem chamar nenhum.
 
 Cada chamada fica num try: um erro aparece no relatorio e a sonda segue.
+ATENCAO: o SmarTeam abre janela de erro (modal) em alguns parametros invalidos, em vez de so
+devolver o erro (ex.: NewQuery com Role "A" -> "Error No 02201 Invalid Role"). Por isso a sonda
+nao chuta parametros de NewQuery: so usa chamadas sem parametro duvidoso.
 """
 import logging
 import os
@@ -268,9 +271,6 @@ def achar_objetos(store, meta, caminho: Path, classe_id: int, escrever) -> list:
             achados = itens(_select(store, tabela, atributo, pn, escrever), 3)
             if achados:
                 return achados
-        achados = itens(_consulta(store, classe_id, atributo, pn, escrever), 3)
-        if achados:
-            return achados
     return []
 
 
@@ -315,23 +315,6 @@ def _select(store, tabela: str, atributo: str, pn: str, escrever):
         escrever("  SELECT [{}] falhou: {}".format(sql, e))
         return None
     escrever("  SELECT [{}]: {} objeto(s)".format(sql, _total(objetos)))
-    return objetos
-
-
-def _consulta(store, classe_id, atributo: str, pn: str, escrever):
-    rotulo = "consulta NewQuery classe {} {} = {}".format(classe_id, atributo, pn)
-    try:
-        consulta = store.NewQuery()
-        definicao = consulta.QueryDefinition
-        definicao.Roles.Add(classe_id, "A")
-        definicao.Select.Add(atributo, "A", False)
-        definicao.Where.Add("", atributo, "=", pn, False, "A")
-        consulta.Run()
-        objetos = store.ObjectsFromData(consulta.QueryResult, True)
-    except Exception as e:
-        escrever("  {} falhou: {}".format(rotulo, e))
-        return None
-    escrever("  {}: {} objeto(s)".format(rotulo, _total(objetos)))
     return objetos
 
 
