@@ -42,6 +42,13 @@ CRF_VALOR_NOVO_REVISAO=REVISION|REVISAO|NEW REVISION
 # PN afetado com estes prefixos e documentacao (nao peca do CATIA): fora do ciclo. Vazio = nao ignora.
 CRF_IGNORAR_PREFIXOS=CF-|CDR|E55-|CDPA
 
+# ---------------- Preencher a CRF com dados do SmarTeam (python -m ciclopn preencher-crf <arquivo>)
+# Cabecalho da coluna do Drawing Code na CRF. Ou a letra da coluna em CRF_LETRA_DRAWING_CODE (ganha do cabecalho).
+CRF_COL_DRAWING_CODE=P/N DWG CODE|PN DWG CODE|DWG CODE|P/N DRAWING CODE|DRAWING CODE
+# CRF_LETRA_DRAWING_CODE=H
+# PNs por consulta ao SmarTeam
+PREENCHER_LOTE=50
+
 # ---------------- Ciclo (Fases 3 a 8)
 # 1 = para se o PN nao tiver desenho Liberado
 CICLO_EXIGE_DESENHO=1

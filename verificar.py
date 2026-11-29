@@ -8,6 +8,8 @@ Pode rodar quantas vezes precisar. O resultado tambem fica em C:\\CicloPN\\relat
 Passo 1: diagnostico do CATIA/SmarTeam e leitura do CRF que estiver em C:\\CicloPN\\crf\\.
 Passo 2 (agora): sonda do SmarTeam (so le): classes do banco e, para uma peca, uma montagem e um
 desenho abertos no CATIA, o objeto do SmarTeam com atributos, revisoes e onde e usado.
+Preencher a CRF (ensaio): para cada CRF em C:\\CicloPN\\crf\\, a Description e o Drawing Code do SmarTeam
+de cada linha. Nao altera a CRF: grava uma planilha de conferencia em C:\\CicloPN\\preencher_crf\\.
 """
 import hashlib
 import os
@@ -34,7 +36,7 @@ PASTAS_IGNORADAS = {".venv", "venv", ".idea", ".git", "__pycache__"}
 # arquivo: (linhas, assinatura)
 MANIFESTO = {
     "ciclopn/__init__.py": (8, '495b95eaac194d17'),
-    "ciclopn/__main__.py": (185, 'c31c5a8fb43e4f15'),
+    "ciclopn/__main__.py": (194, '22723b424d4cbdc0'),
     "ciclopn/config.py": (61, '31d5b1a41e90a6f7'),
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
@@ -48,6 +50,7 @@ MANIFESTO = {
     "ciclopn/catia/com.py": (316, 'fcdf27c321b6508a'),
     "ciclopn/smarteam_regras.py": (123, '86c8538bcb46a8a2'),
     "ciclopn/sonda_smarteam.py": (536, '3909ce19120cb455'),
+    "ciclopn/preencher_crf.py": (428, '62467b1a24176ae5'),
 }
 
 REDE = re.compile(
@@ -291,6 +294,29 @@ def ler_crfs() -> bool:
     return tudo_certo
 
 
+def preencher_crfs() -> bool:
+    """Ensaio do preenchimento de cada CRF com dados do SmarTeam. So le o SmarTeam e a CRF."""
+    if not os.path.isdir(PASTA_CRF):
+        return False
+    crfs = sorted(f for f in os.listdir(PASTA_CRF)
+                  if f.lower().endswith(EXTENSOES_CRF) and not f.startswith("~$"))
+    tudo_certo = bool(crfs)
+    for nome in crfs:
+        codigo, texto = rodar([sys.executable, "-m", "ciclopn", "preencher-crf", os.path.join(PASTA_CRF, nome)], 1200)
+        if codigo == 0:
+            ok("Preencher CRF {} (ensaio, a CRF nao foi alterada):".format(nome))
+        else:
+            tudo_certo = False
+            erro("Preencher CRF {} teve problema:".format(nome))
+        mostrar(recuado(sem_linhas_por_pn(texto)))
+    return tudo_certo
+
+
+def sem_linhas_por_pn(texto: str) -> str:
+    """Tira do log do preencher-crf a linha de cada PN (ficam no log e na planilha de conferencia)."""
+    return "\n".join(l for l in texto.splitlines() if not re.search(r"\| linha \d+: ", l))
+
+
 def sem_linhas_do_crf(texto: str) -> str:
     """Tira a lista linha a linha do CRF (ja conferida no passo 1): fica o cabecalho e o resumo."""
     return "\n".join(l for l in texto.splitlines() if not re.match(r"\s*linha \d+:", l))
@@ -337,7 +363,8 @@ def main() -> int:
         diag = diagnostico()
         sonda = sonda_smarteam() if diag else False
         crf = ler_crfs()
-        tudo_certo = diag and sonda and crf
+        preencher = preencher_crfs() if diag and crf else False
+        tudo_certo = diag and sonda and crf and preencher
     mostrar()
     if tudo_certo:
         mostrar("TUDO CERTO. Mande uma foto desta tela (ou o relatorio).")

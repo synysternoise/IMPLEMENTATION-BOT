@@ -11,6 +11,7 @@
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
+    python -m ciclopn preencher-crf <arquivo>       Description e Drawing Code do SmarTeam para a CRF (ensaio)
 
 Codigo de saida: 0 = ok, 1 = falhou.
 """
@@ -58,6 +59,10 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("sonda-smarteam", help="le o SmarTeam real, sem alterar nada (Fase 0, passo 2)")
     p.add_argument("arquivos", nargs="*", help="arquivos de exemplo (padrao: abertos no CATIA a partir do Work)")
+
+    p = sub.add_parser("preencher-crf", help="mostra a Description e o Drawing Code do SmarTeam para cada linha "
+                                             "da CRF (ensaio: so le, nao altera a CRF)")
+    p.add_argument("arquivo")
 
     args = parser.parse_args(argv)
     config = Config.carregar(args.raiz)
@@ -139,6 +144,10 @@ def _executar(args, config: Config) -> int:
     if args.comando == "sonda-smarteam":
         from .sonda_smarteam import executar as sondar_smarteam
         return 0 if sondar_smarteam(config, args.arquivos) else 1
+
+    if args.comando == "preencher-crf":
+        from .preencher_crf import executar as preencher_crf
+        return preencher_crf(config, args.arquivo)
 
     return 1
 

@@ -105,6 +105,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
+- **Preencher a CRF** (`python -m ciclopn preencher-crf <arquivo>`, pedido do usuario em 2026-11-29): Description
+  (TDM_DESCRIPTION) e Drawing Code (CN_DRAWING_CODE da subclasse, traduzido pela lista 866) do 3D liberado mais
+  recente; sem 3D, o desenho principal. Coluna de destino na CRF: P/N DESCRIPTION (Q) e P/N DWG CODE (H).
+  Primeira versao so mostra e grava um CSV; a copia preenchida da CRF vem depois de o usuario conferir.
+  A confirmar no PC da empresa: chave OBJECT_ID nas tabelas das subclasses e colunas da lista 866.
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
 - CRF: Excel, aba **Design Impact**, visto por foto em 2026-11-29. Tabela com uma linha por PN:
   `AFFECTED P/N`, `P/N REVISION AFFECTED`, `NEW P/N OR REVISION`, `P/N NEW REVISION`, `P/N DESCRIPTION`
@@ -150,6 +155,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/diagnostico.py` | Fase 0 (inclui a API do SmarTeam em `<raiz>\smarteam_api.txt`) |
 | `ciclopn/smarteam_regras.py` | Regras sobre as linhas da pesquisa por PN (liberado, iteracao, desenho principal), sem COM |
 | `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
+| `ciclopn/preencher_crf.py` | Ferramenta separada do ciclo: Description e Drawing Code do SmarTeam (so SELECT) para a CRF; por ora so ensaio + CSV de conferencia |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |
 | `verificar.py` | PC da empresa (sem git, cópia à mão): confere os arquivos pelo MANIFESTO, instala bibliotecas, diagnóstico e CRF; gera `relatorio_pc.txt` |

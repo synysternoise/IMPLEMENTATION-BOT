@@ -124,6 +124,22 @@ class TesteCRF(unittest.TestCase):
         self.assertEqual(verificar.sem_linhas_do_crf(texto),
                          "cabecalho na linha 8 do Excel\nResumo: 1 reidentificacao(oes)")
 
+    def test_preencher_crf_roda_para_cada_crf_e_mostra_so_o_resumo(self):
+        self.crf.mkdir()
+        (self.crf / "crf_teste.xlsb").write_bytes(b"")
+        (self.crf / "~$crf_teste.xlsb").write_bytes(b"")
+        log = ("12:00:00 | INFO  | PREENCHER | CRF: cabecalho na linha 8, 2 linha(s) com PN\n"
+               "12:00:01 | INFO  | PREENCHER | linha 9: H-1000 | 3D rev C | Description: X [igual]\n"
+               "12:00:02 | INFO  | PREENCHER | Resumo: 1 linha(s)")
+        with mock.patch.object(verificar, "rodar", return_value=(0, log)) as rodar:
+            certo, texto = self.rodar(verificar.preencher_crfs)
+        self.assertTrue(certo, texto)
+        self.assertEqual(rodar.call_count, 1)
+        self.assertEqual(rodar.call_args[0][0][3:5], ["preencher-crf", str(self.crf / "crf_teste.xlsb")])
+        self.assertIn("ensaio, a CRF nao foi alterada", texto)
+        self.assertIn("Resumo: 1 linha(s)", texto)
+        self.assertNotIn("H-1000", texto)
+
     def test_relatorio_gravado_com_o_que_apareceu_na_tela(self):
         def passo():
             verificar.ok("teste do relatorio")
