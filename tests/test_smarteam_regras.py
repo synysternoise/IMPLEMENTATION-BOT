@@ -71,6 +71,14 @@ class TesteRegras(unittest.TestCase):
         nova_rev = PECA + [linha(684, 23, "DRW-1", "D.000", 1, "P-1_23_684.CATDrawing")]
         self.assertEqual([l.rev for l in r.em_andamento(nova_rev, TIPO_2D, pn="P-1")], ["D.000"])
 
+    def test_mais_recente_inclui_iteracoes(self):
+        self.assertEqual(r.mais_recente(PECA, TIPO_3D).rev, "C")          # C liberada depois de C.000
+        com_d = PECA + [linha(687, 15, "PRT-1", "D.000", 1), linha(687, 16, "PRT-1", "D.001", 1)]
+        self.assertEqual(r.mais_recente(com_d, TIPO_3D).rev, "D.001")
+        novo = [linha(688, 50, "PRD-9", "NC.00", 1), linha(688, 51, "PRD-9", "NC.02", 1)]
+        self.assertEqual(r.mais_recente(novo, TIPO_3D).rev, "NC.02")
+        self.assertIsNone(r.mais_recente([], TIPO_3D))
+
     def test_state_liberado_configuravel(self):
         linhas = [linha(687, 1, "X", "A", 7)]
         self.assertIsNone(r.liberado_mais_recente(linhas, TIPO_3D))

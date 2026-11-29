@@ -173,6 +173,25 @@ class SmarTeamReal(SmarTeam):
                 montagens.append(self._documento(atual))
         return montagens
 
+    def componentes(self, montagem: Documento) -> List[Documento]:
+        """Filhos 3D diretos da montagem (DOCUMEN_TREE pelo PAR_OBJECT_ID da revisao)."""
+        filhos = [_inteiro(r.get("SON_OBJECT_ID")) for r in self.sql.select(
+            "SELECT SON_OBJECT_ID, CLASS_ID2 FROM {} WHERE PAR_OBJECT_ID = {}".format(TABELA_ARVORE, int(montagem.id)),
+            ("SON_OBJECT_ID", "CLASS_ID2")) if _inteiro(r.get("CLASS_ID2")) in regras.CLASSES_3D]
+        filhos = sorted({f for f in filhos if f is not None})
+        documentos = []
+        for lote in _lotes(filhos):
+            for r in self.sql.select("SELECT {} FROM {} WHERE OBJECT_ID IN ({})".format(
+                    ", ".join(COLUNAS_DOCUMENTO), TABELA_DOCUMENTOS, ", ".join(str(i) for i in lote)), COLUNAS_DOCUMENTO):
+                documentos.append(self._documento(regras.LinhaDocumento.de_registro(r)))
+        return documentos
+
+    def mais_recente(self, pn: str, tipo: str) -> Documento:
+        achado = regras.mais_recente(self.linhas_do_pn(pn), tipo)
+        if achado is None:
+            raise ErroSmarTeam("PN {} ({}) nao existe no SmarTeam".format(pn, tipo))
+        return self._documento(achado)
+
     def relatorio(self, pn: str) -> List[str]:
         """O que o ciclo enxerga de um PN, so lendo: 3D e desenho liberados, revisoes em andamento e
         montagens que usam o PN. Cada parte que falha aparece no texto e o resto segue."""

@@ -507,6 +507,17 @@ def ler_crf(caminho, config: Config, linha: Optional[int] = None) -> PedidoMudan
     return pedido
 
 
+def ler_crf_e_itens(caminho, config: Config, linha: Optional[int] = None):
+    """(pedido, todas as linhas) lendo o arquivo uma vez so. Sem tabela Design Impact: (ler_crf, [])."""
+    caminho = Path(caminho)
+    if not caminho.exists():
+        raise ErroCRF("CRF nao encontrado: {}".format(caminho))
+    itens = _itens_da_grade(_ler_grade(caminho, config), config, str(caminho))
+    if itens:
+        return _escolher_item(itens, linha, caminho), itens
+    return ler_crf(caminho, config, linha=linha), []
+
+
 def _escolher_item(itens: List[ItemCRF], linha: Optional[int], caminho: Path) -> PedidoMudanca:
     validos = [it for it in itens if it.pedido is not None]
     if linha is not None:

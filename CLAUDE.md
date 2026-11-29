@@ -106,6 +106,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (iteracao posterior a ultima liberada do mesmo TDM_ID; no 2D so o principal), existe_pn, onde_usado
   (DOCUMEN_TREE, so a revisao liberada mais recente de cada montagem). `python -m ciclopn ciclo <crf>
   --linha N --ensaio --real` valida no SmarTeam real sem mudar o MODO (as operacoes que gravam recusam).
+  **Peca e montagem na mesma CRF** (usuario, 2026-11-29): "reidentifico a peca, depois troco dentro da montagem e
+  reidentifico a montagem". O ciclo recebe todas as linhas da CRF: na linha da peca, montagem que tem linha
+  propria nao ganha revisao; na linha da montagem, o 3D novo troca cada componente que a CRF reidentifica
+  (PN novo precisa existir: senao para com "rode antes a linha N"). Ensaios reais de 2026-11-29: linha ja
+  reidentificada para em "PN novo ja existe"; revisao com D em trabalho para em "revisao em andamento";
+  onde-usado de uma peca deu a montagem que a propria CRF tambem reidentifica.
   Proximo: rodar o ensaio real (a linha ja reidentificada a mao tem que parar em "PN novo ja existe") e
   descobrir Copy File/Save As/New Release/check-in (SmLifeCycleManager, PerformLCOperations, sem chamar).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no

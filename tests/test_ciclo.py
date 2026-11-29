@@ -242,3 +242,58 @@ class TesteEnsaioSemCatia(BaseTeste):
         self.assertFalse(r.sucesso)
         self.assertIn("CATIA nao conectado", r.erro)
         self.assertFalse(self.sim.existe_pn("PN2000", "3D"))
+
+
+class TesteMontagemNaMesmaCrf(BaseTeste):
+    """Peca e montagem dela na mesma CRF (usuario, 2026-11-29): a montagem antiga nao ganha revisao;
+    a linha da montagem troca a peca na montagem nova. A linha da peca roda antes."""
+
+    def setUp(self):
+        super().setUp()
+        from ciclopn.crf import ItemCRF
+        self.doc3d, self.doc2d, self.docm = self.cenario_completo()
+        self.config.definir("CICLO_EXIGE_DESENHO", "0")   # a montagem do cenario nao tem desenho
+        self.catia = CatiaFalso()
+        self.peca = PedidoMudanca("PN1000", "PN2000", REIDENTIFICACAO)
+        self.montagem = PedidoMudanca("M500", "M600", REIDENTIFICACAO)
+        self.itens = [ItemCRF(9, "PN1000", "A", "PN2000", "A", "peca", pedido=self.peca),
+                      ItemCRF(10, "M500", "A", "M600", "A", "montagem", pedido=self.montagem),
+                      ItemCRF(11, "-", "-", "X1", "NC", "criacao", motivo="sem PN afetado")]
+
+    def rodar(self, pedido, ensaio=False):
+        return Ciclo(self.config, self.sim, self.catia, crf_itens=self.itens).executar(pedido, ensaio=ensaio)
+
+    def test_linha_da_montagem_antes_da_peca_para_e_diz_qual_rodar(self):
+        r = self.rodar(self.montagem)
+        self.assertFalse(r.sucesso)
+        self.assertIn("rode antes a linha 9", r.erro)
+        self.assertEqual([d.pn for d in self.sim.listar() if d.pn == "M600"], [])
+
+    def test_peca_depois_montagem(self):
+        r1 = self.rodar(self.peca)
+        self.assertTrue(r1.sucesso, r1.erro)
+        self.assertEqual(r1.montagens, [])
+        self.assertTrue(any("montagem M500 esta na CRF (linha 10)" in p for p in r1.passos))
+        self.assertEqual(sorted(d.rev for d in self.sim.listar() if d.pn == "M500"), ["A"])   # sem rev B
+
+        ensaio = self.rodar(self.montagem, ensaio=True)
+        self.assertTrue(ensaio.sucesso, ensaio.erro)
+        self.assertTrue(any("componente PN1000 sera trocado por PN2000 rev A" in p for p in ensaio.passos))
+
+        r2 = self.rodar(self.montagem)
+        self.assertTrue(r2.sucesso, r2.erro)
+        self.assertEqual((r2.novo3d.pn, r2.novo3d.estado), ("M600", "Checked-in"))
+        self.assertEqual(r2.novo3d.componentes, [r1.novo3d.id])
+        comps = falso.ler(self.sim.caminho(r2.novo3d))["componentes"]
+        self.assertEqual([c["part_number"] for c in comps], ["PN2000", "PN2000", "PARAFUSO"])
+        self.assertEqual([c["posicao"] for c in comps[:2]], [POS_A, POS_B])
+        self.assertEqual(Path(comps[0]["arquivo"]), self.sim.caminho(r1.novo3d))
+        # a montagem antiga, Liberada, ficou como estava
+        antigos = falso.ler(self.sim.caminho(self.docm))["componentes"]
+        self.assertEqual([c["part_number"] for c in antigos], ["PN1000", "PN1000", "PARAFUSO"])
+        self.assertEqual(self.catia.abertos, [])
+
+    def test_sem_crf_continua_revisando_a_montagem(self):
+        r = Ciclo(self.config, self.sim, self.catia).executar(self.peca)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual([(m.pn, m.rev) for m in r.montagens], [("M500", "B")])

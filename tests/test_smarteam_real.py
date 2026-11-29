@@ -46,10 +46,14 @@ class BancoFalso(object):
         if m:
             filhos = {int(x) for x in m.group(1).split(",")}
             return [{"PAR_OBJECT_ID": str(p), "CLASS_ID1": str(c)} for p, c, f in ARVORE if f in filhos]
+        m = re.search(r"WHERE PAR_OBJECT_ID = (\d+)", sql)
+        if m:
+            pai = int(m.group(1))
+            return [{"SON_OBJECT_ID": str(f), "CLASS_ID2": "687"} for p, c, f in ARVORE if p == pai]
         m = re.search(r"WHERE OBJECT_ID IN \((.*)\)", sql)
         if m:
             ids = {x.strip() for x in m.group(1).split(",")}
-            return [{"CN_PART_NUMBER": d["CN_PART_NUMBER"]} for d in DOCUMENTOS if d["OBJECT_ID"] in ids]
+            return [{k: d.get(k, "") for k in colunas} for d in DOCUMENTOS if d["OBJECT_ID"] in ids]
         raise AssertionError("SELECT inesperado: " + sql)
 
 
@@ -120,6 +124,16 @@ class TesteSmarTeamReal(unittest.TestCase):
         self.assertTrue(ok.resumo().startswith("ENSAIO OK"))
         revisao = Ciclo(Config({}), st, None).executar(PedidoMudanca("M-3", "M-3", REVISAO), ensaio=True)
         self.assertFalse(revisao.sucesso)
+
+    def test_componentes_e_mais_recente(self):
+        st, banco = real()
+        montagem = st.pesquisar("M-1", TIPO_3D)
+        self.assertEqual([(c.pn, c.rev, c.id) for c in st.componentes(montagem)], [("P-1", "B", 11)])
+        self.assertTrue(any("FROM DOCUMEN_TREE WHERE PAR_OBJECT_ID = 31" in s for s in banco.sql))
+        self.assertEqual((st.mais_recente("M-3", TIPO_3D).rev, st.mais_recente("M-3", TIPO_3D).id), ("NC.00", 50))
+        self.assertEqual(st.mais_recente("P-1", TIPO_3D).rev, "B")   # B liberada vem depois de B.000
+        with self.assertRaisesRegex(ErroSmarTeam, "nao existe"):
+            st.mais_recente("X-9", TIPO_3D)
 
     def test_relatorio_do_pn(self):
         st, _ = real()

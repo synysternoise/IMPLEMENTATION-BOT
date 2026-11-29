@@ -130,6 +130,18 @@ class SmarTeamSimulado(SmarTeam):
         log.info("SIM onde_usado | %s usado em %d montagem(ns)", doc3d.descricao(), len(resultado))
         return resultado
 
+    def componentes(self, montagem: Documento) -> List[Documento]:
+        _, docs = self._carregar()
+        por_id = {d.id: d for d in docs}
+        return [por_id[i] for i in montagem.componentes if i in por_id]
+
+    def mais_recente(self, pn: str, tipo: str) -> Documento:
+        _, docs = self._carregar()
+        do_pn = [d for d in docs if d.pn.upper() == pn.upper() and d.tipo == tipo]
+        if not do_pn:
+            raise self._erro("mais_recente", "{} ({}) nao existe".format(pn, tipo))
+        return max(do_pn, key=lambda d: (_chave_rev(d.rev), d.id))
+
     def revisao_em_andamento(self, pn: str, tipo: str) -> bool:
         _, docs = self._carregar()
         return any(d.pn.upper() == pn.upper() and d.tipo == tipo and d.estado in EM_TRABALHO for d in docs)

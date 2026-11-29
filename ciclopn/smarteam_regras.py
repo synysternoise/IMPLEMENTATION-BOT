@@ -86,6 +86,18 @@ def liberado_mais_recente(linhas: Iterable[LinhaDocumento], tipo: str,
     return max(candidatos, key=lambda l: chave_revisao(l.rev)) if candidatos else None
 
 
+def chave_recente(linha: LinhaDocumento) -> tuple:
+    """Ordem por recencia, iteracoes incluidas: NC.00 < NC.06 < NC < A.000 < A < B.000 ..."""
+    numero = linha.rev.split(".", 1)[1] if linha.iteracao else ""
+    return (chave_revisao(linha.rev), 0 if linha.iteracao else 1, int(numero) if numero.isdigit() else 0, linha.id)
+
+
+def mais_recente(linhas: Iterable[LinhaDocumento], tipo: str) -> Optional[LinhaDocumento]:
+    """Documento mais recente do tipo, em qualquer estado (ex.: PN novo ainda em trabalho, NC.00)."""
+    candidatos = do_tipo(linhas, tipo)
+    return max(candidatos, key=chave_recente) if candidatos else None
+
+
 def em_andamento(linhas: Iterable[LinhaDocumento], tipo: str, state_liberado: str = STATE_LIBERADO_PADRAO,
                  pn: Optional[str] = None) -> List[LinhaDocumento]:
     """Iteracoes posteriores a ultima revisao liberada do mesmo documento (TDM_ID), ou de documento que

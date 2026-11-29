@@ -27,6 +27,14 @@ class SmarTeam(ABC):
         """Montagens Liberadas (revisao mais recente) que usam este 3D."""
 
     @abstractmethod
+    def componentes(self, montagem: Documento) -> List[Documento]:
+        """Documentos 3D usados diretamente pela montagem (um nivel)."""
+
+    @abstractmethod
+    def mais_recente(self, pn: str, tipo: str) -> Documento:
+        """Documento mais recente do PN em qualquer estado (ex.: PN novo ainda em trabalho)."""
+
+    @abstractmethod
     def revisao_em_andamento(self, pn: str, tipo: str) -> bool:
         """True se ja existe revisao do PN ainda nao liberada."""
 

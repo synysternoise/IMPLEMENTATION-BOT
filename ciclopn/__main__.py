@@ -132,19 +132,19 @@ def _executar(args, config: Config) -> int:
     if args.comando == "ciclo":
         from .catia.com import CatiaCOM
         from .ciclo import Ciclo
-        from .crf import ler_crf
+        from .crf import ler_crf_e_itens
         from .smarteam import criar_smarteam
         if args.real and not args.ensaio:
             print("ERRO: --real so vale com --ensaio (o SmarTeam real ainda nao grava nada)")
             return 1
-        pedido = ler_crf(args.crf, config, linha=args.linha)
+        pedido, itens = ler_crf_e_itens(args.crf, config, linha=args.linha)
         catia = None if args.ensaio else CatiaCOM(config)   # o ensaio so valida, nao precisa do CATIA
         if args.real:
             from .smarteam_real import SmarTeamReal
             smarteam = SmarTeamReal(config)   # so leitura: as operacoes que gravam recusam com erro
         else:
             smarteam = criar_smarteam(config)
-        resultado = Ciclo(config, smarteam, catia).executar(pedido, ensaio=args.ensaio)
+        resultado = Ciclo(config, smarteam, catia, crf_itens=itens).executar(pedido, ensaio=args.ensaio)
         print(resultado.resumo())
         return 0 if resultado.sucesso else 1
 
