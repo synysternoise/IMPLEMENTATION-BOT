@@ -61,6 +61,15 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Release, campo Minor Rev Maintenance (ex.: M1). Confirmado pelo usuario com um PN do CRF e o seu
   sucessor ja reidentificado a mao: o sucessor fica "Checked In" com Revision "NC.00". E assim que o
   documento novo deve ficar depois do Save As + check-in, antes da aprovacao.
+  Atributos (classe Documents, tabela TN_DOCUMENTATION; as subclasses herdam): CN_PART_NUMBER (Part
+  Number), REVISION, STATE (->lookup 16392), PHASE (->16393), TDM_ID (ID), FILE_NAME, DIRECTORY,
+  PAR_REVISION, CN_NOMENCLATURE, TDM_DESCRIPTION. Identificador primario: TDM_ID + REVISION + TDM_SITE_ID.
+  SELECT com CN_PART_NUMBER em TN_CATIA_PART da erro (a coluna fica em TN_DOCUMENTATION); o erro volta
+  como excecao, sem janela. RetrieveObjectByPrimaryIdentity pede objeto COM, nao texto.
+  SmLifeCycleManager, PerformLCOperations e SmClientServices: "Class not registered" pelo Python 64 bits
+  (proxima tentativa: Engine.CreateObject, dentro do processo do SmarTeam). GetIntegrationTools devolve
+  ISmIntegrationStore (SpecificIntegrationStore(nome), GetIntegrationRegistry). SmDesignCopy cria, mas sem
+  informacao de tipo (objeto .NET).
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no

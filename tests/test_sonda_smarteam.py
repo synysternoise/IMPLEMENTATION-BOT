@@ -27,26 +27,25 @@ def atributo(nome, referencia=0):
     return SimpleNamespace(Name=nome, ExternalName=None, ReferencedClassId=referencia)
 
 
-CLASSE_DOC = SimpleNamespace(Name="CATIA Part", ClassId=687, ExternalName="Peca CATIA", ClassType=2,
-                             TableName="TN_CATIA_PART", SuperClassId=5, RevisionManaged=True, FileManaged=True,
-                             PrimaryIdentifier="PART_NUMBER",
-                             Attributes=Colecao([atributo("PART_NUMBER"), atributo("REVISION"),
-                                                 atributo("STATE", referencia=99), atributo("VAZIO")]))
+CLASSE_PECA = SimpleNamespace(Name="CATIA Part", ClassId=687, ExternalName="Peca CATIA", ClassType=2,
+                              TableName="TN_CATIA_PART", SuperClassId=5, RevisionManaged=True, FileManaged=True,
+                              Attributes=Colecao([atributo("CN_PART_NUMBER"), atributo("REVISION"),
+                                                  atributo("STATE", referencia=99), atributo("VAZIO")]))
 CLASSE_LOOKUP = SimpleNamespace(Name="States", ClassId=99, ExternalName="Estados", ClassType=5)
 CLASSE_FLUXO = SimpleNamespace(Name="Flow Node", ClassId=274, ExternalName="Flow Node", ClassType=1)
 
 
 class Objeto(object):
     def __init__(self, pn, rev, object_id, pais=()):
-        self.ClassId, self.ObjectId, self.SmClass = 687, object_id, CLASSE_DOC
-        self.valores = {"PART_NUMBER": pn, "REVISION": rev, "STATE": 3, "VAZIO": " "}
+        self.ClassId, self.ObjectId, self.SmClass = 687, object_id, CLASSE_PECA
+        self.valores = {"CN_PART_NUMBER": pn, "REVISION": rev, "STATE": 3, "VAZIO": " "}
         self.pais = list(pais)
 
     def Value(self, nome):
         return self.valores[nome]
 
     def PrimaryAttributesAsString(self, separador):
-        return separador.join([self.valores["PART_NUMBER"], self.valores["REVISION"]])
+        return separador.join([self.valores["CN_PART_NUMBER"], self.valores["REVISION"]])
 
     def AddAllAttributes(self):
         return None
@@ -56,9 +55,6 @@ class Objeto(object):
 
     def RetrieveLockStatus(self):
         return SimpleNamespace(IsLocked=False, LockedBy="", LockOperation=0, LockDate=None)
-
-    def RetrievePrimaryIdentity(self):
-        return "H-1"
 
     def RetrieveAllRevisions(self, atributos):
         return Colecao([Objeto("H-1", "NC", 1), self])
@@ -82,15 +78,18 @@ class Objeto(object):
         return Colecao([])
 
 
-class Busca(object):
-    """So acha quando a classe e informada (testa a segunda tentativa)."""
+class Registros(object):
+    """Imita a lista de registros do SmarTeam: RecordCount e Value(coluna, linha); sem ValueAsString."""
 
-    def __init__(self, achados):
-        self.achados, self.FileName, self.Directory, self.ResultObjects, self.Classes = achados, "", "", None, None
+    def __init__(self, linhas):
+        self.linhas = linhas
 
-    def Execute(self):
-        self.ResultObjects = Colecao(self.achados if self.Classes is not None else [])
-        return True
+    @property
+    def RecordCount(self):
+        return len(self.linhas)
+
+    def Value(self, coluna, linha):
+        return self.linhas[linha][coluna]
 
 
 class SimpleQuery(object):
@@ -99,21 +98,30 @@ class SimpleQuery(object):
 
     def Run(self):
         self.store.sql.append(self.SelectStatement)
+        if self.store.erro_sql:
+            raise RuntimeError(self.store.erro_sql)
 
     @property
     def QueryResult(self):
-        return "registros"
+        return Registros(self.store.linhas)
 
 
 class Store(object):
-    def __init__(self, achados, por_arquivo=True):
-        self.achados, self.sql, self.por_arquivo = achados, [], por_arquivo
+    def __init__(self, objetos, erro_sql=None):
+        self.objetos = {o.ObjectId: o for o in objetos}
+        self.linhas = [{"CLASS_ID": o.ClassId, "OBJECT_ID": o.ObjectId, "TDM_ID": "SJ_CATPRT-1",
+                        "CN_PART_NUMBER": o.valores["CN_PART_NUMBER"], "REVISION": o.valores["REVISION"],
+                        "STATE": 3, "PHASE": 1, "FILE_NAME": "x.CATPart"} for o in objetos]
+        self.sql, self.erro_sql = [], erro_sql
 
-    def NewSearchObjectsByReferencedFile(self):
-        return Busca(self.achados if self.por_arquivo else [])
+    def NewSimpleQuery(self):
+        return SimpleQuery(self)
 
-    def RetrieveObjectByPrimaryIdentity(self, classe, identidade):
-        raise RuntimeError("identidade invalida")
+    def RetrieveObject(self, classe, objeto):
+        return self.objetos[objeto]
+
+    def ObjectsFromData(self, registros, desconectar):
+        return Colecao([])
 
     def GetSmLookUp(self, classe, item):
         return SimpleNamespace(DisplayName="Released" if (classe, item) == (99, 3) else "?")
@@ -121,28 +129,21 @@ class Store(object):
     def NewQueryDefinition(self):
         return object()
 
-    def NewQuery(self):
-        raise RuntimeError("consulta nao suportada aqui")
 
-    def NewSimpleQuery(self):
-        return SimpleQuery(self)
-
-    def ObjectsFromData(self, registros, desconectar):
-        sql = self.sql[-1] if self.sql else ""
-        return Colecao(self.achados if "TN_CATIA_PART WHERE PART_NUMBER" in sql else [])
-
-
-def _classe(classe_id):
-    if classe_id == 687:
-        return CLASSE_DOC
-    raise RuntimeError("classe {} nao existe aqui".format(classe_id))
-
-
-META = SimpleNamespace(SmAllClasses=Colecao([CLASSE_DOC, CLASSE_LOOKUP, CLASSE_FLUXO]), SmClass=_classe,
-                       NewSmClasses=lambda: SimpleNamespace(Add=lambda i: None),
+META = SimpleNamespace(SmAllClasses=Colecao([CLASSE_PECA, CLASSE_LOOKUP, CLASSE_FLUXO]),
+                       SmIntegrations=Colecao([SimpleNamespace(Name="CATIA V5"), SimpleNamespace(Name="SolidWorks")]),
                        StatesForClass=lambda classe: Colecao([SimpleNamespace(Id=3, Name="Released")]))
 SESSAO = SimpleNamespace(NewSmStrings=lambda: object())
 PECA = Path("C:\\Work\\H-1.CATPart")
+
+
+def objeto_com_tipo(nome_tipo, *metodos):
+    funcoes = [((m, "Objects"), 1) for m in metodos]
+    info = SimpleNamespace(GetTypeAttr=lambda: SimpleNamespace(cFuncs=len(funcoes), cVars=0),
+                           GetFuncDesc=lambda i: SimpleNamespace(memid=i, invkind=1),
+                           GetNames=lambda m: funcoes[m][0], GetDocumentation=lambda m: (nome_tipo,),
+                           GetContainingTypeLib=lambda: (_ for _ in ()).throw(RuntimeError("sem biblioteca")))
+    return SimpleNamespace(_oleobj_=SimpleNamespace(GetTypeInfo=lambda: info))
 
 
 class TesteSonda(unittest.TestCase):
@@ -152,101 +153,82 @@ class TesteSonda(unittest.TestCase):
         self.assertEqual(sonda.itens(Colecao(["a", "b", "c"]), limite=2), ["a", "b"])
         self.assertEqual(sonda.itens(object()), [])
 
-    def test_classes_do_catia_no_relatorio_e_todas_no_arquivo(self):
+    def test_classes_do_ciclo_no_relatorio_e_todas_no_arquivo(self):
         linhas = []
         with tempfile.TemporaryDirectory() as pasta:
             arquivo = Path(pasta) / "classes.txt"
             sonda.listar_classes(META, linhas.append, arquivo)
             todas = arquivo.read_text(encoding="utf-8")
         self.assertIn("Flow Node", todas)
+        self.assertIn("atributos: CN_PART_NUMBER [None], REVISION [None], STATE [None] ->99", todas)
         texto = "\n".join(linhas)
         self.assertIn("Classes do banco: 3", texto)
         self.assertIn("classe 687 | CATIA Part | externo Peca CATIA | subclasse | tabela TN_CATIA_PART", texto)
         self.assertNotIn("Flow Node", texto)
-        self.assertIn("atributos de CATIA Part (687), identificador primario 'PART_NUMBER': PART_NUMBER [None]", texto)
-        self.assertIn("STATE [None] ->99", texto)
 
-    def test_acha_pelo_arquivo_com_a_classe(self):
+    def test_acha_pelo_part_number_e_sonda_o_objeto(self):
         assembly = Objeto("A-9", "B", 50)
         peca = Objeto("H-1", "A", 7, pais=[assembly])
+        store = Store([peca])
         linhas = []
-        achou = sonda.sondar_arquivo(SESSAO, Store([peca]), META, PECA, linhas.append)
+        achou = sonda.sondar_arquivo(SESSAO, store, META, PECA, linhas.append, {})
         texto = "\n".join(linhas)
         self.assertTrue(achou)
-        self.assertIn("busca pelo arquivo H-1.CATPart: 0 objeto(s)", texto)
-        self.assertIn("busca pelo arquivo H-1.CATPart na classe 687: 1 objeto(s)", texto)
+        self.assertEqual(store.sql, ["SELECT CLASS_ID, OBJECT_ID, TDM_ID, CN_PART_NUMBER, REVISION, STATE, PHASE, "
+                                     "FILE_NAME FROM TN_DOCUMENTATION WHERE CN_PART_NUMBER = 'H-1'"])
+        self.assertIn("leitura de registro por ValueAsString(coluna, linha) falhou", texto)
+        self.assertIn("registros lidos por Value(coluna, linha)", texto)
+        self.assertIn("1 documento(s) com o PN H-1", texto)
+        self.assertIn("CLASS_ID=687 | OBJECT_ID=7 | TDM_ID=SJ_CATPRT-1 | CN_PART_NUMBER=H-1 | REVISION=A", texto)
         self.assertIn("objeto CATIA Part (687) | id 7 | H-1 | A", texto)
         self.assertIn("STATE = 3 (Released)", texto)
         self.assertNotIn("VAZIO", texto)
-        self.assertIn("atributo(s) que contem o PN H-1: PART_NUMBER", texto)
         self.assertIn("revisoes: 2", texto)
         self.assertIn("onde e usado (pais): 1", texto)
         self.assertIn("CATIA Part (687) | id 50 | A-9 | B", texto)
         self.assertIn("RetrieveChildren falhou: sem filhos para peca", texto)
 
-    def test_acha_pelo_select_quando_a_busca_por_arquivo_falha(self):
-        store = Store([Objeto("H-1", "A", 7)], por_arquivo=False)
-        linhas = []
-        achou = sonda.sondar_arquivo(SESSAO, store, META, PECA, linhas.append)
-        texto = "\n".join(linhas)
-        self.assertTrue(achou)
-        self.assertIn("RetrieveObjectByPrimaryIdentity(687, H-1) falhou: identidade invalida", texto)
-        self.assertIn("SELECT [SELECT * FROM TN_CATIA_PART WHERE PART_NUMBER LIKE '%H-1%']: 1 objeto(s)", texto)
-        self.assertEqual(store.sql, ["SELECT * FROM TN_CATIA_PART WHERE PART_NUMBER LIKE '%H-1%'"])
-
-    def test_arquivo_sem_objeto(self):
-        linhas = []
-        achou = sonda.sondar_arquivo(SESSAO, Store([], por_arquivo=False), META, Path("C:\\Work\\X.CATPart"),
-                                     linhas.append)
-        texto = "\n".join(linhas)
-        self.assertFalse(achou)
-        self.assertIn("NAO achei o objeto do PN X de nenhuma forma", texto)
-        self.assertIn("SELECT * FROM TN_DOCUMENTATION WHERE PART_NUMBER", texto)
-        self.assertNotIn("NewQuery", texto)   # abre janela de erro no SmarTeam real (Error 02201)
-
-    def test_part_number_e_o_primeiro_candidato(self):
-        classe = SimpleNamespace(Attributes=Colecao([
-            SimpleNamespace(Name="TDM_ID", ExternalName="ID"),
-            SimpleNamespace(Name="CN_PART_NUMBER", ExternalName="Part Number"),
-            SimpleNamespace(Name="DESCRIPTION", ExternalName="Description"),
-            SimpleNamespace(Name="FILE_NAME", ExternalName="File Name"),
-            SimpleNamespace(Name="CN_PN", ExternalName="P/N")]))
-        self.assertEqual(sonda.atributos_candidatos(classe), ["CN_PART_NUMBER", "CN_PN", "FILE_NAME"])
+    def test_leitor_que_funcionou_e_reusado(self):
+        estado, linhas = {}, []
+        store = Store([Objeto("H-1", "A", 7)])
+        sonda.pesquisar_pn(store, "H-1", linhas.append, estado)
+        sonda.pesquisar_pn(store, "H-1", linhas.append, estado)
+        self.assertEqual(estado["leitor"], "Value")
+        self.assertEqual(sum("ValueAsString" in l for l in linhas), 1)
+        self.assertEqual(sum("membros do resultado" in l for l in linhas), 1)
 
     def test_depois_do_primeiro_select_com_erro_nao_tenta_outro(self):
-        class StoreSqlRuim(Store):
-            def NewSimpleQuery(self):
-                store = self
-
-                class Ruim(SimpleQuery):
-                    def Run(self):
-                        store.sql.append(self.SelectStatement)
-                        raise RuntimeError("coluna invalida")
-                return Ruim(self)
-        store = StoreSqlRuim([], por_arquivo=False)
+        store = Store([], erro_sql="coluna invalida")
         estado, linhas = {}, []
-        sonda.sondar_arquivo(SESSAO, store, META, PECA, linhas.append, estado)
-        sonda.sondar_arquivo(SESSAO, store, META, Path("C:\\Work\\H-2.CATPart"), linhas.append, estado)
-        self.assertEqual(len(store.sql), 1)
-        self.assertTrue(estado["sql_falhou"])
-        self.assertIn("SELECT pulado", "\n".join(linhas))
-
-    def test_componentes_de_operacao_so_le_os_nomes(self):
-        def sem_biblioteca():
-            raise RuntimeError("sem biblioteca de tipos")
-        info = SimpleNamespace(GetTypeAttr=lambda: SimpleNamespace(cFuncs=1, cVars=0),
-                               GetFuncDesc=lambda i: SimpleNamespace(memid=0, invkind=1),
-                               GetNames=lambda m: ("CheckIn", "Objects"),
-                               GetDocumentation=lambda m: ("ISmIntegration",),
-                               GetContainingTypeLib=sem_biblioteca)
-        integracao = SimpleNamespace(_oleobj_=SimpleNamespace(GetTypeInfo=lambda: info))
-        app = SimpleNamespace(GetIntegrationTools=lambda sessao: integracao)
-        linhas = []
-        with unittest.mock.patch("win32com.client.Dispatch", side_effect=RuntimeError("classe nao registrada")):
-            sonda.componentes_de_operacao(app, SESSAO, linhas.append)
+        self.assertFalse(sonda.sondar_arquivo(SESSAO, store, META, PECA, linhas.append, estado))
+        self.assertFalse(sonda.sondar_arquivo(SESSAO, store, META, Path("C:\\Work\\H-2.CATPart"), linhas.append, estado))
         texto = "\n".join(linhas)
-        self.assertIn("GetIntegrationTools [ISmIntegration] (1): CheckIn(Objects) [metodo]", texto)
-        self.assertIn("SmartMassLifeCycleOperation.SmLifeCycleManager falhou: classe nao registrada", texto)
+        self.assertEqual(len(store.sql), 1)
+        self.assertIn("falhou: coluna invalida", texto)
+        self.assertIn("SELECT pulado", texto)
+        self.assertIn("NAO achei documento com o PN H-2", texto)
+
+    def test_componentes_criados_no_smarteam_e_integracao_do_catia(self):
+        ciclo = objeto_com_tipo("ISmLifeCycleManager", "CheckIn", "NewRelease")
+        especifica = objeto_com_tipo("ISmCatiaIntegration", "SaveAs")
+
+        def criar(progid, local):
+            if progid == "SmartMassLifeCycleOperation.SmLifeCycleManager":
+                return ciclo
+            raise RuntimeError("nao criado")
+        integracao = objeto_com_tipo("ISmIntegrationStore", "Init")
+        integracao.SpecificIntegrationStore = lambda nome: especifica
+        app = SimpleNamespace(GetIntegrationTools=lambda s: integracao)
+        sessao = SimpleNamespace(Engine=SimpleNamespace(CreateObject=criar))
+        linhas = []
+        sonda.componentes_de_operacao(app, sessao, META, linhas.append)
+        texto = "\n".join(linhas)
+        self.assertIn("Engine.CreateObject(SmartMassLifeCycleOperation.SmLifeCycleManager) [ISmLifeCycleManager] (2): "
+                      "CheckIn(Objects) [metodo], NewRelease(Objects) [metodo]", texto)
+        self.assertIn("Engine.CreateObject(SmarTeam.Std.DesignCopy.SmDesignCopy) falhou: nao criado", texto)
+        self.assertIn("integracoes registradas: CATIA V5, SolidWorks", texto)
+        self.assertIn("SpecificIntegrationStore(CATIA V5) [ISmCatiaIntegration] (1): SaveAs(Objects) [metodo]", texto)
+        self.assertNotIn("SpecificIntegrationStore(SolidWorks)", texto)
 
     def test_exemplos_sao_os_abertos_do_work(self):
         work = "C:\\Users\\teste\\SmarTeam\\Work"
