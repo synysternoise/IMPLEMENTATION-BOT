@@ -1,7 +1,3 @@
-# CATIA e SmarTeam (so no Windows)
+# Necessario (no Windows). O CRF da empresa e Excel.
 pywin32>=305; sys_platform == "win32"
-
-# Leitura do CRF (cada um so e necessario para o formato correspondente)
-openpyxl>=3.0      # Excel
-python-docx>=0.8   # Word
-pdfplumber>=0.9    # PDF
+openpyxl>=3.0

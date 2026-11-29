@@ -33,6 +33,8 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+Para CRF em Word ou PDF: `pip install -r requirements-opcional.txt`.
+
 Crie a pasta `C:\CicloPN` e copie `config.exemplo.txt` para `C:\CicloPN\config.txt`.
 Para usar outra pasta, defina a variável de ambiente `CICLOPN_RAIZ` ou use `--raiz`.
 
