@@ -50,6 +50,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   O usuario abre o Liberado pelo SmarTeam com **Copy File** (janela "Copy File: CATIA Product", copia do
   vault para o Work = ISmObject.CopyFileFromVault): e assim que o ciclo deve pegar 3D/2D sem check-out.
   Arvore mostra "<PN> <ID>" (ex.: SJ_CATPRD-..., SJ_CATPRT-..., STDCATPART-...); File Name = <PN>.<ext>.
+  Pesquisa do usuario (fotos de 2026-11-29): Find object > Search Editor > "All Documents" (classe
+  Documents), campo **Part Number**, opcao "Retrieve only last public revisions". Resultado: colunas
+  Class, State, Part Number, Revision, Description (uma linha por CATProduct/CATDrawing do mesmo PN).
+  Profile Card: Part Number, **Revision "NC.00"** (letra + iteracao; o CRF diz so "NC"), **State "Checked
+  In"** com **Phase "Production Release"**, Drawing Code, Project Code, Catia Version CATIAV5R32.
+  ID do objeto: SJ_CATPRD-000176466. Botao direito: Life Cycle (check-out/in/New Release), Add As Copy
+  (provavel Save As), File Operation > Open / Open For / Copy File. Open: read-only, for edit, temporary.
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no

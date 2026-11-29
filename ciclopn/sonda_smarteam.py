@@ -281,13 +281,13 @@ def achar_objetos(store, meta, caminho: Path, classe_id: int, escrever, estado: 
 
 
 def atributos_candidatos(classe) -> List[str]:
-    """Atributos que podem ter o PN: primeiro o nome do arquivo (no SmarTeam da empresa o arquivo e
-    <PN>.<extensao>), depois o Part Number, depois os outros com cara de PN."""
+    """Atributos que podem ter o PN: primeiro o Part Number (campo que o usuario usa na pesquisa
+    "All Documents"), depois o nome do arquivo (<PN>.<extensao>), depois os outros com cara de PN."""
     def prioridade(atributo):
         texto = "{} {}".format(_ler(atributo, "Name") or "", _ler(atributo, "ExternalName") or "").upper()
-        if "FILE" in texto and "NAME" in texto:
-            return 0
         if ("PART" in texto and ("NUMBER" in texto or "NO" in texto.split())) or texto.split()[-1:] in (["PN"], ["P/N"]):
+            return 0
+        if "FILE" in texto and "NAME" in texto:
             return 1
         if any(p in texto for p in PISTAS_DE_PN):
             return 2

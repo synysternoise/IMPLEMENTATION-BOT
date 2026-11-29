@@ -204,14 +204,14 @@ class TesteSonda(unittest.TestCase):
         self.assertIn("SELECT * FROM TN_DOCUMENTATION WHERE PART_NUMBER", texto)
         self.assertNotIn("NewQuery", texto)   # abre janela de erro no SmarTeam real (Error 02201)
 
-    def test_nome_do_arquivo_e_o_primeiro_candidato(self):
+    def test_part_number_e_o_primeiro_candidato(self):
         classe = SimpleNamespace(Attributes=Colecao([
             SimpleNamespace(Name="TDM_ID", ExternalName="ID"),
             SimpleNamespace(Name="CN_PART_NUMBER", ExternalName="Part Number"),
             SimpleNamespace(Name="DESCRIPTION", ExternalName="Description"),
             SimpleNamespace(Name="FILE_NAME", ExternalName="File Name"),
             SimpleNamespace(Name="CN_PN", ExternalName="P/N")]))
-        self.assertEqual(sonda.atributos_candidatos(classe), ["FILE_NAME", "CN_PART_NUMBER", "CN_PN"])
+        self.assertEqual(sonda.atributos_candidatos(classe), ["CN_PART_NUMBER", "CN_PN", "FILE_NAME"])
 
     def test_depois_do_primeiro_select_com_erro_nao_tenta_outro(self):
         class StoreSqlRuim(Store):
