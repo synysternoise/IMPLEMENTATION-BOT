@@ -38,10 +38,18 @@ log = logging.getLogger("ciclopn.sim")
 _PN_VALIDO = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
 
 
+REV_INICIAL_NC = "NC"   # revisao inicial no padrao da empresa (confirmado com o usuario em 2026-11-29)
+
+
 def proxima_rev(rev: str, inicial: str = "A", pular: str = "IO") -> str:
-    """A -> B (pulando as letras de 'pular'), 01 -> 02. Depois de Z devolve '' (esquema esgotado)."""
+    """NC -> A, A -> B (pulando as letras de 'pular'), 01 -> 02. Depois de Z devolve '' (esgotado)."""
     if not rev:
         return inicial
+    if rev.upper() == REV_INICIAL_NC:
+        letra = "A"
+        while letra in pular.upper():
+            letra = chr(ord(letra) + 1)
+        return letra
     if rev.isdigit():
         return str(int(rev) + 1).zfill(len(rev))
     pular = pular.upper()
@@ -56,7 +64,10 @@ def proxima_rev(rev: str, inicial: str = "A", pular: str = "IO") -> str:
 
 
 def _chave_rev(rev: str) -> Tuple[int, str]:
-    """Ordena revisoes: mais caracteres e maior (Z < AA); mesmo tamanho, ordem alfabetica."""
+    """Ordena revisoes: NC (inicial) antes de tudo; mais caracteres e maior (Z < AA); mesmo tamanho,
+    ordem alfabetica."""
+    if rev.upper() == REV_INICIAL_NC:
+        return (0, "")
     return (len(rev), rev.upper())
 
 

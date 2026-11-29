@@ -35,7 +35,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (cabeçalho na linha 8, dados a partir da 9). Não tem coluna de tipo: o tipo sai da linha. Um CRF tem
   vários PNs: o ciclo roda uma linha por vez (`--linha`). Afetado `N/A` = criação de PN, fora do ciclo.
   O arquivo tem rótulo de sensibilidade "Reserved": se o openpyxl não abrir, o leitor usa o Excel (COM).
-  Falta: rodar `crf <arquivo> --detalhe` no CRF real e confirmar; esquema de revisão "NC" no SmarTeam.
+  "NC" = revisão inicial (confirmado pelo usuário); no simulador NC -> A e NC é a mais antiga.
+  Falta: rodar `crf <arquivo> --detalhe` no CRF real e confirmar; ver como o SmarTeam real numera após NC.
   **Nunca** versionar CRF real nem PNs reais no repositório (testes usam PNs fictícios).
 
 ## Regras do projeto (não negociáveis)

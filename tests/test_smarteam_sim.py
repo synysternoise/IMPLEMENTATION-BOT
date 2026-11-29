@@ -49,6 +49,18 @@ class TesteSimulador(BaseTeste):
         self.assertFalse(somente_leitura(self.sim.caminho(b)))
         self.assertEqual(self.sim.estado(self.a3d.id), "Liberado")   # o original nao muda
 
+    def test_revisao_inicial_nc_vira_a_e_conta_como_mais_antiga(self):
+        nc = self.sim.registrar(self.arquivo_ficticio("nc.CATPart"), "T-200", "NC", "3D", "Liberado")
+        a = self.sim.check_in(self.sim.new_release(nc))
+        self.assertEqual(a.rev, "A")
+        self.sim.liberar(a)
+        self.assertEqual(self.sim.pesquisar("T-200", "3D").rev, "A")   # A e mais nova que NC
+        self.assertEqual(self.sim.estado(nc.id), "Obsoleto")
+
+    def test_save_as_com_revisao_inicial_nc(self):
+        self.config.definir("SIM_REV_INICIAL", "NC")
+        self.assertEqual(self.sim.save_as(self.a3d, "T-300").rev, "NC")
+
     def test_segundo_new_release_com_revisao_em_andamento_e_recusado(self):
         self.sim.new_release(self.a3d)
         self.assertTrue(self.sim.revisao_em_andamento("T-100", "3D"))
@@ -164,6 +176,8 @@ class TesteSimulador(BaseTeste):
 
 class TesteRevisao(unittest.TestCase):
     def test_esquema_de_letras_e_numeros(self):
+        self.assertEqual(proxima_rev("NC"), "A")     # NC = revisao inicial
+        self.assertEqual(proxima_rev("nc"), "A")
         self.assertEqual(proxima_rev("A"), "B")
         self.assertEqual(proxima_rev("H"), "J")      # pula I
         self.assertEqual(proxima_rev("N"), "P")      # pula O

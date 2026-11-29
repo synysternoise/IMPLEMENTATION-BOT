@@ -7,6 +7,7 @@ MODO=SIMULADO
 
 # ---------------- SmarTeam simulado
 SIM_VAULT=C:\CicloPN\sim_vault
+# Revisao com que um PN novo nasce. Na empresa e NC (inicial); depois de NC vem A.
 SIM_REV_INICIAL=A
 SIM_REV_PULAR=IO
 # 1 = permite descartar documento ja com check-in (operacao de admin)
