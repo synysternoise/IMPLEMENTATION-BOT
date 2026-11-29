@@ -55,8 +55,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Class, State, Part Number, Revision, Description (uma linha por CATProduct/CATDrawing do mesmo PN).
   Profile Card: Part Number, **Revision "NC.00"** (letra + iteracao; o CRF diz so "NC"), **State "Checked
   In"** com **Phase "Production Release"**, Drawing Code, Project Code, Catia Version CATIAV5R32.
-  ID do objeto: SJ_CATPRD-000176466. Botao direito: Life Cycle (check-out/in/New Release), Add As Copy
+  ID do objeto no formato SJ_CATPRD-<numero>. Botao direito: Life Cycle (check-out/in/New Release), Add As Copy
   (provavel Save As), File Operation > Open / Open For / Copy File. Open: read-only, for edit, temporary.
+  **Liberado = State "Released"** (icone de check verde), Revision so a letra ("NC"), Phase Production
+  Release, campo Minor Rev Maintenance (ex.: M1). Confirmado pelo usuario com um PN do CRF e o seu
+  sucessor ja reidentificado a mao: o sucessor fica "Checked In" com Revision "NC.00". E assim que o
+  documento novo deve ficar depois do Save As + check-in, antes da aprovacao.
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
