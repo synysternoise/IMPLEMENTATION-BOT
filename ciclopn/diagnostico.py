@@ -125,15 +125,14 @@ def _smarteam(config: Config, anotar) -> None:
 
 
 def _api(config: Config, anotar, objetos) -> None:
-    """Todos os tipos das bibliotecas do SmarTeam: resumo no relatorio, detalhe num arquivo."""
-    resumo = api_com(objetos)
-    for linha in resumo:
-        anotar("SmarTeam API | {}".format(linha))
+    """Todos os tipos das bibliotecas do SmarTeam vao para um arquivo (no relatorio, so o total)."""
     arquivo = Path(str(config.raiz)) / "smarteam_api.txt"
     try:
+        detalhe = api_com(objetos, detalhe=True)
         arquivo.parent.mkdir(parents=True, exist_ok=True)
-        arquivo.write_text("\n".join(api_com(objetos, detalhe=True)) + "\n", encoding="utf-8")
-        anotar("SmarTeam: API completa (com descricoes) em {}".format(arquivo))
+        arquivo.write_text("\n".join(detalhe) + "\n", encoding="utf-8")
+        tipos = sum(1 for linha in detalhe if linha.startswith(("interface ", "enum ")))
+        anotar("SmarTeam: API com {} tipos (e descricoes) gravada em {}".format(tipos, arquivo))
     except OSError as e:
         anotar("SmarTeam: nao gravei {}: {}".format(arquivo, e))
 

@@ -6,8 +6,8 @@ So leitura: nao cria, nao salva e nao envia nada no CATIA nem no SmarTeam. Nao r
 Pode rodar quantas vezes precisar. O resultado tambem fica em C:\\CicloPN\\relatorio_pc.txt.
 
 Passo 1: diagnostico do CATIA/SmarTeam e leitura do CRF que estiver em C:\\CicloPN\\crf\\.
-Passo 2 (agora): o diagnostico tambem lista a API do SmarTeam (so le) e grava
-C:\\CicloPN\\smarteam_api.txt com as descricoes.
+Passo 2 (agora): sonda do SmarTeam (so le): classes do banco e, para uma peca, uma montagem e um
+desenho abertos no CATIA, o objeto do SmarTeam com atributos, revisoes e onde e usado.
 """
 import hashlib
 import os
@@ -34,18 +34,19 @@ PASTAS_IGNORADAS = {".venv", "venv", ".idea", ".git", "__pycache__"}
 # arquivo: (linhas, assinatura)
 MANIFESTO = {
     "ciclopn/__init__.py": (8, '495b95eaac194d17'),
-    "ciclopn/__main__.py": (177, 'deee7fedfa5a36b4'),
+    "ciclopn/__main__.py": (185, 'c31c5a8fb43e4f15'),
     "ciclopn/config.py": (61, '31d5b1a41e90a6f7'),
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
     "ciclopn/modelos.py": (76, '79b0e505f4868c39'),
     "ciclopn/crf.py": (536, '11e2258660020917'),
-    "ciclopn/diagnostico.py": (295, '16b267e424a16a05'),
+    "ciclopn/diagnostico.py": (294, '83ec9a11c57d41d7'),
     "ciclopn/smarteam.py": (66, '0e735797177f99dd'),
     "ciclopn/smarteam_real.py": (76, 'e4a2f0e2e0dc31a8'),
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
     "ciclopn/catia/base.py": (58, 'f7cfb7fabe2242ad'),
     "ciclopn/catia/com.py": (316, 'fcdf27c321b6508a'),
+    "ciclopn/sonda_smarteam.py": (349, 'e0866a55fdd6053b'),
 }
 
 REDE = re.compile(
@@ -256,6 +257,17 @@ def diagnostico() -> bool:
     return True
 
 
+def sonda_smarteam() -> bool:
+    """Passo 2: le no SmarTeam as classes e os objetos dos arquivos abertos no CATIA. So leitura."""
+    codigo, texto = rodar([sys.executable, "-m", "ciclopn", "sonda-smarteam"], 600)
+    if codigo != 0:
+        erro("A sonda do SmarTeam nao achou objeto (ou falhou):")
+    else:
+        ok("Sonda do SmarTeam:")
+    mostrar(recuado(texto))
+    return codigo == 0
+
+
 def ler_crfs() -> bool:
     if not os.path.isdir(PASTA_CRF):
         aviso("A pasta {} nao existe. Crie, copie o Excel do CRF para la e rode de novo.".format(PASTA_CRF))
@@ -322,8 +334,9 @@ def main() -> int:
     tudo_certo = not problemas and bibliotecas
     if tudo_certo:
         diag = diagnostico()
+        sonda = sonda_smarteam() if diag else False
         crf = ler_crfs()
-        tudo_certo = diag and crf
+        tudo_certo = diag and sonda and crf
     mostrar()
     if tudo_certo:
         mostrar("TUDO CERTO. Mande uma foto desta tela (ou o relatorio).")

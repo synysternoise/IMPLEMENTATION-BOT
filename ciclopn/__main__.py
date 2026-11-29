@@ -10,6 +10,7 @@
                                                     Fase 8: ciclo completo (uma linha do CRF)
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
+    python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
 
 Codigo de saida: 0 = ok, 1 = falhou.
 """
@@ -54,6 +55,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
     p.add_argument("o_que", choices=["abrir", "componentes", "vistas"])
     p.add_argument("arquivo")
+
+    p = sub.add_parser("sonda-smarteam", help="le o SmarTeam real, sem alterar nada (Fase 0, passo 2)")
+    p.add_argument("arquivos", nargs="*", help="arquivos de exemplo (padrao: abertos no CATIA a partir do Work)")
 
     args = parser.parse_args(argv)
     config = Config.carregar(args.raiz)
@@ -131,6 +135,10 @@ def _executar(args, config: Config) -> int:
 
     if args.comando == "sonda":
         return _sonda(args, config)
+
+    if args.comando == "sonda-smarteam":
+        from .sonda_smarteam import executar as sondar_smarteam
+        return 0 if sondar_smarteam(config, args.arquivos) else 1
 
     return 1
 

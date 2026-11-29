@@ -34,6 +34,14 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (GetActiveObject); `SmApplic.SmApplication` não existe. `Engine` OK; `Engine.Sessions` é método
   (late binding), não coleção: ajustar no diagnóstico/sonda do SmarTeam (passo 2). Sem git: cópia à mão
   guiada pelo `verificar.py`.
+  API do SmarTeam lida em 2026-11-29 (biblioteca SmApplic, 173 tipos; lista completa em
+  `C:\CicloPN\smarteam_api.txt` no PC da empresa): `Engine.Sessions(0)` -> ISmSession
+  (UserLoggedOn=True, SMTEAM32.INI) -> `ObjectStore` (ISmObjectStore: NewQuery, NewSimpleQuery,
+  NewSearchObjectsByReferencedFile, RetrieveObject...) e `MetaInfo` (ISmMetaInfo: SmAllClasses,
+  SmClassByName, StatesForClass). ISmObject: Value(Name), RetrieveAllRevisions, RetrieveParents,
+  RetrieveChildren, RetrieveLastRevisionObject, RetrieveLockStatus. Check-out/check-in/Save As/New
+  Release NAO estao na SmApplic: devem vir da integracao (GetIntegrationTools) ou de outro servico.
+  Passo 2 em andamento: `sonda-smarteam` (so leitura) acha o objeto dos arquivos abertos do Work.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
@@ -78,7 +86,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/catia/com.py` | CATIA real via pywin32 (pontos `VALIDAR`) + sondas só de leitura |
 | `ciclopn/catia/falso.py` | CATIA falso (arquivos JSON) para os testes |
 | `ciclopn/ciclo.py` | Orquestrador das Fases 3 a 8, com rollback e modo ensaio |
-| `ciclopn/diagnostico.py` | Fase 0 |
+| `ciclopn/diagnostico.py` | Fase 0 (inclui a API do SmarTeam em `<raiz>\smarteam_api.txt`) |
+| `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |
 | `verificar.py` | PC da empresa (sem git, cópia à mão): confere os arquivos pelo MANIFESTO, instala bibliotecas, diagnóstico e CRF; gera `relatorio_pc.txt` |
