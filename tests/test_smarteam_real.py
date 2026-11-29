@@ -115,6 +115,9 @@ class TesteSmarTeamReal(unittest.TestCase):
         bloqueado = Ciclo(Config({}), st, None).executar(PedidoMudanca("P-1", "M-1", REIDENTIFICACAO), ensaio=True)
         self.assertFalse(bloqueado.sucesso)
         self.assertIn("ja existe", bloqueado.erro)
+        self.assertTrue(bloqueado.resumo().startswith("ENSAIO PAROU - nada foi alterado"))
+        self.assertIn("motivo: PN novo M-1 (3D) ja existe", bloqueado.resumo())
+        self.assertTrue(ok.resumo().startswith("ENSAIO OK"))
         revisao = Ciclo(Config({}), st, None).executar(PedidoMudanca("M-3", "M-3", REVISAO), ensaio=True)
         self.assertFalse(revisao.sucesso)
 

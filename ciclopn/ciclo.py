@@ -42,7 +42,9 @@ class ResultadoCiclo:
 
     def resumo(self) -> str:
         if self.ensaio:
-            return "ENSAIO OK - nada foi alterado ({})".format(self.pedido.descricao())
+            if self.sucesso:
+                return "ENSAIO OK - nada foi alterado ({})".format(self.pedido.descricao())
+            return "ENSAIO PAROU - nada foi alterado ({}) | motivo: {}".format(self.pedido.descricao(), self.erro)
         if self.sucesso:
             return "SUCESSO - {}".format(self.pedido.descricao())
         texto = "FALHOU - {} | {}".format(self.pedido.descricao(), self.erro)
@@ -81,7 +83,10 @@ class Ciclo:
         except Exception as e:   # qualquer falha (inclusive do COM) precisa acionar o rollback
             self._resultado.erro = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
             log.error("CICLO | falhou: %s", self._resultado.erro)
-            self._rollback()
+            if self._criados or self._abertos or self._com_checkin:
+                self._rollback()
+            else:
+                log.info("ROLLBACK | nada foi criado nem aberto: nada a desfazer")
             log.error("CICLO | %s", self._resultado.resumo())
         return self._resultado
 
