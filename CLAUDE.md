@@ -89,6 +89,18 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Iteracao pode ter 2 ou 3 digitos (NC.00, C.000). Engine.CreateObject cria SmLifeCycleManager
   (ISmLifeCycleManager: CreateTaskForObject, CreateDefaultTaskGroup, LifeCycleOperation,
   GetLinksToSingleObject) e PerformLCOperations (.NET: PerformLCOperation(sessao, lista, operacao, log, ...)).
+  Relatorio de 2026-11-29 17:11 (sem janela), so SQL direto:
+  - Tabela STATE (classe 16392): 0 New, 1 Checked In, 2 Checked Out, 3 Released, 4 Obsolete (OBJECT_ID = codigo,
+    TDM_NAME = nome). Tabela PHASE (16393): 1 Preliminary Design, 8 Production Release, 9 Unvalidated Release.
+    Lista = tabela da classe (MetaInfo.SmClass(id).TableName) lida com SELECT *; tem coluna VALUE_ORDER.
+  - Onde e usado: DOCUMEN_TREE (Documents Tree): PAR_OBJECT_ID/OBJECT_ID1 (CLASS_ID1) = montagem,
+    SON_OBJECT_ID/OBJECT_ID2 (CLASS_ID2) = componente, CN_QUANTITY, CN_PL_SEQUENCE. Os pais apontam para a
+    revisao liberada do componente (OBJECT_ID da revisao). Desenho aparece como filho de Folder (classe 20).
+  - TDM_CAT_REF_LNK, TDM_CAT_DESIGN_LNK, TN_LINK_00007: OBJECT_ID1/2, CLASS_ID1/2; nenhuma linha com o 3D
+    ou o desenho principal testados (ligacao desenho -> 3D ainda nao achada).
+  - Drawing Code: CN_DRAWING_CODE (->lista classe 866) existe so nas subclasses (TN_CATIA_PART/PRODUCT/
+    DRAWING), nao em TN_DOCUMENTATION (que tem CN_DRAWING_CODE1). Description = TDM_DESCRIPTION, Nomenclature =
+    CN_NOMENCLATURE (em TN_DOCUMENTATION). Profile Card mostra "Drawing Code: IN".
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
