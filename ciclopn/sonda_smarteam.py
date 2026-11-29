@@ -11,9 +11,11 @@ O que mostra, para escrever o smarteam_real.py com base no que o SmarTeam da emp
      integracao do CATIA: so os nomes dos comandos, sem chamar nenhum.
 
 Cada chamada fica num try: um erro aparece no relatorio e a sonda segue.
-ATENCAO: o SmarTeam abre janela de erro (modal) em alguns parametros invalidos, em vez de so
-devolver o erro (ex.: NewQuery com Role "A" -> "Error No 02201 Invalid Role"). Por isso a sonda
-nao chuta parametros de NewQuery nem de RetrieveObjectByPrimaryIdentity.
+ATENCAO: o SmarTeam abre janela de erro (modal) em vez de so devolver o erro em: NewQuery com Role
+"A" (Error 02201); ler Attributes de classes de lookup e traduzir codigos de lista (GetSmLookUp,
+StatesForClass) -> ORA-00904 "VALUE_ORDER", uma janela por chamada. A sonda nao faz nada disso.
+Cada etapa escreve "etapa: ..." no log antes de comecar: se abrir janela, a ultima etapa do log
+(C:\\CicloPN\\logs) diz onde foi.
 """
 import logging
 import os
@@ -27,7 +29,7 @@ log = logging.getLogger("ciclopn.sonda_smarteam")
 
 EXTENSOES = (".catpart", ".catproduct", ".catdrawing")
 MAX_RELACIONADOS = 15
-MAX_DOCUMENTOS_SONDADOS = 2
+MAX_DOCUMENTOS_SONDADOS = 1
 TIPOS_DE_CLASSE = {1: "superclasse", 2: "subclasse", 3: "interna", 4: "subclasse de link", 5: "lookup",
                    6: "link hierarquico", 7: "link um nivel", 8: "link complexo", 9: "lookup interno"}
 # Classes e atributos vistos no SmarTeam da empresa (sonda de 2026-11-29)
@@ -36,7 +38,8 @@ TABELA_DOCUMENTOS = "TN_DOCUMENTATION"
 CLASSES_DO_CICLO = (CLASSE_DOCUMENTOS, 684, 687, 688)   # Documents, CATIA Drawing, Part, Product
 ATRIBUTO_PN = "CN_PART_NUMBER"
 COLUNAS_PESQUISA = ("CLASS_ID", "OBJECT_ID", "TDM_ID", "CN_PART_NUMBER", "REVISION", "STATE", "PHASE",
-                    "FILE_NAME")
+                    "FILE_NAME")   # STATE/PHASE vem como codigo (numero), sem traduzir
+RUN_QUERY_DIRETO = 1   # RunQueryModeEnum.rqmDirect
 # Componentes que podem fazer as operacoes que gravam (so a lista de comandos e lida)
 PROGIDS_OPERACOES = ("SmartMassLifeCycleOperation.SmLifeCycleManager",
                      "SmarTeam.Std.PerformLCOperations.PerformLCOperations",
@@ -57,6 +60,7 @@ def executar(config: Config, arquivos: Optional[List[str]] = None, anotar: Calla
     meta = _tente(escrever, "Session.MetaInfo", lambda: sessao.MetaInfo)
     if store is None or meta is None:
         return False
+    escrever("etapa: classes")
     listar_classes(meta, escrever, Path(str(config.raiz)) / "smarteam_classes.txt")
     if not arquivos:
         arquivos = arquivos_de_exemplo(escrever)
@@ -67,6 +71,7 @@ def executar(config: Config, arquivos: Optional[List[str]] = None, anotar: Calla
     if not arquivos:
         escrever("Nenhum arquivo de exemplo. Abra pelo SmarTeam uma peca, uma montagem e um desenho no "
                  "CATIA, ou passe os arquivos: python -m ciclopn sonda-smarteam <arquivo>")
+    escrever("etapa: componentes")
     componentes_de_operacao(app, sessao, meta, escrever, Path(str(config.raiz)) / "smarteam_api_operacoes.txt")
     escrever("Sonda do SmarTeam terminou: {}".format("objeto(s) encontrado(s)" if achou else "NENHUM objeto encontrado"))
     return achou
@@ -256,9 +261,14 @@ def pesquisar_pn(store, pn: str, escrever, estado: Optional[dict] = None) -> lis
         return []
     sql = "SELECT {} FROM {} WHERE {} = '{}'".format(", ".join(COLUNAS_PESQUISA), TABELA_DOCUMENTOS,
                                                      ATRIBUTO_PN, pn.replace("'", "''"))
+    escrever("  etapa: pesquisa ({})".format(sql))
     try:
         consulta = store.NewSimpleQuery()
         consulta.SelectStatement = sql
+        try:
+            consulta.RunQueryMode = RUN_QUERY_DIRETO   # SQL vai direto ao banco, sem o SmarTeam reescrever
+        except Exception:
+            pass
         consulta.Run()
         registros = consulta.QueryResult
     except Exception as e:
@@ -320,7 +330,8 @@ def ler_registros(registros, colunas, escrever, estado: Optional[dict] = None) -
 
 
 def atributos_preenchidos(obj, store) -> List[tuple]:
-    """[(nome, valor, texto do lookup)] dos atributos da classe que tem valor."""
+    """[(nome, valor, texto)] dos atributos da classe que tem valor. NAO traduz os codigos das listas
+    (GetSmLookUp): no SmarTeam da empresa cada traducao abriu uma janela de erro (ORA-00904 VALUE_ORDER)."""
     classe = _ler(obj, "SmClass")
     lista = _ler(classe, "Attributes") if classe is not None else None
     achados = []
@@ -334,19 +345,14 @@ def atributos_preenchidos(obj, store) -> List[tuple]:
             continue
         if valor is None or (isinstance(valor, str) and not valor.strip()):
             continue
-        texto = ""
         referencia = _ler(atributo, "ReferencedClassId")
-        if referencia and isinstance(valor, (int, float)) and valor:
-            try:
-                item = store.GetSmLookUp(referencia, int(valor))
-                texto = " ({})".format(_ler(item, "DisplayName") or _ler(item, "Name"))
-            except Exception:
-                pass
+        texto = " (->lista {})".format(referencia) if referencia else ""
         achados.append((nome, valor, texto))
     return achados
 
 
 def sondar_objeto(sessao, store, meta, obj, pn: str, escrever) -> None:
+    escrever("  etapa: objeto (atributos)")
     escrever("  --- objeto {}".format(_resumo_objeto(obj)))
     _tente(escrever, "AddAllAttributes", obj.AddAllAttributes)
     _tente(escrever, "RetrieveAttributes", obj.RetrieveAttributes)
@@ -359,16 +365,15 @@ def sondar_objeto(sessao, store, meta, obj, pn: str, escrever) -> None:
     if trava is not None:
         escrever("    bloqueio: travado={} por={} operacao={} data={}".format(
             _ler(trava, "IsLocked"), _ler(trava, "LockedBy"), _ler(trava, "LockOperation"), _ler(trava, "LockDate")))
-    estados = _tente(escrever, "MetaInfo.StatesForClass", lambda: meta.StatesForClass(obj.ClassId))
-    if estados is not None:
-        escrever("    estados da classe: {}".format(_descrever(estados)))
 
+    escrever("    etapa: revisoes")
     revisoes = _tente(escrever, "RetrieveAllRevisions", lambda: obj.RetrieveAllRevisions(sessao.NewSmStrings()))
     _listar("revisoes", revisoes, escrever)
     for filtro, nome in ((1, "ultima (rfLast)"), (2, "mais recente (rfLatest)")):
         ultima = _tente(escrever, "RetrieveLastRevisionObject", lambda f=filtro: obj.RetrieveLastRevisionObject(f))
         if ultima is not None:
             escrever("    revisao {}: {}".format(nome, _resumo_objeto(ultima)))
+    escrever("    etapa: ligacoes")
     for metodo, rotulo in (("RetrieveParents", "onde e usado (pais)"), ("RetrieveChildren", "filhos"),
                            ("RetrieveRelations", "relacoes"), ("RetrieveDependencies", "dependencias"),
                            ("RetrieveReverseDependencies", "dependencias reversas")):

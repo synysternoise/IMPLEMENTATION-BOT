@@ -49,6 +49,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   "Invalid Role ... Expected null, Class Id or one of F S L"). Nada de chutar parametros na API.
   Ler `Attributes` de todas as 539 classes abriu uma janela por classe (ORA-00904 "VALUE_ORDER", banco
   Oracle): nunca varrer objetos em massa; so as classes do ciclo (5, 684, 687, 688).
+  Suspeita forte (a confirmar pelo log): traduzir codigo de lista (GetSmLookUp/StatesForClass) abre a
+  mesma janela, uma por atributo. A sonda nao traduz mais; mostra o codigo e "etapa: ..." no log.
   O usuario abre o Liberado pelo SmarTeam com **Copy File** (janela "Copy File: CATIA Product", copia do
   vault para o Work = ISmObject.CopyFileFromVault): e assim que o ciclo deve pegar 3D/2D sem check-out.
   Arvore mostra "<PN> <ID>" (ex.: SJ_CATPRD-..., SJ_CATPRT-..., STDCATPART-...); File Name = <PN>.<ext>.

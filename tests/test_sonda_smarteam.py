@@ -108,6 +108,7 @@ class SimpleQuery(object):
         self.store, self.SelectStatement = store, ""
 
     def Run(self):
+        self.store.modo = getattr(self, "RunQueryMode", None)
         self.store.sql.append(self.SelectStatement)
         if self.store.erro_sql:
             raise RuntimeError(self.store.erro_sql)
@@ -134,8 +135,11 @@ class Store(object):
     def ObjectsFromData(self, registros, desconectar):
         return Colecao([])
 
+    lookups = 0
+
     def GetSmLookUp(self, classe, item):
-        return SimpleNamespace(DisplayName="Released" if (classe, item) == (99, 3) else "?")
+        Store.lookups += 1   # no SmarTeam real cada chamada abriu janela de erro (ORA-00904)
+        raise RuntimeError("ORA-00904: VALUE_ORDER: invalid identifier")
 
     def NewQueryDefinition(self):
         return object()
@@ -143,7 +147,7 @@ class Store(object):
 
 META = SimpleNamespace(SmAllClasses=Colecao([CLASSE_PECA, CLASSE_LOOKUP, CLASSE_FLUXO]),
                        SmIntegrations=Colecao([SimpleNamespace(Name="CATIA V5"), SimpleNamespace(Name="SolidWorks")]),
-                       StatesForClass=lambda classe: Colecao([SimpleNamespace(Id=3, Name="Released")]))
+                       StatesForClass=lambda classe: (_ for _ in ()).throw(AssertionError("abre janela")))
 SESSAO = SimpleNamespace(NewSmStrings=lambda: object())
 PECA = Path("C:\\Work\\H-1.CATPart")
 
@@ -186,6 +190,7 @@ class TesteSonda(unittest.TestCase):
         achou = sonda.sondar_arquivo(SESSAO, store, META, PECA, linhas.append, {})
         texto = "\n".join(linhas)
         self.assertTrue(achou)
+        self.assertEqual(store.modo, 1)   # rqmDirect
         self.assertEqual(store.sql, ["SELECT CLASS_ID, OBJECT_ID, TDM_ID, CN_PART_NUMBER, REVISION, STATE, PHASE, "
                                      "FILE_NAME FROM TN_DOCUMENTATION WHERE CN_PART_NUMBER = 'H-1'"])
         self.assertIn("leitura de registro por ValueAsString(coluna, linha) falhou", texto)
@@ -193,7 +198,11 @@ class TesteSonda(unittest.TestCase):
         self.assertIn("1 documento(s) com o PN H-1", texto)
         self.assertIn("CLASS_ID=687 | OBJECT_ID=7 | TDM_ID=SJ_CATPRT-1 | CN_PART_NUMBER=H-1 | REVISION=A", texto)
         self.assertIn("objeto CATIA Part (687) | id 7 | H-1 | A", texto)
-        self.assertIn("STATE = 3 (Released)", texto)
+        self.assertIn("STATE = 3 (->lista 99)", texto)
+        self.assertEqual(Store.lookups, 0)
+        self.assertNotIn("StatesForClass", texto)
+        for etapa in ("etapa: pesquisa", "etapa: objeto", "etapa: revisoes", "etapa: ligacoes"):
+            self.assertIn(etapa, texto)
         self.assertNotIn("VAZIO", texto)
         self.assertIn("revisoes: 2", texto)
         self.assertIn("onde e usado (pais): 1", texto)
