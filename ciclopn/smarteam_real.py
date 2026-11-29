@@ -173,6 +173,32 @@ class SmarTeamReal(SmarTeam):
                 montagens.append(self._documento(atual))
         return montagens
 
+    def relatorio(self, pn: str) -> List[str]:
+        """O que o ciclo enxerga de um PN, so lendo: 3D e desenho liberados, revisoes em andamento e
+        montagens que usam o PN. Cada parte que falha aparece no texto e o resto segue."""
+        linhas = self.linhas_do_pn(pn)
+        saida = ["PN {}: {} documento(s) no SmarTeam".format(pn, len(linhas))]
+        if not linhas:
+            return saida
+        doc3d = None
+        for tipo in (TIPO_3D, TIPO_2D):
+            try:
+                doc = self.pesquisar(pn, tipo)
+                saida.append("  {} Liberado: rev {} (ID {}, arquivo {})".format(tipo, doc.rev, doc.id, doc.arquivo))
+                if tipo == TIPO_3D:
+                    doc3d = doc
+            except ErroSmarTeam as e:
+                saida.append("  {}: {}".format(tipo, e))
+            andamento = regras.em_andamento(linhas, tipo, self.state_liberado, pn=pn)
+            saida.append("  {} em andamento: {}".format(
+                tipo, ", ".join("rev {} (ID {})".format(l.rev, l.id) for l in andamento) or "nada"))
+        if doc3d is not None:
+            montagens = self.onde_usado(doc3d)
+            saida.append("  montagens que usam o PN (revisao liberada mais recente): {}".format(len(montagens)))
+            for m in montagens:
+                saida.append("    {} rev {} (ID {})".format(m.pn, m.rev, m.id))
+        return saida
+
     # ------------------------------------------------------------ operacoes que gravam (ainda nao)
 
     def _sem_real(self, operacao: str):

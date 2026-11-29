@@ -36,7 +36,7 @@ PASTAS_IGNORADAS = {".venv", "venv", ".idea", ".git", "__pycache__"}
 # arquivo: (linhas, assinatura)
 MANIFESTO = {
     "ciclopn/__init__.py": (8, '495b95eaac194d17'),
-    "ciclopn/__main__.py": (205, 'e9970113499e0d52'),
+    "ciclopn/__main__.py": (217, '4f9b89b64e73b492'),
     "ciclopn/config.py": (61, '31d5b1a41e90a6f7'),
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
@@ -44,7 +44,7 @@ MANIFESTO = {
     "ciclopn/crf.py": (536, '11e2258660020917'),
     "ciclopn/diagnostico.py": (294, '83ec9a11c57d41d7'),
     "ciclopn/smarteam.py": (70, 'c5198315e23408c1'),
-    "ciclopn/smarteam_real.py": (202, 'bdbbd1c66f977296'),
+    "ciclopn/smarteam_real.py": (228, 'd7634f343ae0d081'),
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
     "ciclopn/catia/base.py": (58, 'f7cfb7fabe2242ad'),
     "ciclopn/catia/com.py": (316, 'fcdf27c321b6508a'),

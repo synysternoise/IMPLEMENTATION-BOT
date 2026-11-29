@@ -121,6 +121,20 @@ class TesteSmarTeamReal(unittest.TestCase):
         revisao = Ciclo(Config({}), st, None).executar(PedidoMudanca("M-3", "M-3", REVISAO), ensaio=True)
         self.assertFalse(revisao.sucesso)
 
+    def test_relatorio_do_pn(self):
+        st, _ = real()
+        texto = "\n".join(st.relatorio("P-1"))
+        self.assertIn("PN P-1: 6 documento(s) no SmarTeam", texto)
+        self.assertIn("3D Liberado: rev B (ID 11", texto)
+        self.assertIn("2D Liberado: rev B (ID 20", texto)
+        self.assertIn("3D em andamento: nada", texto)
+        self.assertIn("montagens que usam o PN (revisao liberada mais recente): 1", texto)
+        self.assertIn("    M-1 rev A (ID 31)", texto)
+        novo = "\n".join(st.relatorio("M-3"))
+        self.assertIn("3D: PN M-3 nao tem 3D Liberado no SmarTeam", novo)
+        self.assertIn("3D em andamento: rev NC.00 (ID 50)", novo)
+        self.assertEqual(st.relatorio("X-9"), ["PN X-9: 0 documento(s) no SmarTeam"])
+
     def test_consulta_sql_le_o_resultado_e_converte_erro(self):
         class Registros(object):
             RecordCount = 2

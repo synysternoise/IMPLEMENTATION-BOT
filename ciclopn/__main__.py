@@ -11,6 +11,7 @@
                                                     --ensaio --real valida no SmarTeam real, so lendo
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
+    python -m ciclopn consultar-pn PN [PN ...]      o que o ciclo ve do PN no SmarTeam real (so leitura)
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
     python -m ciclopn preencher-crf <arquivo>       Description e Drawing Code do SmarTeam para a CRF (ensaio)
 
@@ -59,6 +60,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
     p.add_argument("o_que", choices=["abrir", "componentes", "vistas"])
     p.add_argument("arquivo")
+
+    p = sub.add_parser("consultar-pn", help="mostra o que o ciclo ve de um PN no SmarTeam real (so leitura)")
+    p.add_argument("pns", nargs="+")
 
     p = sub.add_parser("sonda-smarteam", help="le o SmarTeam real, sem alterar nada (Fase 0, passo 2)")
     p.add_argument("arquivos", nargs="*", help="arquivos de exemplo (padrao: abertos no CATIA a partir do Work)")
@@ -151,6 +155,14 @@ def _executar(args, config: Config) -> int:
 
     if args.comando == "sonda":
         return _sonda(args, config)
+
+    if args.comando == "consultar-pn":
+        from .smarteam_real import SmarTeamReal
+        st = SmarTeamReal(config)
+        for pn in args.pns:
+            for texto in st.relatorio(pn):
+                print(texto)
+        return 0
 
     if args.comando == "sonda-smarteam":
         from .sonda_smarteam import executar as sondar_smarteam
