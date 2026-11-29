@@ -73,6 +73,9 @@ def _ler_grade(caminho: Path, config: Config) -> Grade:
     ext = caminho.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
         return _grade_excel(caminho, config.get("CRF_ABA", ABA_PADRAO))
+    if ext in (".xlsb", ".xls"):
+        # O CRF da empresa e .xlsb (Excel binario), que o openpyxl nao le: vai direto pelo Excel
+        return _grade_excel_com_erro_claro(caminho, config.get("CRF_ABA", ABA_PADRAO))
     if ext == ".csv":
         return _grade_csv(caminho)
     if ext == ".docx":
@@ -81,7 +84,16 @@ def _ler_grade(caminho: Path, config: Config) -> Grade:
         return _grade_pdf(caminho)
     if ext == ".txt":
         return [[linha] for linha in _texto(caminho).splitlines()]
-    raise ErroCRF("formato de CRF nao suportado: {} (use xlsx, csv, docx, pdf ou txt)".format(ext))
+    raise ErroCRF("formato de CRF nao suportado: {} (use xlsx, xlsb, xlsm, xls, csv, docx, pdf ou txt)".format(ext))
+
+
+def _grade_excel_com_erro_claro(caminho: Path, aba: str) -> Grade:
+    try:
+        return _grade_excel_com(caminho, aba)
+    except ErroCRF:
+        raise
+    except Exception as e:
+        raise ErroCRF("nao consegui ler {} pelo Excel: {}".format(caminho.name, e))
 
 
 def _grade_excel(caminho: Path, aba: str) -> Grade:

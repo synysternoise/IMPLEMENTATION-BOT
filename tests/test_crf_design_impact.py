@@ -179,6 +179,23 @@ class TesteExcelProtegido(unittest.TestCase):
         com.assert_called_once_with(self.caminho, "Design Impact")
         self.assertEqual((pedido.pn_antigo, pedido.pn_novo), ("A-1", "A-2"))
 
+    def test_xlsb_vai_direto_pelo_excel(self):
+        # O CRF da empresa e .xlsb (Excel binario), que o openpyxl nao abre
+        xlsb = self.caminho.with_suffix(".xlsb")
+        xlsb.write_bytes(b"binario do Excel")
+        grade = [["AFFECTED P/N", "NEW P/N OR REVISION"], ["A-1", "A-2"]]
+        with mock.patch.object(modulo_crf, "_grade_excel_com", return_value=grade) as com:
+            pedido = ler_crf(xlsb, Config({}))
+        com.assert_called_once_with(xlsb, "Design Impact")
+        self.assertEqual(pedido.pn_novo, "A-2")
+
+    def test_xlsb_com_erro_do_excel_vira_errocrf(self):
+        xlsb = self.caminho.with_suffix(".xlsb")
+        xlsb.write_bytes(b"binario do Excel")
+        with mock.patch.object(modulo_crf, "_grade_excel_com", side_effect=RuntimeError("Excel ocupado")):
+            with self.assertRaisesRegex(ErroCRF, "nao consegui ler protegido.xlsb pelo Excel: Excel ocupado"):
+                ler_crf(xlsb, Config({}))
+
     def test_se_os_dois_falharem_mostra_os_dois_erros(self):
         with mock.patch.object(modulo_crf, "_grade_excel_com", side_effect=RuntimeError("Excel recusou")):
             with self.assertRaises(ErroCRF) as ctx:

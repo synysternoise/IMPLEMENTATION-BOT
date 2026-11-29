@@ -25,7 +25,7 @@ IMPORTS = (
 GITHUB = "https://github.com/synysternoise/IMPLEMENTATION-BOT/blob/main/"
 RAIZ = os.environ.get("CICLOPN_RAIZ", r"C:\CicloPN")
 PASTA_CRF = os.path.join(RAIZ, "crf")
-EXTENSOES_CRF = (".xlsx", ".xlsm", ".xls")
+EXTENSOES_CRF = (".xlsx", ".xlsb", ".xlsm", ".xls")   # o CRF da empresa e .xlsb
 PASTAS_IGNORADAS = {".venv", "venv", ".idea", ".git", "__pycache__"}
 
 # Gerado com:  python verificar.py --manifesto
@@ -37,7 +37,7 @@ MANIFESTO = {
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
     "ciclopn/modelos.py": (76, '79b0e505f4868c39'),
-    "ciclopn/crf.py": (509, '8dc1444b6dc82a42'),
+    "ciclopn/crf.py": (521, 'f849e5fd7bf5c4a4'),
     "ciclopn/diagnostico.py": (101, '7bb868dca548af03'),
     "ciclopn/smarteam.py": (66, '0e735797177f99dd'),
     "ciclopn/smarteam_real.py": (76, '6d616d337fcc4231'),

@@ -101,6 +101,9 @@ class TesteCRF(unittest.TestCase):
         certo, texto = self.rodar(verificar.ler_crfs)
         self.assertIn("Nenhum Excel", texto)
 
+    def test_crf_xlsb_da_empresa_e_procurado(self):
+        self.assertIn(".xlsb", verificar.EXTENSOES_CRF)
+
     @unittest.skipIf(openpyxl is None, "openpyxl nao instalado")
     def test_le_o_crf_da_pasta(self):
         self.crf.mkdir()
