@@ -51,7 +51,9 @@ MANIFESTO = {
     "ciclopn/ciclo.py": (257, 'a82d4973e17cc266'),
     "ciclopn/smarteam_regras.py": (132, 'e76b60eade71d2ce'),
     "ciclopn/sonda_smarteam.py": (536, '3909ce19120cb455'),
-    "ciclopn/preencher_crf.py": (428, '62467b1a24176ae5'),
+    "ciclopn/preencher_crf.py": (596, '20bc4ea8cd4ac6a8'),
+    "ciclopn/janela_crf.py": (301, 'e43c73f0a7c36818'),
+    "janela_crf.py": (11, '60385dbc430cc78e'),
 }
 
 REDE = re.compile(

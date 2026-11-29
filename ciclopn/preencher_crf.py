@@ -1,10 +1,12 @@
 """Preencher a CRF com Description e Drawing Code do SmarTeam real. So le o SmarTeam.
 
-    python -m ciclopn preencher-crf <arquivo do CRF>
+    python janela_crf.py                         janela (ciclopn/janela_crf.py): ensaio e copia preenchida
+    python -m ciclopn preencher-crf <arquivo>    linha de comando: so o ensaio
 
-Primeira versao: MODO ENSAIO. Le a CRF (aba Design Impact), pesquisa cada PN no SmarTeam e mostra
-o que preencheria. Nao altera a CRF: grava so uma planilha de conferencia (CSV, abre no Excel) em
-<raiz>\\preencher_crf\\. A versao que grava a copia preenchida vem depois de o usuario conferir.
+Ensaio (ensaiar): le a CRF (aba Design Impact), pesquisa cada PN no SmarTeam e mostra o que
+preencheria; grava uma planilha de conferencia (CSV, abre no Excel) em <raiz>\\preencher_crf\\.
+Copia preenchida (gravar_copia): copia o arquivo da CRF para <raiz>\\preencher_crf\\ e preenche so a
+copia pelo Excel; por padrao so celulas vazias. A CRF original nunca e aberta para escrita.
 
 De qual documento sai cada valor: revisao liberada mais recente do 3D do PN; sem 3D, o desenho
 principal liberado; sem os dois, qualquer documento liberado do PN (a planilha diz qual foi).
@@ -22,6 +24,7 @@ traduzido pela tabela da lista (classe 866, colunas OBJECT_ID e TDM_NAME).
 import csv
 import logging
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -331,28 +334,68 @@ def levantar(tabela: TabelaCRF, leitor: LeitorSmarTeam, config: Config) -> Tuple
     return dados, nao_pesquisados
 
 
+@dataclass
+class LinhaResultado:
+    """Uma linha da CRF com o que o SmarTeam tem para ela."""
+    linha: int
+    pn: str
+    origem_pn: str
+    fora_do_ciclo: str
+    fonte: str
+    descricao: str
+    descricao_crf: str
+    situacao_descricao: str
+    drawing_code: str
+    codigo_dc: str
+    drawing_code_crf: str
+    situacao_dc: str           # "" quando a CRF nao tem coluna de Drawing Code
+    nomenclatura: str
+    dc1: str
+
+    def como_csv(self) -> tuple:
+        return (self.linha, self.pn, self.origem_pn, self.fora_do_ciclo, self.fonte, self.descricao,
+                self.descricao_crf, self.situacao_descricao, self.drawing_code, self.codigo_dc,
+                self.drawing_code_crf, self.situacao_dc, self.nomenclatura, self.dc1)
+
+    def texto(self) -> str:
+        texto = "linha {}: {} | {} | Description: {} [{}]".format(
+            self.linha, self.pn, self.fonte, self.descricao or "-", self.situacao_descricao)
+        texto += " | Drawing Code: {}{}".format(self.drawing_code or "-",
+                                                " [{}]".format(self.situacao_dc) if self.situacao_dc else "")
+        return texto + (" | fora do ciclo" if self.fora_do_ciclo else "")
+
+
+@dataclass
+class Resultado:
+    arquivo: Path
+    tabela: TabelaCRF
+    linhas: List[LinhaResultado]
+    nao_pesquisados: List[str]
+    planilha: Optional[Path] = None
+
+
 CABECALHO_CSV = ("Linha CRF", "PN", "PN da coluna", "Fora do ciclo", "Fonte no SmarTeam", "Description SmarTeam",
                  "Description CRF", "Description", "Drawing Code SmarTeam", "Codigo DC", "Drawing Code CRF",
                  "Drawing Code", "Nomenclature SmarTeam", "CN_DRAWING_CODE1")
 
 
-def linhas_de_saida(tabela: TabelaCRF, dados: Dict[str, DadosPN]) -> List[tuple]:
+def linhas_de_saida(tabela: TabelaCRF, dados: Dict[str, DadosPN]) -> List[LinhaResultado]:
     saida = []
     for l in tabela.linhas:
         d = dados.get(l.pn.upper(), DadosPN(fonte="nao pesquisado"))
         sit_dc = comparar(d.drawing_code, l.drawing_code_crf) if tabela.coluna_drawing_code is not None else ""
-        saida.append((l.linha, l.pn, l.origem_pn, l.fora_do_ciclo, d.fonte, d.descricao, l.descricao_crf,
-                      comparar(d.descricao, l.descricao_crf), d.drawing_code, d.codigo_dc, l.drawing_code_crf,
-                      sit_dc, d.nomenclatura, d.dc1))
+        saida.append(LinhaResultado(l.linha, l.pn, l.origem_pn, l.fora_do_ciclo, d.fonte, d.descricao,
+                                    l.descricao_crf, comparar(d.descricao, l.descricao_crf), d.drawing_code,
+                                    d.codigo_dc, l.drawing_code_crf, sit_dc, d.nomenclatura, d.dc1))
     return saida
 
 
-def gravar_csv(arquivo: Path, linhas: List[tuple]) -> None:
+def gravar_csv(arquivo: Path, linhas: List[LinhaResultado]) -> None:
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     with open(str(arquivo), "w", encoding="utf-8-sig", newline="") as f:
         escritor = csv.writer(f, delimiter=";")
         escritor.writerow(CABECALHO_CSV)
-        escritor.writerows(linhas)
+        escritor.writerows(l.como_csv() for l in linhas)
 
 
 def _conectar(config: Config, escrever):
@@ -368,19 +411,26 @@ def _conectar(config: Config, escrever):
         return None
 
 
-def executar(config: Config, arquivo, anotar: Callable[[str], None] = None, conexao=None) -> int:
-    """Modo ensaio. conexao = (store, meta) nos testes; sem ela, conecta no SmarTeam aberto.
-    Devolve 0 se pesquisou todos os PNs, 1 se algo falhou."""
+def pasta_saida(config: Config) -> Path:
+    return Path(str(config.raiz)) / "preencher_crf"
+
+
+def _com_log(anotar: Optional[Callable[[str], None]]) -> Callable[[str], None]:
     def escrever(texto: str) -> None:
         log.info("PREENCHER | %s", texto)
         if anotar is not None:
             anotar(texto)
+    return escrever
 
+
+def ensaiar(config: Config, arquivo, anotar: Callable[[str], None] = None, conexao=None) -> Resultado:
+    """Le a CRF, pesquisa no SmarTeam e grava a planilha de conferencia. Nao altera a CRF.
+    conexao = (store, meta) nos testes; sem ela, conecta no SmarTeam aberto. Erro -> ErroCicloPN."""
+    escrever = _com_log(anotar)
     caminho = Path(arquivo)
     escrever("etapa: leitura da CRF {} (so leitura)".format(caminho.name))
     if not caminho.exists():
-        escrever("CRF nao encontrada: {}".format(caminho))
-        return 1
+        raise ErroCicloPN("CRF nao encontrada: {}".format(caminho))
     tabela = ler_tabela(leitor_crf._ler_grade(caminho, config), config)
     escrever("CRF: cabecalho na linha {}, {} linha(s) com PN".format(tabela.linha_cabecalho, len(tabela.linhas)))
     escrever("  Description vai na coluna {}".format(
@@ -392,37 +442,155 @@ def executar(config: Config, arquivo, anotar: Callable[[str], None] = None, cone
             " | ".join(tabela.rotulos_drawing_code)))
         escrever("  Cabecalho da linha {}: {}".format(tabela.linha_cabecalho, cabecalho_com_letras(tabela)))
     if not tabela.linhas:
-        return 1
+        raise ErroCicloPN("a tabela Design Impact da CRF nao tem nenhuma linha com PN")
 
     if conexao is None:
         escrever("etapa: conexao com o SmarTeam")
         conexao = _conectar(config, escrever)
         if conexao is None:
-            return 1
+            raise ErroCicloPN("nao conectei no SmarTeam: abra o SmarTeam, entre com seu usuario e tente de novo")
     store, meta = conexao
     leitor = LeitorSmarTeam(store, meta, escrever, config)
     dados, nao_pesquisados = levantar(tabela, leitor, config)
 
     escrever("etapa: resultado (ENSAIO: a CRF nao foi alterada)")
     saida = linhas_de_saida(tabela, dados)
-    for (linha, pn, _, fora, fonte, desc, _, sit_desc, dc, _, _, sit_dc, _, _) in saida:
-        texto = "linha {}: {} | {} | Description: {} [{}]".format(linha, pn, fonte, desc or "-", sit_desc)
-        texto += " | Drawing Code: {}{}".format(dc or "-", " [{}]".format(sit_dc) if sit_dc else "")
-        escrever(texto + (" | fora do ciclo" if fora else ""))
-
-    contagem: Dict[str, int] = {}
-    for registro in saida:
-        contagem[registro[7]] = contagem.get(registro[7], 0) + 1
-    com_dc = sum(1 for r in saida if r[8])
-    escrever("Resumo: {} linha(s) | Description: {} | com Drawing Code: {} | PNs nao pesquisados: {}".format(
-        len(saida), ", ".join("{} {}".format(v, k) for k, v in sorted(contagem.items())), com_dc,
-        len(nao_pesquisados)))
-    destino = Path(str(config.raiz)) / "preencher_crf" / "{}_ensaio_{:%Y%m%d_%H%M%S}.csv".format(
-        caminho.stem, datetime.now())
+    for linha in saida:
+        escrever(linha.texto())
+    escrever(resumo(saida, nao_pesquisados))
+    resultado = Resultado(caminho, tabela, saida, nao_pesquisados)
+    destino = pasta_saida(config) / "{}_ensaio_{:%Y%m%d_%H%M%S}.csv".format(caminho.stem, datetime.now())
     try:
         gravar_csv(destino, saida)
+        resultado.planilha = destino
         escrever("Planilha de conferencia (abre no Excel): {}".format(destino))
     except OSError as e:
         escrever("Nao gravei a planilha de conferencia {}: {}".format(destino, e))
+    return resultado
+
+
+def resumo(saida: List[LinhaResultado], nao_pesquisados: List[str]) -> str:
+    contagem: Dict[str, int] = {}
+    for linha in saida:
+        contagem[linha.situacao_descricao] = contagem.get(linha.situacao_descricao, 0) + 1
+    return "Resumo: {} linha(s) | Description: {} | com Drawing Code: {} | PNs nao pesquisados: {}".format(
+        len(saida), ", ".join("{} {}".format(v, k) for k, v in sorted(contagem.items())),
+        sum(1 for l in saida if l.drawing_code), len(nao_pesquisados))
+
+
+# ------------------------------------------------------------------ copia preenchida
+
+def valores_a_gravar(resultado: Resultado, sobrescrever: bool = False,
+                     fora_do_ciclo: bool = True) -> List[Tuple[int, int, str]]:
+    """[(linha do Excel, coluna (A = 0), valor)]. So o que o SmarTeam tem; celula ja preenchida so com
+    sobrescrever (e so se for diferente)."""
+    tabela = resultado.tabela
+    valores = []
+    for l in resultado.linhas:
+        if l.fora_do_ciclo and not fora_do_ciclo:
+            continue
+        for coluna, novo, situacao in ((tabela.coluna_descricao, l.descricao, l.situacao_descricao),
+                                       (tabela.coluna_drawing_code, l.drawing_code, l.situacao_dc)):
+            if coluna is None or not novo:
+                continue
+            if situacao == CRF_VAZIO or (sobrescrever and situacao == DIFERENTE):
+                valores.append((l.linha, coluna, novo))
+    return valores
+
+
+def _valor_de_celula(valor: str) -> str:
+    """Texto entra como texto: sem virar formula (=...) nem numero (0012 -> 12)."""
+    if valor[:1] in "=+-@" or re.match(r"^[0-9.,]+$", valor):
+        return "'" + valor
+    return valor
+
+
+def _abrir_excel():
+    try:
+        import win32com.client  # type: ignore
+    except ImportError:
+        raise ErroCicloPN("pywin32 nao instalado: a copia preenchida e gravada pelo Excel")
+    return win32com.client.DispatchEx("Excel.Application")
+
+
+def _aba(livro, config: Config):
+    nome = config.get("CRF_ABA", leitor_crf.ABA_PADRAO)
+    planilhas = [livro.Worksheets.Item(i) for i in range(1, livro.Worksheets.Count + 1)]
+    for p in planilhas:
+        if leitor_crf.normalizar(str(p.Name)) == leitor_crf.normalizar(nome):
+            return p
+    raise ErroCicloPN("aba [{}] nao encontrada na copia. Abas: {}".format(nome, ", ".join(str(p.Name) for p in planilhas)))
+
+
+def gravar_copia(config: Config, resultado: Resultado, valores: List[Tuple[int, int, str]],
+                 anotar: Callable[[str], None] = None, abrir_excel: Callable[[], object] = None) -> Path:
+    """Copia o arquivo da CRF (o original nunca e aberto para escrita) e preenche a copia pelo Excel,
+    numa instancia propria e invisivel, sem alertas. Depois reabre a copia e confere cada celula.
+    Se algo falhar, apaga a copia e levanta ErroCicloPN."""
+    escrever = _com_log(anotar)
+    if not valores:
+        raise ErroCicloPN("nada para preencher (o SmarTeam nao tem valor para nenhuma celula vazia)")
+    origem = resultado.arquivo
+    destino = pasta_saida(config) / "{}_preenchida_{:%Y%m%d_%H%M%S}{}".format(origem.stem, datetime.now(),
+                                                                             origem.suffix)
+    escrever("etapa: copia da CRF para {}".format(destino))
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(str(origem), str(destino))
+    abrir_excel = abrir_excel or _abrir_excel
+    try:
+        excel = abrir_excel()
+        try:
+            excel.Visible = False
+            excel.DisplayAlerts = False
+            try:
+                excel.AskToUpdateLinks = False
+            except Exception:
+                pass
+            escrever("etapa: preenchimento de {} celula(s) na copia".format(len(valores)))
+            livro = excel.Workbooks.Open(str(destino), 0, False)   # UpdateLinks=0, ReadOnly=False
+            try:
+                aba = _aba(livro, config)
+                for linha, coluna, valor in valores:
+                    aba.Cells(linha, coluna + 1).Value = _valor_de_celula(valor)
+                livro.Save()
+            finally:
+                livro.Close(False)
+            escrever("etapa: conferencia da copia gravada")
+            livro = excel.Workbooks.Open(str(destino), 0, True)
+            try:
+                aba = _aba(livro, config)
+                erradas = [(linha, coluna) for linha, coluna, valor in valores
+                           if _texto(aba.Cells(linha, coluna + 1).Value) != _texto(valor)]
+            finally:
+                livro.Close(False)
+        finally:
+            excel.Quit()
+        if erradas:
+            raise ErroCicloPN("a copia nao ficou com {} celula(s), ex.: {}{}".format(
+                len(erradas), leitor_crf._letra_coluna(erradas[0][1]), erradas[0][0]))
+    except Exception as e:
+        try:
+            destino.unlink()
+        except OSError:
+            pass
+        if isinstance(e, ErroCicloPN):
+            raise
+        raise ErroCicloPN("nao gravei a copia preenchida pelo Excel: {}".format(e))
+    escrever("Copia preenchida: {} ({} celula(s)). A CRF original nao foi alterada.".format(destino, len(valores)))
+    return destino
+
+
+# ------------------------------------------------------------------ linha de comando
+
+def executar(config: Config, arquivo, anotar: Callable[[str], None] = None, conexao=None,
+             gravar: bool = False, sobrescrever: bool = False) -> int:
+    """Linha de comando. Devolve 0 se pesquisou todos os PNs (e gravou, se pedido), 1 se algo falhou."""
+    escrever = _com_log(anotar)
+    try:
+        resultado = ensaiar(config, arquivo, anotar, conexao)
+        if gravar:
+            gravar_copia(config, resultado, valores_a_gravar(resultado, sobrescrever), anotar)
+    except ErroCicloPN as e:
+        escrever("ERRO: {}".format(e))
         return 1
-    return 1 if nao_pesquisados else 0
+    return 1 if resultado.nao_pesquisados or resultado.planilha is None else 0

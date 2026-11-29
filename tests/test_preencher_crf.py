@@ -195,7 +195,7 @@ class TesteEscolha(unittest.TestCase):
         self.assertEqual(preencher.comparar("", "PLACA"), preencher.SEM_DADO)
 
 
-class TesteEnsaio(unittest.TestCase):
+class _ComCRF(unittest.TestCase):
     def setUp(self):
         self.pasta = Path(tempfile.mkdtemp(prefix="ciclopn_preencher_"))
         self.crf = self.pasta / "crf_teste.csv"
@@ -219,6 +219,7 @@ class TesteEnsaio(unittest.TestCase):
         with open(str(arquivos[0]), encoding="utf-8-sig", newline="") as f:
             return list(csv.DictReader(f, delimiter=";"))
 
+class TesteEnsaio(_ComCRF):
     def test_mostra_e_grava_o_que_preencheria_sem_alterar_a_crf(self):
         codigo, texto, store = self.rodar()
         self.assertEqual(codigo, 0, texto)
@@ -309,6 +310,112 @@ class TesteEnsaio(unittest.TestCase):
         self.assertEqual(codigo, 1)
         self.assertFalse(any("DROP" in s for s in store.sql))
         self.assertIn("nao pesquisado", texto)
+
+
+class Celula(object):
+    def __init__(self, livro, chave):
+        self.livro, self.chave = livro, chave
+
+    @property
+    def Value(self):
+        return self.livro.celulas.get(self.chave)
+
+    @Value.setter
+    def Value(self, valor):
+        if self.livro.somente_leitura:
+            raise RuntimeError("somente leitura")
+        self.livro.escritas.append(valor)
+        self.livro.celulas[self.chave] = valor[1:] if valor.startswith("'") else valor   # Excel guarda sem o '
+
+
+class Aba(object):
+    def __init__(self, livro, nome):
+        self.livro, self.Name = livro, nome
+
+    def Cells(self, linha, coluna):
+        return Celula(self.livro, (linha, coluna))
+
+
+class Livro(object):
+    def __init__(self, excel, caminho, somente_leitura):
+        self.excel, self.caminho, self.somente_leitura = excel, caminho, somente_leitura
+        self.celulas = dict(excel.disco.get(caminho, {}))
+        self.escritas = excel.escritas
+        abas = [Aba(self, "General Info"), Aba(self, "design impact")]
+        self.Worksheets = SimpleNamespace(Count=len(abas), Item=lambda i: abas[i - 1])
+
+    def Save(self):
+        if not self.excel.save_nao_grava:
+            self.excel.disco[self.caminho] = dict(self.celulas)
+
+    def Close(self, salvar):
+        self.excel.fechados += 1
+
+
+class Excel(object):
+    """Excel falso: o que o Save grava fica em `disco` (por caminho); Close(False) descarta o resto."""
+
+    def __init__(self, save_nao_grava=False):
+        self.disco, self.escritas, self.abertos, self.fechados = {}, [], [], 0
+        self.save_nao_grava, self.saiu = save_nao_grava, False
+        self.Workbooks = SimpleNamespace(Open=self._abrir)
+
+    def _abrir(self, caminho, atualizar_vinculos, somente_leitura):
+        self.abertos.append((caminho, somente_leitura, self.DisplayAlerts))
+        return Livro(self, caminho, somente_leitura)
+
+    def Quit(self):
+        self.saiu = True
+
+
+class TesteCopiaPreenchida(_ComCRF):
+    def resultado(self):
+        return preencher.ensaiar(self.config, self.crf, None, conexao=(Store(), Meta()))
+
+    def test_valores_so_nas_celulas_vazias_e_com_dado(self):
+        resultado = self.resultado()
+        self.assertEqual(preencher.valores_a_gravar(resultado),
+                         [(9, 16, "BRACKET"), (9, 7, "IN"), (12, 16, "ACABAMENTO")])
+        self.assertEqual(preencher.valores_a_gravar(resultado, fora_do_ciclo=False), [(9, 16, "BRACKET"), (9, 7, "IN")])
+        resultado.linhas[1].descricao, resultado.linhas[1].situacao_descricao = "SUPORTE NOVO", preencher.DIFERENTE
+        self.assertNotIn((10, 16, "SUPORTE NOVO"), preencher.valores_a_gravar(resultado))
+        self.assertIn((10, 16, "SUPORTE NOVO"), preencher.valores_a_gravar(resultado, sobrescrever=True))
+
+    def test_grava_so_a_copia_e_confere(self):
+        resultado = self.resultado()
+        excel = Excel()
+        valores = preencher.valores_a_gravar(resultado) + [(13, 7, "0012")]
+        copia = preencher.gravar_copia(self.config, resultado, valores, None, abrir_excel=lambda: excel)
+        self.assertEqual(self.crf.read_bytes(), self.original)
+        self.assertEqual(copia.parent, self.pasta / "preencher_crf")
+        self.assertTrue(copia.name.startswith("crf_teste_preenchida_") and copia.suffix == ".csv")
+        self.assertTrue(copia.exists())
+        self.assertNotIn(str(self.crf), [c for c, _, _ in excel.abertos])   # o original nunca e aberto
+        self.assertEqual([(ro, alertas) for _, ro, alertas in excel.abertos], [(False, False), (True, False)])
+        self.assertEqual(excel.disco[str(copia)], {(9, 17): "BRACKET", (9, 8): "IN", (12, 17): "ACABAMENTO",
+                                                   (13, 8): "0012"})
+        self.assertIn("'0012", excel.escritas)   # numero entra como texto
+        self.assertTrue(excel.saiu)
+
+    def test_save_que_nao_grava_e_pego_e_a_copia_some(self):
+        resultado = self.resultado()
+        excel = Excel(save_nao_grava=True)
+        with self.assertRaisesRegex(preencher.ErroCicloPN, r"nao ficou com 3 celula\(s\), ex\.: Q9"):
+            preencher.gravar_copia(self.config, resultado, preencher.valores_a_gravar(resultado), None,
+                                   abrir_excel=lambda: excel)
+        self.assertEqual(list((self.pasta / "preencher_crf").glob("*_preenchida_*")), [])
+        self.assertTrue(excel.saiu)
+
+    def test_erro_do_excel_vira_erro_claro_e_nada_para_gravar_e_recusado(self):
+        resultado = self.resultado()
+
+        def excel_quebrado():
+            raise RuntimeError("Excel nao abriu")
+        with self.assertRaisesRegex(preencher.ErroCicloPN, "Excel nao abriu"):
+            preencher.gravar_copia(self.config, resultado, [(9, 16, "X")], None, abrir_excel=excel_quebrado)
+        self.assertEqual(list((self.pasta / "preencher_crf").glob("*_preenchida_*")), [])
+        with self.assertRaisesRegex(preencher.ErroCicloPN, "nada para preencher"):
+            preencher.gravar_copia(self.config, resultado, [], None, abrir_excel=lambda: Excel())
 
 
 if __name__ == "__main__":
