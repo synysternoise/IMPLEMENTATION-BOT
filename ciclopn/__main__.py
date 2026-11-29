@@ -83,6 +83,10 @@ def _executar(args, config: Config) -> int:
             for item in itens:
                 print("  " + item.resumo())
             validos = [it for it in itens if it.pedido is not None]
+            from .modelos import REIDENTIFICACAO
+            reid = sum(1 for it in validos if it.pedido.tipo == REIDENTIFICACAO)
+            print("Resumo: {} reidentificacao(oes), {} revisao(oes), {} fora do ciclo".format(
+                reid, len(validos) - reid, len(itens) - len(validos)))
             if args.linha is None and len(validos) != 1:
                 print("{} linha(s) entram no ciclo. Rode o ciclo com --linha <numero>.".format(len(validos)))
                 return 0 if validos else 1

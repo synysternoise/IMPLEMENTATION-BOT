@@ -41,6 +41,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   vários PNs: o ciclo roda uma linha por vez (`--linha`). Afetado `N/A` = criação de PN, fora do ciclo.
   O arquivo tem rótulo de sensibilidade "Reserved": se o openpyxl não abrir, o leitor usa o Excel (COM).
   "NC" = revisão inicial (confirmado pelo usuário); no simulador NC -> A e NC é a mais antiga.
+  CRF real lido em 2026-11-29: arquivo **.xlsb** (lido pelo Excel), ~500 linhas. Revisão vem escrita como
+  `REVISION` em NEW P/N OR REVISION, com a letra nova em P/N NEW REVISION (C -> D). Há linhas de outros
+  tipos de documento (acabamento, relatório de peso, manuais, nós de workflow): só entram no ciclo se o
+  SmarTeam achar 3D Liberado, senão o ciclo para na validação. Decidir com o usuário se filtra antes.
   Falta: rodar `crf <arquivo> --detalhe` no CRF real e confirmar; ver como o SmarTeam real numera após NC.
   **Nunca** versionar CRF real nem PNs reais no repositório (testes usam PNs fictícios).
 

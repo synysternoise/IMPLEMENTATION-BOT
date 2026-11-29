@@ -110,6 +110,8 @@ class TesteDesignImpact(_BaseCRF):
             (_linha("A-1", "B", "C", ""), REVISAO),           # coluna de PN novo com uma revisao
             (_linha("A-1", "B", "", "C"), REVISAO),           # so a revisao nova
             (_linha("A-1", "NC", "A-7", "NC"), REIDENTIFICACAO),
+            (_linha("A-1", "C", "REVISION", "D"), REVISAO),    # como vem no CRF real
+            (_linha("A-1", "-", "Revision", "-"), REVISAO),
         ]
         for linha, tipo in casos:
             with self.subTest(linha=linha[3:7]):
@@ -220,6 +222,7 @@ class TesteLinhaDeComandoDesignImpact(_BaseCRF):
         self.assertIn("cabecalho na linha 8", saida)
         self.assertIn("linha 9: 900-11111-401 (NC) -> 900-11111-403 (NC) | reidentificacao", saida)
         self.assertIn("linha 11: - (-) -> X12345-511-CFG1 (NC) | FORA DO CICLO", saida)
+        self.assertIn("Resumo: 2 reidentificacao(oes), 0 revisao(oes), 1 fora do ciclo", saida)
         self.assertIn("2 linha(s) entram no ciclo", saida)
         codigo, saida = self.rodar("crf", caminho, "--linha", "10")
         self.assertIn("Pedido: reidentificacao X12345-501 -> X12345-511", saida)

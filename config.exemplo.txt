@@ -37,6 +37,8 @@ CRF_COL_REV_NOVA=P/N NEW REVISION|PN NEW REVISION|NEW REVISION
 CRF_COL_DESCRICAO=P/N DESCRIPTION|PN DESCRIPTION
 # Valores que significam "nao se aplica" (NC NAO entra: e revisao inicial)
 CRF_VAZIO=N/A|NA|-|--|NONE
+# Palavra em NEW P/N OR REVISION que indica revisao (o CRF real escreve REVISION)
+CRF_VALOR_NOVO_REVISAO=REVISION|REVISAO|NEW REVISION
 
 # ---------------- Ciclo (Fases 3 a 8)
 # 1 = para se o PN nao tiver desenho Liberado

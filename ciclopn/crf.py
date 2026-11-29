@@ -49,6 +49,8 @@ PADROES = {
     "CRF_VAZIO": "N/A|NA|-|--|NONE",
     # valor de NEW P/N OR REVISION que e uma revisao, nao um PN (ex.: B, AC, 02)
     "CRF_REV_REGEX": r"^([A-Z]{1,2}|[0-9]{1,3})$",
+    # palavra escrita em NEW P/N OR REVISION quando a mudanca e revisao (CRF real: "REVISION")
+    "CRF_VALOR_NOVO_REVISAO": "REVISION|REVISAO|NEW REVISION",
 }
 
 
@@ -367,6 +369,7 @@ def _ler_tabela(grade: Grade, inicio: int, colunas: Dict[str, int], config: Conf
     vazios = set(_opcoes(config, "CRF_VAZIO")) | {""}
     regex_pn = re.compile(config.get("CRF_PN_REGEX", PADROES["CRF_PN_REGEX"]))
     regex_rev = re.compile(config.get("CRF_REV_REGEX", PADROES["CRF_REV_REGEX"]), re.IGNORECASE)
+    palavras_rev = set(_opcoes(config, "CRF_VALOR_NOVO_REVISAO"))
 
     def celula(linha: List[str], campo: str) -> str:
         j = colunas.get(campo)
@@ -383,12 +386,12 @@ def _ler_tabela(grade: Grade, inicio: int, colunas: Dict[str, int], config: Conf
         if not any(brutos):
             continue   # linha em branco (ou so com outras colunas preenchidas)
         item = ItemCRF(linha=i + 1, **valores)
-        item.pedido, item.motivo = _classificar(item, regex_pn, regex_rev, origem)
+        item.pedido, item.motivo = _classificar(item, regex_pn, regex_rev, palavras_rev, origem)
         itens.append(item)
     return itens
 
 
-def _classificar(item: ItemCRF, regex_pn, regex_rev, origem: str) -> Tuple[Optional[PedidoMudanca], str]:
+def _classificar(item: ItemCRF, regex_pn, regex_rev, palavras_rev, origem: str) -> Tuple[Optional[PedidoMudanca], str]:
     afetado, novo = item.pn_afetado, item.pn_novo
     if not afetado:
         return None, "sem PN afetado (criacao de PN novo)"
@@ -396,6 +399,9 @@ def _classificar(item: ItemCRF, regex_pn, regex_rev, origem: str) -> Tuple[Optio
         return None, "PN afetado invalido: [{}]".format(afetado)
     if novo.upper() == "NC":
         return None, "NEW P/N OR REVISION = NC: confirmar o que significa nesta coluna"
+    if normalizar(novo) in palavras_rev:
+        # CRF real: a coluna diz "REVISION" e a revisao nova vem em P/N NEW REVISION (ex.: C -> D)
+        return PedidoMudanca(afetado, afetado, REVISAO, origem), ""
     if novo and novo.upper() != afetado.upper() and not regex_rev.match(novo):
         if not regex_pn.match(novo):
             return None, "PN novo invalido: [{}]".format(novo)
