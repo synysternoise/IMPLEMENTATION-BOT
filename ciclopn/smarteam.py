@@ -58,7 +58,11 @@ class SmarTeam(ABC):
 
 def criar_smarteam(config: Config) -> SmarTeam:
     if config.modo == "SIMULADO":
-        from .smarteam_sim import SmarTeamSimulado
+        try:
+            from .smarteam_sim import SmarTeamSimulado
+        except ImportError:
+            raise ErroCicloPN("MODO=SIMULADO, mas o simulador (ciclopn/smarteam_sim.py) nao esta nesta pasta. "
+                              "No PC da empresa rode o ensaio no SmarTeam real: acrescente --ensaio --real")
         return SmarTeamSimulado(config)
     if config.modo == "REAL":
         from .smarteam_real import SmarTeamReal

@@ -196,6 +196,13 @@ class TesteFachada(BaseTeste):
         with self.assertRaisesRegex(ErroSmarTeam, "ainda nao implementada"):
             st.save_as(None, "X")
 
+    def test_sem_simulador_no_pc_da_empresa_explica_o_que_fazer(self):
+        import unittest.mock
+        from ciclopn.erros import ErroCicloPN
+        with unittest.mock.patch.dict("sys.modules", {"ciclopn.smarteam_sim": None}):
+            with self.assertRaisesRegex(ErroCicloPN, "--ensaio --real"):
+                criar_smarteam(self.config)
+
     def test_modo_invalido(self):
         self.config.definir("MODO", "OUTRO")
         with self.assertRaises(Exception):
