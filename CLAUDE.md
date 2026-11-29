@@ -34,6 +34,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (GetActiveObject); `SmApplic.SmApplication` não existe. `Engine` OK; `Engine.Sessions` é método
   (late binding), não coleção: ajustar no diagnóstico/sonda do SmarTeam (passo 2). Sem git: cópia à mão
   guiada pelo `verificar.py`.
+  Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
+  nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
 - CRF: Excel, aba **Design Impact**, visto por foto em 2026-11-29. Tabela com uma linha por PN:
   `AFFECTED P/N`, `P/N REVISION AFFECTED`, `NEW P/N OR REVISION`, `P/N NEW REVISION`, `P/N DESCRIPTION`
