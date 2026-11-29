@@ -16,7 +16,7 @@ from datetime import datetime
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 PYTHON_MINIMO = (3, 9)
-PIP_MINIMO = 21
+PIP_MINIMO = 24   # pip mais velho quebra no Python 3.12+ (pkgutil.ImpImporter); ensurepip traz um novo
 BIBLIOTECAS = ("pywin32", "openpyxl")
 IMPORTS = (
     ("pywin32", "import pythoncom, win32com.client"),
