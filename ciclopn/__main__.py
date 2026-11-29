@@ -11,6 +11,7 @@
                                                     --ensaio --real valida no SmarTeam real, so lendo
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
+    python -m ciclopn ordem-crf <crf>               ordem de implementacao: pecas primeiro, montagens depois
     python -m ciclopn consultar-pn PN [PN ...]      o que o ciclo ve do PN no SmarTeam real (so leitura)
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
 
@@ -58,6 +59,9 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
     p.add_argument("o_que", choices=["abrir", "componentes", "vistas"])
+    p.add_argument("arquivo")
+
+    p = sub.add_parser("ordem-crf", help="ordem de implementacao das linhas da CRF: pecas primeiro (so leitura)")
     p.add_argument("arquivo")
 
     p = sub.add_parser("consultar-pn", help="mostra o que o ciclo ve de um PN no SmarTeam real (so leitura)")
@@ -150,6 +154,10 @@ def _executar(args, config: Config) -> int:
 
     if args.comando == "sonda":
         return _sonda(args, config)
+
+    if args.comando == "ordem-crf":
+        from .ordem_crf import executar as ordem_crf
+        return ordem_crf(config, args.arquivo)
 
     if args.comando == "consultar-pn":
         from .smarteam_real import SmarTeamReal

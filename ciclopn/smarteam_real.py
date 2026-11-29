@@ -121,6 +121,19 @@ class SmarTeamReal(SmarTeam):
             self._cache[chave] = [regras.LinhaDocumento.de_registro(r) for r in registros]
         return self._cache[chave]
 
+    def carregar_pns(self, pns: List[str]) -> None:
+        """Busca varios PNs de uma vez (IN em lotes) e guarda no cache: menos consultas ao banco."""
+        faltam = sorted({p.strip().upper() for p in pns if p.strip()} - set(self._cache))
+        for lote in _lotes(faltam):
+            registros = self.sql.select("SELECT {} FROM {} WHERE UPPER(CN_PART_NUMBER) IN ({})".format(
+                ", ".join(COLUNAS_DOCUMENTO), TABELA_DOCUMENTOS, ", ".join(_texto_sql(p) for p in lote)),
+                COLUNAS_DOCUMENTO)
+            achados = {p: [] for p in lote}
+            for r in registros:
+                linha = regras.LinhaDocumento.de_registro(r)
+                achados.setdefault(linha.pn.strip().upper(), []).append(linha)
+            self._cache.update(achados)
+
     def _documento(self, linha: regras.LinhaDocumento) -> Documento:
         return Documento(id=linha.id, pn=linha.pn, rev=linha.rev, tipo=linha.tipo or "",
                          estado=regras.estado(linha, self.state_liberado), arquivo=linha.arquivo)

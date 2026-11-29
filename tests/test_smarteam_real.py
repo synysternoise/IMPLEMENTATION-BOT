@@ -39,6 +39,10 @@ class BancoFalso(object):
 
     def select(self, sql, colunas):
         self.sql.append(sql)
+        m = re.search(r"WHERE UPPER\(CN_PART_NUMBER\) IN \((.*)\)", sql)
+        if m:
+            pns = {x.strip().strip("'") for x in m.group(1).split(",")}
+            return [d for d in DOCUMENTOS if d["CN_PART_NUMBER"].upper() in pns]
         m = re.search(r"WHERE CN_PART_NUMBER = '(.*)'", sql)
         if m:
             return [d for d in DOCUMENTOS if d["CN_PART_NUMBER"] == m.group(1)]
@@ -134,6 +138,15 @@ class TesteSmarTeamReal(unittest.TestCase):
         self.assertEqual(st.mais_recente("P-1", TIPO_3D).rev, "B")   # B liberada vem depois de B.000
         with self.assertRaisesRegex(ErroSmarTeam, "nao existe"):
             st.mais_recente("X-9", TIPO_3D)
+
+    def test_carregar_varios_pns_de_uma_vez(self):
+        st, banco = real()
+        st.carregar_pns(["p-1", "M-1", "X-9"])
+        self.assertEqual(len(banco.sql), 1)
+        self.assertIn("UPPER(CN_PART_NUMBER) IN ('M-1', 'P-1', 'X-9')", banco.sql[0])
+        st.pesquisar("P-1", TIPO_3D)
+        self.assertFalse(st.existe_pn("X-9", TIPO_3D))
+        self.assertEqual(len(banco.sql), 1)   # tudo veio do cache
 
     def test_relatorio_do_pn(self):
         st, _ = real()
