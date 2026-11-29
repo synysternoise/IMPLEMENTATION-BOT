@@ -132,6 +132,17 @@ class TesteDesignImpact(_BaseCRF):
                 self.assertIsNone(item.pedido)
                 self.assertIn(motivo, item.motivo)
 
+    def test_documentacao_fica_fora_do_ciclo(self):
+        linhas = [_linha("CF-900-1-01", "-", "CF-900-1-03", "-"), _linha("CDR900-1-01-22", "-", "REVISION", "-"),
+                  _linha("E55-0001", "-", "REVISION", "-"), _linha("CDPA001", "NC", "REVISION", "A"),
+                  _linha("900-1-01", "NC", "900-1-03", "NC")]
+        itens = ler_itens(self.crf(linhas), self.config)
+        self.assertEqual([it.pedido is None for it in itens], [True, True, True, True, False])
+        self.assertIn("documentacao (prefixo CF-)", itens[0].motivo)
+        self.assertIn("documentacao (prefixo CDPA)", itens[3].motivo)
+        config = Config({"CRF_IGNORAR_PREFIXOS": ""})   # vazio = nao ignora nada
+        self.assertTrue(all(it.pedido for it in ler_itens(self.crf(linhas), config)))
+
     def test_linhas_em_branco_no_meio_sao_puladas(self):
         linhas = [_linha("A-1", "NC", "A-2", "NC"), [None] * 17, _linha("C-1", "NC", "C-2", "NC")]
         self.assertEqual([it.linha for it in ler_itens(self.crf(linhas), self.config)], [9, 11])

@@ -39,6 +39,8 @@ CRF_COL_DESCRICAO=P/N DESCRIPTION|PN DESCRIPTION
 CRF_VAZIO=N/A|NA|-|--|NONE
 # Palavra em NEW P/N OR REVISION que indica revisao (o CRF real escreve REVISION)
 CRF_VALOR_NOVO_REVISAO=REVISION|REVISAO|NEW REVISION
+# PN afetado com estes prefixos e documentacao (nao peca do CATIA): fora do ciclo. Vazio = nao ignora.
+CRF_IGNORAR_PREFIXOS=CF-|CDR|E55-|CDPA
 
 # ---------------- Ciclo (Fases 3 a 8)
 # 1 = para se o PN nao tiver desenho Liberado

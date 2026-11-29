@@ -37,7 +37,7 @@ MANIFESTO = {
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
     "ciclopn/modelos.py": (76, '79b0e505f4868c39'),
-    "ciclopn/crf.py": (527, '88f68bfe52bf5216'),
+    "ciclopn/crf.py": (536, '11e2258660020917'),
     "ciclopn/diagnostico.py": (101, '7bb868dca548af03'),
     "ciclopn/smarteam.py": (66, '0e735797177f99dd'),
     "ciclopn/smarteam_real.py": (76, '6d616d337fcc4231'),

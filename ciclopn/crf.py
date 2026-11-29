@@ -51,6 +51,9 @@ PADROES = {
     "CRF_REV_REGEX": r"^([A-Z]{1,2}|[0-9]{1,3})$",
     # palavra escrita em NEW P/N OR REVISION quando a mudanca e revisao (CRF real: "REVISION")
     "CRF_VALOR_NOVO_REVISAO": "REVISION|REVISAO|NEW REVISION",
+    # PN afetado que comeca com estes prefixos e documentacao, nao peca do CATIA: fora do ciclo
+    # (confirmado com o usuario em 2026-11-29: acabamento, relatorio de peso, MKL, laminado)
+    "CRF_IGNORAR_PREFIXOS": "CF-|CDR|E55-|CDPA",
 }
 
 
@@ -370,6 +373,8 @@ def _ler_tabela(grade: Grade, inicio: int, colunas: Dict[str, int], config: Conf
     regex_pn = re.compile(config.get("CRF_PN_REGEX", PADROES["CRF_PN_REGEX"]))
     regex_rev = re.compile(config.get("CRF_REV_REGEX", PADROES["CRF_REV_REGEX"]), re.IGNORECASE)
     palavras_rev = set(_opcoes(config, "CRF_VALOR_NOVO_REVISAO"))
+    prefixos_doc = tuple(p.strip().upper() for p in config.get("CRF_IGNORAR_PREFIXOS",
+                                                              PADROES["CRF_IGNORAR_PREFIXOS"]).split("|") if p.strip())
 
     def celula(linha: List[str], campo: str) -> str:
         j = colunas.get(campo)
@@ -386,7 +391,11 @@ def _ler_tabela(grade: Grade, inicio: int, colunas: Dict[str, int], config: Conf
         if not any(brutos):
             continue   # linha em branco (ou so com outras colunas preenchidas)
         item = ItemCRF(linha=i + 1, **valores)
-        item.pedido, item.motivo = _classificar(item, regex_pn, regex_rev, palavras_rev, origem)
+        documento = next((p for p in prefixos_doc if item.pn_afetado.upper().startswith(p)), None)
+        if documento:
+            item.motivo = "documentacao (prefixo {}), nao entra no ciclo".format(documento)
+        else:
+            item.pedido, item.motivo = _classificar(item, regex_pn, regex_rev, palavras_rev, origem)
         itens.append(item)
     return itens
 
