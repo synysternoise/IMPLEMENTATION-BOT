@@ -12,7 +12,7 @@ from .smarteam import SmarTeam
 
 # Nomes de automacao mais comuns do SmarTeam. A Fase 0 confirma o da empresa;
 # pode ser trocado no config com SMARTEAM_PROGID.
-PROGIDS_CANDIDATOS = ("SmApplic.SmApplication", "SmarTeam.Application")
+PROGIDS_CANDIDATOS = ("SmarTeam.Application", "SmApplic.SmApplication")   # o primeiro e o da empresa (Fase 0)
 
 
 def conectar_smarteam(config: Config) -> Tuple[object, str, List[str]]:

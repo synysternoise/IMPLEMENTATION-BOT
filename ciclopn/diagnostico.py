@@ -58,10 +58,13 @@ def _catia(anotar) -> None:
     except Exception as e:
         anotar("CATIA: conectado, mas nao li a versao: {}".format(e))
     try:
-        anotar("CATIA: {} documento(s) aberto(s)".format(app.Documents.Count))
-        for i in range(1, app.Documents.Count + 1):
+        total = app.Documents.Count
+        anotar("CATIA: {} documento(s) aberto(s)".format(total))
+        for i in range(1, min(total, DOCUMENTOS_MOSTRADOS) + 1):
             doc = app.Documents.Item(i)
             anotar("  {} | {}".format(doc.Name, doc.FullName))
+        if total > DOCUMENTOS_MOSTRADOS:
+            anotar("  ... e mais {} (lista cortada)".format(total - DOCUMENTOS_MOSTRADOS))
     except Exception as e:
         anotar("CATIA: falha ao listar documentos: {}".format(e))
 
@@ -93,9 +96,89 @@ def _smarteam(config: Config, anotar) -> None:
         return
     for t in tentativas:
         anotar("SmarTeam: {}".format(t))
+    _anotar_membros(anotar, "Application ({})".format(progid), app)
     try:
         motor = app.Engine
-        anotar("SmarTeam: Engine OK")
-        anotar("SmarTeam: sessoes abertas: {}".format(motor.Sessions.Count))
     except Exception as e:
-        anotar("SmarTeam: conectado via {}, mas falhou ao ler Engine/Sessions: {}".format(progid, e))
+        anotar("SmarTeam: conectado via {}, mas nao li o Engine: {}".format(progid, e))
+        return
+    anotar("SmarTeam: Engine OK")
+    _anotar_membros(anotar, "Engine", motor)
+    sessao, como = pegar_sessao(motor)
+    for c in como:
+        anotar("SmarTeam: sessao: {}".format(c))
+    if sessao is None:
+        return
+    _anotar_membros(anotar, "Session", sessao)
+    for nome in ("UserName", "UserLogin", "DatabaseName", "DBName", "Name"):
+        valor = _ler(sessao, nome)
+        if valor is not None:
+            anotar("SmarTeam: Session.{} = {}".format(nome, valor))
+    for nome in ("ObjectStore", "MetaInfo"):
+        obj = _ler(sessao, nome)
+        if obj is not None:
+            _anotar_membros(anotar, "Session.{}".format(nome), obj)
+
+
+DOCUMENTOS_MOSTRADOS = 10
+_MEMBROS_BASE = {"QueryInterface", "AddRef", "Release", "GetTypeInfoCount", "GetTypeInfo", "GetIDsOfNames", "Invoke"}
+
+
+def pegar_sessao(motor):
+    """(sessao, tentativas). No SmarTeam da empresa Engine.Sessions e metodo: Sessions(0), nao colecao."""
+    tentativas = []
+    colecao = getattr(motor, "Sessions", None)
+    formas = []
+    if callable(colecao):
+        formas += [("Sessions(0)", lambda: colecao(0)), ("Sessions(1)", lambda: colecao(1)),
+                   ("Sessions().Item(0)", lambda: colecao().Item(0))]
+    else:
+        formas += [("Sessions.Item(0)", lambda: colecao.Item(0)), ("Sessions.Item(1)", lambda: colecao.Item(1))]
+    for descricao, forma in formas:
+        try:
+            sessao = forma()
+        except Exception as e:
+            tentativas.append("{} falhou: {}".format(descricao, e))
+            continue
+        if sessao is None:
+            tentativas.append("{} devolveu vazio".format(descricao))
+            continue
+        tentativas.append("{} OK".format(descricao))
+        return sessao, tentativas
+    return None, tentativas
+
+
+def membros_com(obj) -> List[str]:
+    """Nomes dos metodos/propriedades que um objeto COM declara, com os parametros. So le a
+    informacao de tipo; nao chama nada no objeto."""
+    try:
+        info = obj._oleobj_.GetTypeInfo()
+        atributos = info.GetTypeAttr()
+    except Exception as e:
+        return ["(sem informacao de tipo: {})".format(e)]
+    achados = {}
+    for i in range(atributos.cFuncs):
+        funcao = info.GetFuncDesc(i)
+        nomes = info.GetNames(funcao.memid)
+        if not nomes or nomes[0] in _MEMBROS_BASE:
+            continue
+        nome = nomes[0] + ("({})".format(", ".join(nomes[1:])) if len(nomes) > 1 else "")
+        tipo = "metodo" if funcao.invkind == 1 else "propriedade"
+        achados.setdefault(nomes[0], "{} [{}]".format(nome, tipo))
+    for i in range(atributos.cVars):
+        nome = info.GetNames(info.GetVarDesc(i).memid)[0]
+        achados.setdefault(nome, "{} [propriedade]".format(nome))
+    return [achados[n] for n in sorted(achados, key=str.lower)]
+
+
+def _anotar_membros(anotar, rotulo: str, obj) -> None:
+    membros = membros_com(obj)
+    anotar("SmarTeam: membros de {} ({}): {}".format(rotulo, len(membros), ", ".join(membros)))
+
+
+def _ler(obj, nome: str):
+    try:
+        valor = getattr(obj, nome)
+    except Exception:
+        return None
+    return None if callable(valor) else valor
