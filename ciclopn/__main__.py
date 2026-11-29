@@ -124,9 +124,9 @@ def _sonda(args, config: Config) -> int:
             print("Aberto: {} | Part Number: {} | somente leitura: {}".format(
                 documento.FullName, catia.part_number(documento), documento.ReadOnly))
         elif args.o_que == "componentes":
-            for nome, pn, filhos, pos in catia.listar_componentes(documento):
-                print("{} | PN {} | {} filho(s) | posicao {}".format(
-                    nome, pn, filhos, ", ".join("{:.3f}".format(v) for v in pos.valores)))
+            for nome, pn, arquivo, filhos, pos in catia.listar_componentes(documento):
+                print("{} | PN {} | arquivo {} | {} filho(s) | posicao {}".format(
+                    nome, pn, arquivo or "(desconhecido)", filhos, ", ".join("{:.3f}".format(v) for v in pos.valores)))
         else:
             for folha, vista, ligado, cotas in catia.listar_vistas(documento):
                 print("{} / {} | ligado a: {} | {} cota(s)".format(folha, vista, ligado or "(sem link 3D)", cotas))

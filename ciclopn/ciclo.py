@@ -137,7 +137,8 @@ class Ciclo:
             self.catia.definir_part_number(documento, pedido.pn_novo)
             self.catia.salvar(documento)
             self._fechar(documento)
-            self._passo("Part Number do 3D novo trocado para {}".format(pedido.pn_novo))
+            self._conferir_part_number(novo3d, pedido.pn_novo)
+            self._passo("Part Number do 3D novo trocado para {} (conferido no arquivo)".format(pedido.pn_novo))
 
         # 3. Montagens
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
@@ -163,6 +164,9 @@ class Ciclo:
             novo2d = self.st.save_as(doc2d, pedido.pn_novo) if reid else self.st.new_release(doc2d)
             self._criado(novo2d, "2D")
             desenho = self._abrir(self.st.caminho(novo2d))
+            # O 3D novo fica aberto pelo ciclo ate o desenho ser salvo (religar e macro usam), e o
+            # ciclo fecha. Antes, religar_desenho abria por conta propria e o arquivo ficava no CATIA.
+            alvo3d = self._abrir(self.st.caminho(novo3d))
             r = self.catia.religar_desenho(desenho, self.st.caminho(doc3d), self.st.caminho(novo3d))
             self._passo("2D: {} de {} vista(s) religadas, cotas {} -> {}".format(
                 r.vistas_religadas, r.vistas_total, r.cotas_antes, r.cotas_depois))
@@ -175,6 +179,7 @@ class Ciclo:
             self._rodar_macro()
             self.catia.salvar(desenho)
             self._fechar(desenho)
+            self._fechar(alvo3d)
 
         # 5. Check-ins, so no fim
         novo3d = self._checkin(novo3d)
@@ -226,6 +231,16 @@ class Ciclo:
         self._com_checkin.append(doc.id)
         self._passo("check-in: {}".format(atualizado.descricao()))
         return atualizado
+
+    def _conferir_part_number(self, doc: Documento, esperado: str) -> None:
+        """Reabre o arquivo e confere o Part Number gravado. No R20, Save() deixava de gravar a troca
+        sem dar erro; esta conferencia garante que um defeito assim nunca passa como sucesso."""
+        documento = self._abrir(self.st.caminho(doc))
+        gravado = self.catia.part_number(documento)
+        self._fechar(documento)
+        if gravado != esperado:
+            raise ErroCicloPN("o arquivo {} ficou com Part Number {} (esperado {}): a troca nao foi gravada".format(
+                doc.arquivo, gravado, esperado))
 
     def _abrir(self, caminho) -> Any:
         documento = self.catia.abrir(caminho)

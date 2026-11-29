@@ -20,13 +20,15 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 ## Onde estamos
 
 - Todas as fases têm código. Lógica testada com SmarTeam simulado e CATIA falso (`tests/`).
-- **Nunca rodou no CATIA real.** Primeira tarefa no PC de casa:
-  1. `python -m unittest discover -s tests -t .` (tudo OK)
-  2. `python -m ciclopn diagnostico`
-  3. Montar o cenário (README) e usar as sondas: `sonda abrir`, `sonda componentes`, `sonda vistas`.
-  4. Corrigir o que estiver marcado `VALIDAR` em `ciclopn/catia/com.py` conforme o CATIA responder.
-  5. `ciclo crf.txt --ensaio`, depois o ciclo real no vault simulado.
-- PC de casa: CATIA real (versão a confirmar), SmarTeam **simulado**.
+- **Validado no CATIA real do PC de casa (V5 R20 SP0) em 2026-11-29**, vault simulado: sondas,
+  reidentificação (com montagem de 2 instâncias), revisão e rollback forçado no check-in.
+  - Achado: no R20, trocar o Part Number ou fazer `ReplaceComponent` não marca o documento como
+    modificado e `Save()` não grava nada, sem erro. `salvar()` agora usa `SaveAs` no mesmo caminho e
+    confere que o arquivo mudou; o ciclo reabre o 3D novo e confere o PN gravado.
+  - Os pontos confirmados dizem "R20" no comentário em `com.py`: reconfirmar no R32 do trabalho.
+  - Instâncias trocadas mantêm o nome antigo (ex.: `PN1000.1` apontando para PN2000). Decidir se renomeia.
+- Próximo: Fase 0 no PC do trabalho (R32 + SmarTeam real) para escrever `smarteam_real.py`.
+- PC de casa: CATIA V5 R20 SP0, Python 3.12, SmarTeam **simulado**.
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
 - CRF: é um Excel e os PNs ficam na aba **Design Impact** (padrão do leitor, `CRF_ABA`). A disposição
   das colunas ainda não foi vista: o leitor procura por rótulos configuráveis (`CRF_ROTULO_*`) e recusa

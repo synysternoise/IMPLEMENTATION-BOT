@@ -97,6 +97,15 @@ class TesteCicloReidentificacao(BaseTeste):
         self.assertIn("cotas", r.erro)
         self._nada_sobrou()
 
+    def test_save_que_nao_grava_o_part_number_e_pego_e_desfaz_tudo(self):
+        # Defeito real do R20: Save() nao grava a troca de Part Number e nao da erro
+        catia = CatiaFalso(salvar_sem_gravar=True)
+        r = self.rodar(catia=catia)
+        self.assertFalse(r.sucesso)
+        self.assertIn("Part Number PN1000 (esperado PN2000)", r.erro)
+        self._nada_sobrou()
+        self.assertEqual(catia.abertos, [], "documento ficou aberto no CATIA")
+
     def test_macro_existente_e_chamada_com_o_desenho_aberto(self):
         self.config.definir("MACRO_BIBLIOTECA", r"C:\Macros")
         self.config.definir("MACRO_PROGRAMA", "Carimbo.CATScript")

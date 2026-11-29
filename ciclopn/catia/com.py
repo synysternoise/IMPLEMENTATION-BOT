@@ -1,7 +1,8 @@
 """CATIA V5 de verdade, via pywin32 (COM).
 
 Este modulo so roda no Windows com CATIA aberto e nao e coberto pelos testes automaticos.
-Cada ponto que ainda precisa ser confirmado no CATIA real esta marcado com VALIDAR.
+Pontos ainda nao confirmados no CATIA real ficam marcados com VALIDAR. Os ja confirmados no
+R20 SP0 (PC de casa) dizem "R20" no comentario e precisam ser reconfirmados no R32 do trabalho.
 
 Decisoes de robustez:
   - DisplayFileAlerts = False: nenhuma janela de aviso trava a execucao sem ninguem olhando.
@@ -73,12 +74,25 @@ class CatiaCOM(Catia):
             raise ErroCatia("CATIA nao abriu {}: {}".format(caminho, e))
 
     def salvar(self, documento: Any) -> None:
-        if documento.ReadOnly:   # VALIDAR: propriedade Document.ReadOnly na versao da empresa
+        """Grava no mesmo arquivo e confere que o arquivo foi mesmo regravado.
+
+        Confirmado no R20 SP0 (PC de casa): trocar Product.PartNumber ou fazer ReplaceComponent
+        por automacao nao marca o documento como modificado (Saved continua True) e Save() nao
+        grava nada, sem erro. SaveAs no mesmo caminho grava sempre.
+        Document.ReadOnly existe no R20 e vale True para o arquivo somente leitura (Liberado).
+        Reconfirmar as duas coisas no R32 do trabalho.
+        """
+        if documento.ReadOnly:
             raise ErroCatia("documento somente leitura, nao da para salvar: {}".format(documento.FullName))
+        caminho = Path(str(documento.FullName))
+        antes = _carimbo(caminho)
         try:
-            documento.Save()
+            documento.SaveAs(str(caminho))
         except Exception as e:
-            raise ErroCatia("falha ao salvar {}: {}".format(documento.FullName, e))
+            raise ErroCatia("falha ao salvar {}: {}".format(caminho, e))
+        depois = _carimbo(caminho)
+        if depois is None or depois == antes:
+            raise ErroCatia("o CATIA nao regravou {} (arquivo inalterado depois do SaveAs)".format(caminho))
 
     def fechar(self, documento: Any) -> None:
         try:
@@ -177,9 +191,11 @@ class CatiaCOM(Catia):
                 cotas_antes += self._contar_cotas(vista)
                 if _mesmo_arquivo(ligado, caminho_antigo):
                     try:
+                        # Confirmado no R20 SP0: AddLink + ForceUpdate religa e mantem as cotas,
+                        # tanto em vista criada ligada a Part quanto a Product. Reconfirmar no R32.
                         vista.GenerativeLinks.RemoveAllLinks()
-                        vista.GenerativeLinks.AddLink(alvo)        # VALIDAR na versao da empresa
-                        vista.GenerativeBehavior.ForceUpdate()      # VALIDAR: Update x ForceUpdate
+                        vista.GenerativeLinks.AddLink(alvo)
+                        vista.GenerativeBehavior.ForceUpdate()
                     except Exception as e:
                         raise ErroCatia("nao consegui religar a vista {}: {}".format(vista.Name, e))
                     religadas += 1
@@ -202,7 +218,7 @@ class CatiaCOM(Catia):
     def _objeto_para_link(self, documento: Any) -> Any:
         nome = str(documento.Name).lower()
         if nome.endswith(".catpart"):
-            return documento.Part        # VALIDAR: Part ou Product para vistas de peca
+            return documento.Part        # R20: Part funciona (ver religar_desenho); reconfirmar no R32
         return documento.Product
 
     def _documento_da_vista(self, vista: Any) -> Optional[str]:
@@ -233,14 +249,22 @@ class CatiaCOM(Catia):
 
     # ------------------------------------------------------------ sondas so de leitura (validacao no CATIA real)
 
-    def listar_componentes(self, montagem: Any) -> List[Tuple[str, str, int, Posicao]]:
-        """(instancia, part number, qtde de filhos, posicao) dos filhos diretos. Nao altera nada."""
+    def listar_componentes(self, montagem: Any) -> List[Tuple[str, str, Optional[str], int, Posicao]]:
+        """(instancia, part number, arquivo, qtde de filhos, posicao) dos filhos diretos. Nao altera nada."""
         raiz = montagem.Product
         saida = []
         for i in range(1, raiz.Products.Count + 1):
             filho = raiz.Products.Item(i)
-            saida.append((str(filho.Name), str(filho.PartNumber), int(filho.Products.Count), self.ler_posicao(filho)))
+            saida.append((str(filho.Name), str(filho.PartNumber), self._arquivo_do_componente(filho),
+                          int(filho.Products.Count), self.ler_posicao(filho)))
         return saida
+
+    @staticmethod
+    def _arquivo_do_componente(produto: Any) -> Optional[str]:
+        try:
+            return str(produto.ReferenceProduct.Parent.FullName)
+        except Exception:
+            return None
 
     def listar_vistas(self, desenho: Any) -> List[Tuple[str, str, Optional[str], int]]:
         """(folha, vista, documento 3D ligado, qtde de cotas). Nao altera nada."""
@@ -277,6 +301,15 @@ class CatiaCOM(Catia):
             except Exception:
                 continue
         return None
+
+
+def _carimbo(caminho: Path) -> Optional[Tuple[int, int]]:
+    """(hora de modificacao em ns, tamanho) do arquivo, ou None se ele nao existir."""
+    try:
+        info = caminho.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
 
 
 def _mesmo_arquivo(a, b) -> bool:

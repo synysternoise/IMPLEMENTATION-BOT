@@ -52,10 +52,11 @@ def _gravar(caminho: Path, dados: Dict[str, Any]) -> None:
 
 class CatiaFalso(Catia):
     def __init__(self, perder_posicao: bool = False, perder_cotas: bool = False,
-                 falhar_macro: bool = False, falhar_em: str = ""):
+                 falhar_macro: bool = False, falhar_em: str = "", salvar_sem_gravar: bool = False):
         self.perder_posicao = perder_posicao
         self.perder_cotas = perder_cotas
         self.falhar_macro = falhar_macro
+        self.salvar_sem_gravar = salvar_sem_gravar   # imita o Save() do R20: nao grava e nao avisa
         self.falhar_em = falhar_em          # nome de um metodo para falhar de proposito
         self.abertos: List[DocumentoFalso] = []
         self.macros_executadas: List[Dict[str, Any]] = []
@@ -69,6 +70,9 @@ class CatiaFalso(Catia):
         caminho = Path(caminho)
         if not caminho.exists():
             raise ErroCatia("arquivo nao encontrado: {}".format(caminho))
+        for aberto in self.abertos:   # como o CATIA: arquivo ja aberto devolve o mesmo documento
+            if aberto.caminho == caminho:
+                return aberto
         doc = DocumentoFalso(caminho, ler(caminho))
         self.abertos.append(doc)
         return doc
@@ -77,6 +81,8 @@ class CatiaFalso(Catia):
         self._talvez_falhar("salvar")
         if not (os.stat(documento.caminho).st_mode & stat.S_IWRITE):
             raise ErroCatia("arquivo somente leitura, o CATIA nao salva: {}".format(documento.caminho))
+        if self.salvar_sem_gravar:
+            return
         _gravar(documento.caminho, documento.dados)
 
     def fechar(self, documento: DocumentoFalso) -> None:
@@ -123,6 +129,7 @@ class CatiaFalso(Catia):
 
     def religar_desenho(self, desenho: DocumentoFalso, caminho_antigo: Path, caminho_novo: Path) -> ResultadoDesenho:
         self._talvez_falhar("religar_desenho")
+        self.abrir(caminho_novo)   # como o CatiaCOM: abre o 3D novo para ligar as vistas
         vistas = desenho.dados["vistas"]
         cotas_antes = sum(v.get("cotas", 0) for v in vistas)
         religadas = 0
