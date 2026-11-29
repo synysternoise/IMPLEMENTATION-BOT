@@ -6,8 +6,10 @@ Este arquivo dá o contexto para cada sessão do Claude Code neste repositório.
 
 Automação em Python (pywin32) do ciclo de troca de PN:
 CRF → pesquisa no SmarTeam → 3D Liberado → Save As (reidentificação) ou New Release (revisão) →
-troca do Part Number → montagens que usam o PN (posição garantida) → 2D Liberado → Save As ou
-New Release → religar vistas → macro existente da empresa → check-ins (3D, montagens, 2D).
+troca do Part Number → (linha de montagem: troca dos componentes que a CRF muda, posição garantida) →
+2D Liberado → Save As ou New Release → religar vistas → macro existente da empresa → check-ins (3D, 2D).
+**A CRF manda** (usuário, 2026-11-29): o ciclo só cria revisão ou reidentifica os PNs que estão na CRF,
+nada além. Montagem que usa o PN e não está na CRF não é tocada: só aviso. Ordem das linhas: `ordem-crf`.
 
 - 3D e 2D partem **Liberados**: não há check-out no início.
 - A liberação (Release) fica com o fluxo de aprovação, fora da automação.
@@ -106,7 +108,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (iteracao posterior a ultima liberada do mesmo TDM_ID; no 2D so o principal), existe_pn, onde_usado
   (DOCUMEN_TREE, so a revisao liberada mais recente de cada montagem). `python -m ciclopn ciclo <crf>
   --linha N --ensaio --real` valida no SmarTeam real sem mudar o MODO (as operacoes que gravam recusam).
-  **Peca e montagem na mesma CRF** (usuario, 2026-11-29): "reidentifico a peca, depois troco dentro da montagem e
+  **Peca e montagem na mesma CRF** (usuario, 2026-11-29; vale para reidentificacao e revisao): "reidentifico a peca, depois troco dentro da montagem e
   reidentifico a montagem". O ciclo recebe todas as linhas da CRF: na linha da peca, montagem que tem linha
   propria nao ganha revisao; na linha da montagem, o 3D novo troca cada componente que a CRF reidentifica
   (PN novo precisa existir: senao para com "rode antes a linha N"). Ensaios reais de 2026-11-29: linha ja

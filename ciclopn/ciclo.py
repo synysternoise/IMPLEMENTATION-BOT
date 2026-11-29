@@ -5,15 +5,15 @@ Ordem:
      PN novo livre, montagens que usam o PN).
   2. 3D: Save As (reidentificacao) ou New Release (revisao); na reidentificacao, troca o
      Part Number dentro do arquivo.
-  3. Montagens que usam o PN (se ligado no config): New Release, troca do componente com a
-     posicao garantida. Montagem que a propria CRF muda (tem linha dela) NAO ganha revisao aqui:
-     a linha da montagem faz a troca (usuario, 2026-11-29: "reidentifico a peca, depois troco dentro
-     da montagem e reidentifico a montagem").
-  3b. Linha de montagem: no 3D novo da montagem, cada componente que a CRF reidentifica e trocado
-     pelo PN novo (que precisa ja existir: a linha da peca roda antes).
+  3. A CRF manda (usuario, 2026-11-29): o ciclo so cria revisao ou reidentifica os PNs que estao na
+     CRF, nada alem. Montagem que usa o PN e nao esta na CRF nao e tocada: so vira aviso. Montagem que
+     esta na CRF e trocada pela linha dela: no 3D novo da montagem, cada componente que a CRF muda
+     (reidentificacao ou revisao) passa para o documento novo, com a posicao garantida. O documento
+     novo precisa existir: a linha da peca roda antes ("reidentifico a peca, depois troco dentro da
+     montagem e reidentifico a montagem"). A ordem sai do comando ordem-crf.
   4. 2D: Save As ou New Release, religar as vistas ao 3D novo, conferir cotas, rodar a macro
      existente.
-  5. Check-ins, so no fim, na ordem 3D -> montagens -> 2D. Enquanto nada subiu, o rollback
+  5. Check-ins, so no fim, na ordem 3D -> 2D. Enquanto nada subiu, o rollback
      consegue desfazer tudo sozinho.
 Rollback: fecha o que estiver aberto sem salvar e descarta, do ultimo para o primeiro, o que
 foi criado. O que ja tiver check-in e o SmarTeam nao deixar descartar vira "acao manual".
@@ -42,7 +42,7 @@ class ResultadoCiclo:
     acoes_manuais: List[str] = field(default_factory=list)
     novo3d: Optional[Documento] = None
     novo2d: Optional[Documento] = None
-    montagens: List[Documento] = field(default_factory=list)
+    montagens_fora_da_crf: List[Documento] = field(default_factory=list)   # usam o PN, nao foram tocadas
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -50,7 +50,11 @@ class ResultadoCiclo:
                 return "ENSAIO OK - nada foi alterado ({})".format(self.pedido.descricao())
             return "ENSAIO PAROU - nada foi alterado ({}) | motivo: {}".format(self.pedido.descricao(), self.erro)
         if self.sucesso:
-            return "SUCESSO - {}".format(self.pedido.descricao())
+            texto = "SUCESSO - {}".format(self.pedido.descricao())
+            if self.montagens_fora_da_crf:
+                texto += " | AVISO: {} montagem(ns) fora da CRF usam o PN antigo e nao foram alteradas".format(
+                    len(self.montagens_fora_da_crf))
+            return texto
         texto = "FALHOU - {} | {}".format(self.pedido.descricao(), self.erro)
         if self.acoes_manuais:
             texto += " | ACOES MANUAIS: " + "; ".join(self.acoes_manuais)
@@ -64,14 +68,14 @@ class Ciclo:
         self.st = smarteam
         self.catia = catia
         self.pns_na_crf: Dict[str, int] = {}                      # PN afetado -> linha
-        self.trocas_da_crf: Dict[str, Tuple[str, int]] = {}       # PN afetado -> (PN novo, linha)
+        self.trocas_da_crf: Dict[str, Tuple[str, int, str]] = {}  # PN afetado -> (PN novo, linha, tipo)
         for item in crf_itens or []:
             if item.pedido is None:
                 continue
             chave = item.pedido.pn_antigo.strip().upper()
             self.pns_na_crf.setdefault(chave, item.linha)
-            if item.pedido.tipo == REIDENTIFICACAO:
-                self.trocas_da_crf.setdefault(chave, (item.pedido.pn_novo.strip(), item.linha))
+            pn_novo = item.pedido.pn_novo.strip() if item.pedido.tipo == REIDENTIFICACAO else item.pedido.pn_antigo.strip()
+            self.trocas_da_crf.setdefault(chave, (pn_novo, item.linha, item.pedido.tipo))
         self._criados: List[Documento] = []        # na ordem em que foram criados
         self._com_checkin: List[int] = []          # IDs que ja subiram
         self._abertos: List[Any] = []
@@ -128,30 +132,23 @@ class Ciclo:
                 if self.st.existe_pn(pedido.pn_novo, tipo):
                     raise ErroCicloPN("PN novo {} ({}) ja existe no SmarTeam".format(pedido.pn_novo, tipo))
 
-        montagens: List[Documento] = []
-        chave = "CICLO_MONTAGENS_REID" if pedido.tipo == REIDENTIFICACAO else "CICLO_MONTAGENS_REV"
-        if self.config.get_bool(chave, pedido.tipo == REIDENTIFICACAO):
-            montagens = []
-            for m in self.st.onde_usado(doc3d):
-                linha = self.pns_na_crf.get(m.pn.strip().upper())
-                if linha is not None:
-                    self._passo("montagem {} esta na CRF (linha {}): sem revisao aqui, a linha dela troca o "
-                                "componente".format(m.pn, linha))
-                else:
-                    montagens.append(m)
-            for m in montagens:
-                if self.st.revisao_em_andamento(m.pn, TIPO_3D):
-                    raise ErroCicloPN("montagem {} ja tem revisao em andamento".format(m.pn))
-            self._passo("montagens que usam o PN: {}".format(", ".join(m.pn for m in montagens) or "nenhuma"))
-        else:
-            self._passo("montagens nao serao atualizadas ({}=0)".format(chave))
+        # A CRF manda: montagem que usa o PN so e trocada pela linha dela; fora da CRF, so aviso
+        for m in self.st.onde_usado(doc3d):
+            linha = self.pns_na_crf.get(m.pn.strip().upper())
+            if linha is not None:
+                self._passo("montagem {} esta na CRF (linha {}): a linha dela troca o componente".format(m.pn, linha))
+            else:
+                self._resultado.montagens_fora_da_crf.append(m)
+        if self._resultado.montagens_fora_da_crf:
+            self._passo("AVISO: {} montagem(ns) usam {} e NAO estao na CRF; nao serao alteradas (a CRF manda): "
+                        "{}".format(len(self._resultado.montagens_fora_da_crf), pedido.pn_antigo,
+                                    ", ".join("{} rev {}".format(m.pn, m.rev) for m in self._resultado.montagens_fora_da_crf)))
 
-        return {"doc3d": doc3d, "doc2d": doc2d, "montagens": montagens,
-                "trocas": self._trocas_dentro_da_montagem(pedido, doc3d)}
+        return {"doc3d": doc3d, "doc2d": doc2d, "trocas": self._trocas_dentro_da_montagem(pedido, doc3d)}
 
     def _trocas_dentro_da_montagem(self, pedido: PedidoMudanca, doc3d: Documento) -> List[Tuple[Documento, Documento]]:
-        """Componentes desta montagem que a CRF reidentifica: (documento antigo, documento do PN novo).
-        O PN novo precisa existir (a linha da peca ja rodou)."""
+        """Componentes desta montagem que a CRF muda: (documento antigo, documento novo). O documento novo
+        precisa existir (a linha da peca ja rodou): PN novo na reidentificacao, revisao nova na revisao."""
         if not self.trocas_da_crf:
             return []
         trocas, vistos = [], set()
@@ -160,10 +157,13 @@ class Ciclo:
             if chave in vistos or chave == pedido.pn_antigo.strip().upper() or chave not in self.trocas_da_crf:
                 continue
             vistos.add(chave)
-            pn_novo, linha = self.trocas_da_crf[chave]
-            if not self.st.existe_pn(pn_novo, TIPO_3D):
+            pn_novo, linha, tipo = self.trocas_da_crf[chave]
+            if tipo == REIDENTIFICACAO and not self.st.existe_pn(pn_novo, TIPO_3D):
                 raise ErroCicloPN("a montagem usa {}, que a CRF reidentifica para {} (linha {}), mas {} ainda nao "
                                   "existe: rode antes a linha {}".format(comp.pn, pn_novo, linha, pn_novo, linha))
+            if tipo != REIDENTIFICACAO and not self.st.revisao_em_andamento(pn_novo, TIPO_3D):
+                raise ErroCicloPN("a montagem usa {}, que a CRF revisa (linha {}), mas a revisao nova ainda nao "
+                                  "existe: rode antes a linha {}".format(comp.pn, linha, linha))
             novo = self.st.mais_recente(pn_novo, TIPO_3D)
             trocas.append((comp, novo))
             self._passo("componente {} sera trocado por {} rev {} na montagem nova".format(comp.pn, novo.pn, novo.rev))
@@ -190,7 +190,7 @@ class Ciclo:
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
         componentes_3d = None
         if plano.get("trocas"):
-            # 3b. Esta linha e de uma montagem: troca, no 3D novo, os componentes que a CRF reidentifica
+            # 3. Esta linha e de uma montagem: troca, no 3D novo, os componentes que a CRF muda
             documento = self._abrir(self.st.caminho(novo3d))
             for antigo, novo in plano["trocas"]:
                 trocas = self.catia.substituir_componente(documento, antigo.pn, self.st.caminho(novo), tolerancia)
@@ -204,23 +204,6 @@ class Ciclo:
             self._fechar(documento)
             antigos = {a.id for a, _ in plano["trocas"]}
             componentes_3d = [c for c in novo3d.componentes if c not in antigos] + [n.id for _, n in plano["trocas"]]
-
-        # 3. Montagens
-        novas_montagens = []
-        for m in plano["montagens"]:
-            nova_m = self.st.new_release(m)
-            self._criado(nova_m, "montagem")
-            documento = self._abrir(self.st.caminho(nova_m))
-            trocas = self.catia.substituir_componente(documento, pedido.pn_antigo, self.st.caminho(novo3d),
-                                                      tolerancia)
-            self.catia.salvar(documento)
-            self._fechar(documento)
-            for t in trocas:
-                self._passo("montagem {}: {} trocado, posicao {} (diferenca {:.6f})".format(
-                    nova_m.pn, t.instancia, "restaurada" if t.restaurada else "mantida",
-                    t.posicao_antes.diferenca(t.posicao_depois)))
-            componentes = [c for c in nova_m.componentes if c != doc3d.id] + [novo3d.id]
-            novas_montagens.append((nova_m, componentes))
 
         # 4. 2D
         novo2d = None
@@ -247,13 +230,11 @@ class Ciclo:
 
         # 5. Check-ins, so no fim
         novo3d = self._checkin(novo3d, componentes=componentes_3d)
-        montagens_finais = [self._checkin(nova_m, componentes=componentes) for nova_m, componentes in novas_montagens]
         if novo2d is not None:
             novo2d = self._checkin(novo2d, link3d=novo3d.id)
 
         self._resultado.novo3d = novo3d
         self._resultado.novo2d = novo2d
-        self._resultado.montagens = montagens_finais
 
     def _rodar_macro(self) -> None:
         biblioteca = self.config.get("MACRO_BIBLIOTECA", "")

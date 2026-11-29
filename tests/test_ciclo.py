@@ -46,15 +46,13 @@ class TesteCicloReidentificacao(BaseTeste):
         self.assertEqual((r.novo3d.pn, r.novo3d.rev, r.novo3d.estado), ("PN2000", "A", "Checked-in"))
         self.assertEqual(falso.ler(self.sim.caminho(r.novo3d))["part_number"], "PN2000")
         self.assertTrue(somente_leitura(self.sim.caminho(r.novo3d)))
-        # Montagem: rev B, aponta para o 3D novo, posicoes preservadas, outro componente intocado
-        m = r.montagens[0]
-        self.assertEqual((m.pn, m.rev, m.estado), ("M500", "B", "Checked-in"))
-        self.assertEqual(m.componentes, [r.novo3d.id])
-        comps = falso.ler(self.sim.caminho(m))["componentes"]
-        self.assertEqual([c["part_number"] for c in comps], ["PN2000", "PN2000", "PARAFUSO"])
-        self.assertEqual(comps[0]["posicao"], POS_A)
-        self.assertEqual(comps[1]["posicao"], POS_B)
-        self.assertEqual(Path(comps[0]["arquivo"]), self.sim.caminho(r.novo3d))
+        # A CRF manda: a montagem M500 usa o PN, mas nao esta na CRF -> nao foi tocada, so aviso
+        self.assertEqual([(m.pn, m.rev) for m in r.montagens_fora_da_crf], [("M500", "A")])
+        self.assertTrue(any("NAO estao na CRF" in p for p in r.passos))
+        self.assertIn("AVISO: 1 montagem(ns) fora da CRF", r.resumo())
+        self.assertEqual(sorted(d.rev for d in self.sim.listar() if d.pn == "M500"), ["A"])
+        comps = falso.ler(self.sim.caminho(self.docm))["componentes"]
+        self.assertEqual([c["part_number"] for c in comps], ["PN1000", "PN1000", "PARAFUSO"])
         # 2D novo: PN novo, todas as vistas no 3D novo, link no catalogo
         self.assertEqual((r.novo2d.pn, r.novo2d.estado, r.novo2d.link3d), ("PN2000", "Checked-in", r.novo3d.id))
         vistas = falso.ler(self.sim.caminho(r.novo2d))["vistas"]
@@ -69,13 +67,6 @@ class TesteCicloReidentificacao(BaseTeste):
         r = self.rodar(ensaio=True)
         self.assertTrue(r.sucesso)
         self.assertEqual(len(self.sim.listar()), antes)
-
-    def test_posicao_perdida_na_troca_e_restaurada(self):
-        r = self.rodar(catia=CatiaFalso(perder_posicao=True))
-        self.assertTrue(r.sucesso, r.erro)
-        comps = falso.ler(self.sim.caminho(r.montagens[0]))["componentes"]
-        self.assertEqual(comps[0]["posicao"], POS_A)
-        self.assertTrue(any("restaurada" in p for p in r.passos))
 
     def test_pn_novo_que_ja_existe_para_antes_de_criar_qualquer_coisa(self):
         self.sim.registrar(self.arquivo_ficticio("x.CATPart"), "PN2000", "A", "3D", "Liberado")
@@ -120,7 +111,7 @@ class TesteCicloReidentificacao(BaseTeste):
         self._nada_sobrou()
 
     def test_rollback_em_cada_etapa_do_smarteam(self):
-        for operacao in ("pesquisar", "achar_desenho", "onde_usado", "save_as", "new_release"):
+        for operacao in ("pesquisar", "achar_desenho", "onde_usado", "save_as"):
             with self.subTest(operacao=operacao):
                 self.config.definir("SIM_FALHAR_EM", operacao)
                 r = self.rodar()
@@ -130,7 +121,7 @@ class TesteCicloReidentificacao(BaseTeste):
                 self._nada_sobrou()
 
     def test_rollback_em_cada_etapa_do_catia(self):
-        for metodo in ("abrir", "definir_part_number", "salvar", "substituir_componente", "religar_desenho"):
+        for metodo in ("abrir", "definir_part_number", "salvar", "religar_desenho"):
             with self.subTest(metodo=metodo):
                 catia = CatiaFalso(falhar_em=metodo)
                 r = self.rodar(catia=catia)
@@ -149,28 +140,8 @@ class TesteCicloReidentificacao(BaseTeste):
         r = self.rodar(st=FalhaNoCheckInDe(self.sim, "2D"))
         self.assertFalse(r.sucesso)
         self.assertTrue(any("3D PN2000" in a for a in r.acoes_manuais), r.acoes_manuais)
-        self.assertTrue(any("M500" in a for a in r.acoes_manuais), r.acoes_manuais)
         # o 2D novo, que nao subiu, foi descartado
         self.assertFalse(self.sim.existe_pn("PN2000", "2D"))
-
-    def test_montagens_desligadas_no_config(self):
-        self.config.definir("CICLO_MONTAGENS_REID", "0")
-        r = self.rodar()
-        self.assertTrue(r.sucesso, r.erro)
-        self.assertEqual(r.montagens, [])
-        self.assertEqual(self.sim.estado(self.docm.id), "Liberado")
-
-    def test_pn_dentro_de_submontagem_para_com_mensagem_clara(self):
-        caminho_m = self.sim.caminho(self.docm)
-        caminho_m.chmod(0o666)
-        falso.criar_montagem(caminho_m, "M500", [
-            {"instancia": "SUB.1", "arquivo": "sub", "part_number": "SUB", "posicao": POS_A,
-             "componentes": [{"instancia": "PN1000.1", "part_number": "PN1000", "posicao": POS_A}]}])
-        caminho_m.chmod(0o444)
-        r = self.rodar()
-        self.assertFalse(r.sucesso)
-        self.assertIn("submontagem", r.erro)
-        self._nada_sobrou()
 
     def test_sem_desenho_bloqueia_por_padrao_e_segue_se_configurado(self):
         self.config.definir("SIM_ADMIN", "1")
@@ -213,15 +184,34 @@ class TesteCicloRevisao(BaseTeste):
         self.assertTrue(all(Path(v["link"]) == self.sim.caminho(r.novo3d) for v in vistas))
         # Part Number nao muda na revisao
         self.assertEqual(falso.ler(self.sim.caminho(r.novo3d))["part_number"], "PN1000")
-        # Montagens nao sao mexidas na revisao por padrao
-        self.assertEqual(r.montagens, [])
+        # A montagem que usa o PN nao esta na CRF: so aviso
+        self.assertEqual([(m.pn, m.rev) for m in r.montagens_fora_da_crf], [("M500", "A")])
 
-    def test_revisao_com_montagens_ligadas(self):
-        self.config.definir("CICLO_MONTAGENS_REV", "1")
+    def test_falha_no_new_release_nao_deixa_nada(self):
+        self.config.definir("SIM_FALHAR_EM", "new_release")
         r = Ciclo(self.config, self.sim, CatiaFalso()).executar(REV)
-        self.assertTrue(r.sucesso, r.erro)
-        comps = falso.ler(self.sim.caminho(r.montagens[0]))["componentes"]
-        self.assertEqual(Path(comps[0]["arquivo"]), self.sim.caminho(r.novo3d))
+        self.assertFalse(r.sucesso)
+        self.assertIn("falha forcada", r.erro)
+        self.assertEqual(sorted(d.rev for d in self.sim.listar() if d.pn == "PN1000"), ["A", "A"])
+
+    def test_revisao_da_peca_e_da_montagem_na_mesma_crf(self):
+        from ciclopn.crf import ItemCRF
+        self.config.definir("CICLO_EXIGE_DESENHO", "0")
+        rev_m = PedidoMudanca("M500", "M500", REVISAO)
+        itens = [ItemCRF(9, "PN1000", "A", "REVISION", "B", "", pedido=REV),
+                 ItemCRF(10, "M500", "A", "REVISION", "B", "", pedido=rev_m)]
+        catia = CatiaFalso()
+        antes = Ciclo(self.config, self.sim, catia, crf_itens=itens).executar(rev_m)
+        self.assertFalse(antes.sucesso)
+        self.assertIn("rode antes a linha 9", antes.erro)
+        r1 = Ciclo(self.config, self.sim, catia, crf_itens=itens).executar(REV)
+        self.assertTrue(r1.sucesso, r1.erro)
+        r2 = Ciclo(self.config, self.sim, catia, crf_itens=itens).executar(rev_m)
+        self.assertTrue(r2.sucesso, r2.erro)
+        self.assertEqual((r2.novo3d.pn, r2.novo3d.rev), ("M500", "B"))
+        self.assertEqual(r2.novo3d.componentes, [r1.novo3d.id])
+        comps = falso.ler(self.sim.caminho(r2.novo3d))["componentes"]
+        self.assertEqual(Path(comps[0]["arquivo"]), self.sim.caminho(r1.novo3d))
         self.assertEqual(comps[1]["posicao"], POS_B)
 
 
@@ -272,7 +262,7 @@ class TesteMontagemNaMesmaCrf(BaseTeste):
     def test_peca_depois_montagem(self):
         r1 = self.rodar(self.peca)
         self.assertTrue(r1.sucesso, r1.erro)
-        self.assertEqual(r1.montagens, [])
+        self.assertEqual(r1.montagens_fora_da_crf, [])
         self.assertTrue(any("montagem M500 esta na CRF (linha 10)" in p for p in r1.passos))
         self.assertEqual(sorted(d.rev for d in self.sim.listar() if d.pn == "M500"), ["A"])   # sem rev B
 
@@ -293,7 +283,38 @@ class TesteMontagemNaMesmaCrf(BaseTeste):
         self.assertEqual([c["part_number"] for c in antigos], ["PN1000", "PN1000", "PARAFUSO"])
         self.assertEqual(self.catia.abertos, [])
 
-    def test_sem_crf_continua_revisando_a_montagem(self):
+    def test_sem_crf_a_montagem_so_vira_aviso(self):
         r = Ciclo(self.config, self.sim, self.catia).executar(self.peca)
         self.assertTrue(r.sucesso, r.erro)
-        self.assertEqual([(m.pn, m.rev) for m in r.montagens], [("M500", "B")])
+        self.assertEqual([(m.pn, m.rev) for m in r.montagens_fora_da_crf], [("M500", "A")])
+        self.assertEqual(sorted(d.rev for d in self.sim.listar() if d.pn == "M500"), ["A"])
+
+    def test_posicao_perdida_na_troca_e_restaurada(self):
+        self.assertTrue(self.rodar(self.peca).sucesso)
+        self.catia = CatiaFalso(perder_posicao=True)
+        r = self.rodar(self.montagem)
+        self.assertTrue(r.sucesso, r.erro)
+        comps = falso.ler(self.sim.caminho(r.novo3d))["componentes"]
+        self.assertEqual(comps[0]["posicao"], POS_A)
+        self.assertTrue(any("restaurada" in p for p in r.passos))
+
+    def test_falha_na_troca_desfaz_a_montagem_nova(self):
+        self.assertTrue(self.rodar(self.peca).sucesso)
+        self.catia = CatiaFalso(falhar_em="substituir_componente")
+        r = self.rodar(self.montagem)
+        self.assertFalse(r.sucesso)
+        self.assertFalse(self.sim.existe_pn("M600", "3D"))
+        self.assertEqual(self.catia.abertos, [])
+
+    def test_peca_dentro_de_submontagem_para_com_mensagem_clara(self):
+        self.assertTrue(self.rodar(self.peca).sucesso)
+        caminho_m = self.sim.caminho(self.docm)
+        caminho_m.chmod(0o666)
+        falso.criar_montagem(caminho_m, "M500", [
+            {"instancia": "SUB.1", "arquivo": "sub", "part_number": "SUB", "posicao": POS_A,
+             "componentes": [{"instancia": "PN1000.1", "part_number": "PN1000", "posicao": POS_A}]}])
+        caminho_m.chmod(0o444)
+        r = self.rodar(self.montagem)
+        self.assertFalse(r.sucesso)
+        self.assertIn("submontagem", r.erro)
+        self.assertFalse(self.sim.existe_pn("M600", "3D"))

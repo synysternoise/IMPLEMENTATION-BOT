@@ -45,9 +45,8 @@ CRF_IGNORAR_PREFIXOS=CF-|CDR|E55-|CDPA
 # ---------------- Ciclo (Fases 3 a 8)
 # 1 = para se o PN nao tiver desenho Liberado
 CICLO_EXIGE_DESENHO=1
-# Atualizar as montagens que usam o PN (nova revisao da montagem com o componente trocado)
-CICLO_MONTAGENS_REID=1
-CICLO_MONTAGENS_REV=0
+# A CRF manda: o ciclo so muda os PNs que estao na CRF. Montagem que usa o PN e nao esta na CRF
+# nao e tocada (so aviso); a que esta na CRF troca o componente na linha dela (ordem: ordem-crf).
 # Diferenca maxima aceita na matriz de posicao depois da troca de componente
 POSICAO_TOLERANCIA=0.001
 # 1 = aceita que a quantidade de cotas do desenho mude ao religar (padrao: para com erro)
