@@ -98,8 +98,58 @@ class TesteCRF(unittest.TestCase):
         aba["A5"], aba["C5"] = "Tipo de Mudança", "Reidentificação"
         p = self.pasta / "crf.xlsx"
         livro.save(p)
-        pedido = ler_crf(p, self.config)
+        pedido = ler_crf(p, Config({"CRF_ABA": ""}))   # vazio = todas as abas
         self.assertEqual((pedido.pn_antigo, pedido.pn_novo, pedido.tipo), ("777-1", "777-2", REIDENTIFICACAO))
+
+    def _crf_empresa(self, linhas, aba="Design Impact", outras_abas=("Cover", "Approvals")):
+        """Excel no formato da empresa: varias abas, PNs na aba Design Impact."""
+        import openpyxl
+        livro = openpyxl.Workbook()
+        livro.active.title = outras_abas[0]
+        livro.active["A1"] = "PN antigo"          # isca: a aba errada tambem tem rotulo
+        livro.active["B1"] = "NAO-USAR"
+        for nome in outras_abas[1:]:
+            livro.create_sheet(nome)
+        planilha = livro.create_sheet(aba)
+        for linha in linhas:
+            planilha.append(linha)
+        p = self.pasta / "crf_empresa.xlsx"
+        livro.save(p)
+        return p
+
+    @unittest.skipUnless(_tem("openpyxl"), "openpyxl nao instalado")
+    def test_excel_le_so_a_aba_design_impact(self):
+        p = self._crf_empresa([["PN antigo", "PN novo", "Tipo de mudança"], ["555-1", "555-2", "Reidentificação"]])
+        config = Config({"CRF_ABA": "design impact"})   # nome digitado diferente do arquivo
+        pedido = ler_crf(p, config)
+        self.assertEqual((pedido.pn_antigo, pedido.pn_novo, pedido.tipo), ("555-1", "555-2", REIDENTIFICACAO))
+
+    @unittest.skipUnless(_tem("openpyxl"), "openpyxl nao instalado")
+    def test_sem_config_a_aba_padrao_e_design_impact(self):
+        p = self._crf_empresa([["PN antigo", "PN novo", "Tipo de mudança"], ["555-1", "555-2", "Reidentificação"]])
+        self.assertEqual(ler_crf(p, Config({})).pn_antigo, "555-1")
+
+    @unittest.skipUnless(_tem("openpyxl"), "openpyxl nao instalado")
+    def test_excel_aba_inexistente_lista_as_abas(self):
+        p = self._crf_empresa([["PN antigo", "X"]], aba="Outra")
+        with self.assertRaisesRegex(ErroCRF, "Abas do arquivo: Cover, Approvals, Outra"):
+            ler_crf(p, Config({"CRF_ABA": "Design Impact"}))
+
+    @unittest.skipUnless(_tem("openpyxl"), "openpyxl nao instalado")
+    def test_tabela_com_varios_pns_e_recusada_em_vez_de_lida_pela_metade(self):
+        p = self._crf_empresa([["PN antigo", "PN novo", "Tipo de mudança"],
+                               ["555-1", "555-2", "Reidentificação"],
+                               ["666-1", "666-2", "Reidentificação"]])
+        with self.assertRaisesRegex(ErroCRF, "mais de um PN"):
+            ler_crf(p, Config({"CRF_ABA": "Design Impact"}))
+
+    @unittest.skipUnless(_tem("openpyxl"), "openpyxl nao instalado")
+    def test_tabela_termina_na_primeira_linha_vazia(self):
+        p = self._crf_empresa([["PN antigo", "PN novo", "Tipo de mudança"],
+                               ["555-1", "555-2", "Reidentificação"],
+                               [None, None, None],
+                               ["Observações", "texto livre", None]])
+        self.assertEqual(ler_crf(p, Config({"CRF_ABA": "Design Impact"})).pn_antigo, "555-1")
 
     @unittest.skipUnless(_tem("docx"), "python-docx nao instalado")
     def test_word_com_tabela(self):

@@ -12,7 +12,7 @@ Plano completo, status e decisões: documento "Plano de Implementação — Cicl
 | --- | --- | --- | --- |
 | 0 Diagnóstico | `ciclopn/diagnostico.py` | Parte que não depende do Windows | Rodar no PC de casa e no do trabalho |
 | 1 Base e simulador | `config.py`, `log.py`, `smarteam*.py` | Sim | — |
-| 2 CRF | `crf.py` | Sim (txt, csv, xlsx, docx, pdf) | Um CRF real da empresa |
+| 2 CRF | `crf.py` | Sim (txt, csv, xlsx, docx, pdf); no Excel lê a aba Design Impact | Um CRF real da empresa |
 | 3 a 8 Ciclo e rollback | `ciclo.py` | Sim, com CATIA falso | Ciclo com o CATIA real |
 | 4 Montagem e posição | `catia/com.py` | Lógica sim, COM não | `sonda componentes` e um ciclo |
 | 6 Desenho e links | `catia/com.py` | Lógica sim, COM não | `sonda vistas` e um ciclo |

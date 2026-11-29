@@ -6,7 +6,8 @@ O formato real do CRF ainda nao foi confirmado, entao o leitor:
     abaixo (tabelas) ou depois de ":" na mesma celula/linha.
 Rotulos e valores aceitos ficam no config (varias opcoes separadas por |):
   CRF_ROTULO_PN_ANTIGO, CRF_ROTULO_PN_NOVO, CRF_ROTULO_TIPO,
-  CRF_VALOR_REID, CRF_VALOR_REV, CRF_PN_REGEX, CRF_ABA (planilha especifica).
+  CRF_VALOR_REID, CRF_VALOR_REV, CRF_PN_REGEX, CRF_ABA (planilha especifica; na empresa,
+  "Design Impact").
 Limitacao atual: um PN por CRF. CRF com varios PNs e recusado com mensagem clara.
 """
 import csv
@@ -32,6 +33,10 @@ PADROES = {
 }
 
 
+# Aba do CRF da empresa onde ficam os PNs. CRF_ABA= (vazio) no config le todas as abas.
+ABA_PADRAO = "Design Impact"
+
+
 class ErroCRF(ErroCicloPN):
     """CRF ilegivel, incompleto ou ambiguo."""
 
@@ -48,7 +53,7 @@ class _PontoEVirgula(csv.excel):
 def _ler_grade(caminho: Path, config: Config) -> Grade:
     ext = caminho.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
-        return _grade_excel(caminho, config.get("CRF_ABA", ""))
+        return _grade_excel(caminho, config.get("CRF_ABA", ABA_PADRAO))
     if ext == ".csv":
         return _grade_csv(caminho)
     if ext == ".docx":
@@ -67,7 +72,15 @@ def _grade_excel(caminho: Path, aba: str) -> Grade:
         raise ErroCRF("para ler Excel instale openpyxl (pip install openpyxl)")
     livro = openpyxl.load_workbook(str(caminho), data_only=True, read_only=True)
     try:
-        planilhas = [livro[aba]] if aba else list(livro.worksheets)
+        if aba:
+            # nome da aba sem diferenciar maiusculas, acentos e espacos ("design impact" = "Design Impact")
+            achadas = [ws for ws in livro.worksheets if normalizar(ws.title) == normalizar(aba)]
+            if not achadas:
+                raise ErroCRF("aba [{}] nao encontrada no CRF. Abas do arquivo: {}".format(
+                    aba, ", ".join(ws.title for ws in livro.worksheets)))
+            planilhas = achadas[:1]
+        else:
+            planilhas = list(livro.worksheets)
         grade: Grade = []
         for planilha in planilhas:
             for linha in planilha.iter_rows(values_only=True):
@@ -171,11 +184,15 @@ def _buscar(grade: Grade, rotulos: List[str], todos_rotulos: Optional[List[str]]
                     valor = next((c for c in linha[j + 1:] if c.strip()), "")
                     if normalizar(valor) in outros:
                         valor = ""
-                    if not valor and i + 1 < len(grade) and j < len(grade[i + 1]):
-                        valor = grade[i + 1][j]
-                        if normalizar(valor) in outros:
-                            valor = ""
-                    if valor:
+                    if not valor:
+                        # rotulo como cabecalho de coluna: pega TODAS as linhas de baixo ate a primeira vazia,
+                        # para que uma tabela com varios PNs seja recusada em vez de lida pela metade
+                        for abaixo in grade[i + 1:]:
+                            celula_abaixo = abaixo[j].strip() if j < len(abaixo) else ""
+                            if not celula_abaixo or normalizar(celula_abaixo) in outros:
+                                break
+                            achados.append((rotulo, celula_abaixo))
+                    elif valor:
                         achados.append((rotulo, valor.strip()))
                     break
                 if norm.startswith(rotulo + " "):

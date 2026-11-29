@@ -17,6 +17,8 @@ def configurar_log(config: Config, titulo: str) -> Path:
     logger = logging.getLogger(NOME_LOGGER)
     logger.setLevel(logging.INFO)
     for handler in list(logger.handlers):
+        if isinstance(handler, logging.NullHandler):
+            continue   # mantem o silencio padrao da biblioteca quando o log for desligado
         logger.removeHandler(handler)
         handler.close()
 

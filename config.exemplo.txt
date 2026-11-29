@@ -26,8 +26,8 @@ CRF_ROTULO_PN_NOVO=PN NOVO|NOVO PN|PART NUMBER NOVO|PN PARA
 CRF_ROTULO_TIPO=TIPO DE MUDANCA|TIPO DE ALTERACAO|TIPO DA MUDANCA|TIPO DA ALTERACAO|TIPO
 CRF_VALOR_REID=REIDENTIFICACAO|REIDENTIFICAR|REID
 CRF_VALOR_REV=REVISAO|REVISAR|NEW RELEASE|REV
-# Planilha especifica do Excel (vazio = todas)
-CRF_ABA=
+# Aba do Excel onde estao os PNs (vazio = todas as abas). Nao diferencia maiusculas.
+CRF_ABA=Design Impact
 
 # ---------------- Ciclo (Fases 3 a 8)
 # 1 = para se o PN nao tiver desenho Liberado

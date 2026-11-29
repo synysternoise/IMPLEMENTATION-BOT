@@ -28,7 +28,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   5. `ciclo crf.txt --ensaio`, depois o ciclo real no vault simulado.
 - PC de casa: CATIA real (versão a confirmar), SmarTeam **simulado**.
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
-- CRF real ainda não foi visto: o leitor usa rótulos configuráveis (`CRF_ROTULO_*` no config).
+- CRF: é um Excel e os PNs ficam na aba **Design Impact** (padrão do leitor, `CRF_ABA`). A disposição
+  das colunas ainda não foi vista: o leitor procura por rótulos configuráveis (`CRF_ROTULO_*`) e recusa
+  tabela com mais de um PN. Quando chegar um CRF real, rode `python -m ciclopn crf <arquivo> --detalhe`.
 
 ## Regras do projeto (não negociáveis)
 
