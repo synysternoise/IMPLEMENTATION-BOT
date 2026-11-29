@@ -36,6 +36,17 @@ pip install -r requirements.txt
 Crie a pasta `C:\CicloPN` e copie `config.exemplo.txt` para `C:\CicloPN\config.txt`.
 Para usar outra pasta, defina a variável de ambiente `CICLOPN_RAIZ` ou use `--raiz`.
 
+## PC sem git (ex.: PC da empresa)
+
+1. Na página do repositório, em **Releases**, baixe `CicloPN_codigo.zip` e, se o `pip` for
+   bloqueado, `CicloPN_pacotes_offline.zip`.
+2. Extraia o código em `C:\CicloPN\codigo` e abra a pasta no PyCharm (File > Open).
+3. Pacotes: abra o `requirements.txt` e clique em **Install requirements**. Se a rede bloquear,
+   extraia os pacotes em `C:\CicloPN\pacotes` e, no Terminal do PyCharm:
+   `pip install --no-index --find-links C:\CicloPN\pacotes -r requirements.txt`
+4. Copie o CRF para `C:\CicloPN\crf\` e rode `verificar_pc.py` (botão direito > Run). Ele faz testes,
+   diagnóstico e leitura do CRF, só leitura, e grava `C:\CicloPN\relatorio_pc.txt`.
+
 ## Testes automáticos
 
 ```

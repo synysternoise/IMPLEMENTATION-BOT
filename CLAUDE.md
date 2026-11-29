@@ -69,6 +69,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/diagnostico.py` | Fase 0 |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |
+| `verificar_pc.py` | Verificação só leitura para o PC da empresa (sem git): testes, diagnóstico, CRF; gera `relatorio_pc.txt` |
 
 ## Fluxo de trabalho
 
