@@ -69,7 +69,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/diagnostico.py` | Fase 0 |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |
-| `verificar_pc.py` | Verificação só leitura para o PC da empresa (sem git): testes, diagnóstico, CRF; gera `relatorio_pc.txt` |
+| `verificar.py` | PC da empresa (sem git, cópia à mão): confere os arquivos pelo MANIFESTO, instala bibliotecas, diagnóstico e CRF; gera `relatorio_pc.txt` |
 
 ## Fluxo de trabalho
 
@@ -77,3 +77,5 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 2. Mudança que toca o CATIA real → validar com sonda ou ciclo no vault simulado, ler o log.
 3. Commit em português, só com a suíte verde. Push para `main`.
 4. Entregue ao usuário a linha pronta para o diário de bordo do plano.
+5. Toda entrega para o PC da empresa: atualize o MANIFESTO do `verificar.py` com os arquivos do passo
+   (`python verificar.py --manifesto`) e passe ao usuário a lista do que copiar. O usuário copia à mão.

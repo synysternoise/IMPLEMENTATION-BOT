@@ -40,14 +40,16 @@ Para usar outra pasta, defina a variável de ambiente `CICLOPN_RAIZ` ou use `--r
 
 ## PC sem git (ex.: PC da empresa)
 
-1. Na página do repositório, em **Releases**, baixe `CicloPN_codigo.zip` e, se o `pip` for
-   bloqueado, `CicloPN_pacotes_offline.zip`.
-2. Extraia o código em `C:\CicloPN\codigo` e abra a pasta no PyCharm (File > Open).
-3. Pacotes: abra o `requirements.txt` e clique em **Install requirements**. Se a rede bloquear,
-   extraia os pacotes em `C:\CicloPN\pacotes` e, no Terminal do PyCharm:
-   `pip install --no-index --find-links C:\CicloPN\pacotes -r requirements.txt`
-4. Copie o CRF para `C:\CicloPN\crf\` e rode `verificar_pc.py` (botão direito > Run). Ele faz testes,
-   diagnóstico e leitura do CRF, só leitura, e grava `C:\CicloPN\relatorio_pc.txt`.
+O código é copiado à mão, arquivo por arquivo, e o `verificar.py` confere se a cópia ficou certa.
+
+1. Crie a pasta do código (ex.: `C:\CicloPN\codigo`) e copie para ela o `verificar.py`.
+2. Rode `python verificar.py` (no PyCharm: botão direito > Run). Ele lista cada arquivo que falta, com
+   o link do GitHub de onde colar, e avisa se algum foi colado errado ou está na pasta errada.
+3. Repita até aparecer `[OK] N arquivos certos`. Ele instala pywin32 e openpyxl se faltarem.
+4. Copie o Excel do CRF para `C:\CicloPN\crf\` e deixe o CATIA aberto. O `verificar.py` faz o
+   diagnóstico e lê o CRF, só leitura, e grava `C:\CicloPNelatorio_pc.txt`.
+
+A cada mudança de código, o `verificar.py` é atualizado (`python verificar.py --manifesto` gera a lista).
 
 ## Testes automáticos
 
