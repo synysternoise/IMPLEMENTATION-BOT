@@ -74,6 +74,15 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (proxima tentativa: Engine.CreateObject, dentro do processo do SmarTeam). GetIntegrationTools devolve
   ISmIntegrationStore (SpecificIntegrationStore(nome), GetIntegrationRegistry). SmDesignCopy cria, mas sem
   informacao de tipo (objeto .NET).
+  **Pesquisa por PN funciona** (log de 2026-11-29): `SELECT ... FROM TN_DOCUMENTATION WHERE CN_PART_NUMBER =
+  '<PN>'` em NewSimpleQuery, registros lidos com Value(coluna, linha) [a confirmar no log], depois
+  RetrieveObject(CLASS_ID, OBJECT_ID) sem janela. Um PN traz varias linhas: classe 258 (Document, PDFs),
+  684 (CATIA Drawing, as vezes varios TDM_ID por PN: desenhos de ECN com FILE_NAME "ECN<PN><sufixo>_..."),
+  687 (CATIA Part), uma linha por revisao. TDM_ID e o mesmo em todas as revisoes do documento.
+  FILE_NAME no vault: "<PN>_<OBJECT_ID>_<CLASS_ID>.<ext>". Revisoes so com letra (NC, A, B, C) tem
+  STATE=3; iteracoes (NC.00, NC.01, C.000) tem STATE=1 -> provavel 3 = Released, 1 = Checked In (a
+  confirmar). PHASE 8 = provavel Production Release. **Ler os campos de um documento (AddAllAttributes,
+  RetrieveAttributes, GetSmLookUp) abre janelas ORA-00904 em serie**: a sonda nao faz mais isso.
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no

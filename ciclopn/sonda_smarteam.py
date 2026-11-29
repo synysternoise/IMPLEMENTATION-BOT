@@ -30,6 +30,9 @@ log = logging.getLogger("ciclopn.sonda_smarteam")
 EXTENSOES = (".catpart", ".catproduct", ".catdrawing")
 MAX_RELACIONADOS = 15
 MAX_DOCUMENTOS_SONDADOS = 1
+# Log de 2026-11-29: as janelas ORA-00904 comecaram ao abrir o primeiro documento achado
+# (AddAllAttributes/RetrieveAttributes/GetSmLookUp). A pesquisa e o RetrieveObject passaram sem janela.
+SONDAR_OBJETO = False
 TIPOS_DE_CLASSE = {1: "superclasse", 2: "subclasse", 3: "interna", 4: "subclasse de link", 5: "lookup",
                    6: "link hierarquico", 7: "link um nivel", 8: "link complexo", 9: "lookup interno"}
 # Classes e atributos vistos no SmarTeam da empresa (sonda de 2026-11-29)
@@ -247,6 +250,9 @@ def sondar_arquivo(sessao, store, meta, caminho: Path, escrever, estado: Optiona
     if not objetos:
         escrever("  NAO achei documento com o PN {}".format(pn))
         return False
+    if not SONDAR_OBJETO:
+        escrever("  leitura dos campos do documento desligada (abria janelas de erro no SmarTeam)")
+        return True
     for obj in objetos[:MAX_DOCUMENTOS_SONDADOS]:
         sondar_objeto(sessao, store, meta, obj, pn, escrever)
     return True

@@ -182,6 +182,14 @@ class TesteSonda(unittest.TestCase):
         self.assertIn("classe 687 | CATIA Part | externo Peca CATIA | subclasse | tabela TN_CATIA_PART", texto)
         self.assertNotIn("Flow Node", texto)
 
+    def test_por_padrao_nao_le_os_campos_do_documento(self):
+        linhas = []
+        with unittest.mock.patch.object(sonda, "sondar_objeto", side_effect=AssertionError("abre janelas")):
+            achou = sonda.sondar_arquivo(SESSAO, Store([Objeto("H-1", "A", 7)]), META, PECA, linhas.append, {})
+        self.assertTrue(achou)
+        self.assertIn("leitura dos campos do documento desligada", "\n".join(linhas))
+
+    @unittest.mock.patch.object(sonda, "SONDAR_OBJETO", True)
     def test_acha_pelo_part_number_e_sonda_o_objeto(self):
         assembly = Objeto("A-9", "B", 50)
         peca = Objeto("H-1", "A", 7, pais=[assembly])
