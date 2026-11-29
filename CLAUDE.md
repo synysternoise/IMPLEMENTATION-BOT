@@ -41,7 +41,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   SmClassByName, StatesForClass). ISmObject: Value(Name), RetrieveAllRevisions, RetrieveParents,
   RetrieveChildren, RetrieveLastRevisionObject, RetrieveLockStatus. Check-out/check-in/Save As/New
   Release NAO estao na SmApplic: devem vir da integracao (GetIntegrationTools) ou de outro servico.
-  Passo 2 em andamento: `sonda-smarteam` (so leitura) acha o objeto dos arquivos abertos do Work.
+  Classes do banco (sonda de 2026-11-29, 539 classes): Documents=5 (TN_DOCUMENTATION, superclasse),
+  CATIA Part=687 (TN_CATIA_PART), CATIA Product=688, CATIA Drawing=684, Parts/Items=376 (TN_ITEMS),
+  links CATIA Reference=778, CATIA Design=779, Documents Tree=8, CATIA Instance Link=933.
+  A busca pelo arquivo do Work (NewSearchObjectsByReferencedFile) NAO acha nada: o Work e copia local.
+  Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
+  componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.

@@ -1,14 +1,15 @@
 """Sonda do SmarTeam real (Fase 0, passo 2). So le: nao cria, nao altera, nao faz check-out.
 
 O que mostra, para escrever o smarteam_real.py com base no que o SmarTeam da empresa responde:
-  1. as classes (tipos de objeto) do banco: nome, tabela, se tem revisao e arquivo;
+  1. as classes do CATIA (Part, Product, Drawing...) e os atributos de cada uma
+     (a lista completa das 539 classes vai para <raiz>\\smarteam_classes.txt);
   2. para cada arquivo de exemplo (aberto no CATIA a partir do SmarTeam\\Work), o objeto do
-     SmarTeam que o referencia: todos os atributos preenchidos, estado, bloqueio, revisoes,
-     onde e usado, filhos, relacoes e dependencias;
-  3. uma pesquisa pelo PN (nome do arquivo) de dois jeitos, para ver qual funciona.
+     SmarTeam com aquele PN, procurado de varias formas (o relatorio mostra qual funcionou), e
+     dele: atributos preenchidos, estado, bloqueio, revisoes, onde e usado, filhos e ligacoes;
+  3. os componentes do SmarTeam que devem fazer Save As, New Release e check-in
+     (integracao, ciclo de vida, Design Copy): so os nomes dos comandos, sem chamar nenhum.
 
 Cada chamada fica num try: um erro aparece no relatorio e a sonda segue.
-Comandos usados: so os de leitura (Retrieve*, NewQuery*, NewSearchObjectsByReferencedFile).
 """
 import logging
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from .config import Config
-from .diagnostico import _e_com, _ler, nome_do_tipo, pegar_sessao
+from .diagnostico import _e_com, _ler, api_com, membros_com, nome_do_tipo, pegar_sessao
 
 log = logging.getLogger("ciclopn.sonda_smarteam")
 
@@ -24,31 +25,42 @@ EXTENSOES = (".catpart", ".catproduct", ".catdrawing")
 MAX_RELACIONADOS = 15
 TIPOS_DE_CLASSE = {1: "superclasse", 2: "subclasse", 3: "interna", 4: "subclasse de link", 5: "lookup",
                    6: "link hierarquico", 7: "link um nivel", 8: "link complexo", 9: "lookup interno"}
-CLASSES_MOSTRADAS = (1, 2, 4, 6, 7, 8)
+# Classes vistas no SmarTeam da empresa (sonda de 2026-11-29)
+CLASSE_DOCUMENTOS = 5          # superclasse Documents, tabela TN_DOCUMENTATION
+CLASSE_ITENS = 376             # Parts (Items), tabela TN_ITEMS
+CLASSE_POR_EXTENSAO = {".catpart": 687, ".catproduct": 688, ".catdrawing": 684}
+CLASSES_COM_ATRIBUTOS = (CLASSE_DOCUMENTOS, 687, 688, 684, CLASSE_ITENS)
+# Atributos que podem guardar o PN ou o nome do arquivo (escolhidos pelo nome do atributo)
+PISTAS_DE_PN = ("FILE", "PART", "NUMBER", "_ID", "CN_ID", "TDM_ID", "DOC_NAME")
+MAX_ATRIBUTOS_TESTADOS = 6
+# Componentes que podem fazer as operacoes que gravam (so a lista de comandos e lida)
+PROGIDS_OPERACOES = ("SmartMassLifeCycleOperation.SmLifeCycleManager",
+                     "SmarTeam.Std.PerformLCOperations.PerformLCOperations",
+                     "SmarTeam.Std.DesignCopy.SmDesignCopy",
+                     "SmartClientServices.SmClientServices")
 
 
 def executar(config: Config, arquivos: Optional[List[str]] = None, anotar: Callable[[str], None] = None) -> bool:
-    if anotar is None:
-        def anotar(texto):
-            print(texto, flush=True)
+    """As linhas vao para o log (que tambem escreve no terminal); anotar recebe uma copia."""
     escrever = _com_log(anotar)
-    sessao = _sessao(config, escrever)
-    if sessao is None:
+    conexao = _sessao(config, escrever)
+    if conexao is None:
         return False
+    app, sessao = conexao
     store = _tente(escrever, "Session.ObjectStore", lambda: sessao.ObjectStore)
     meta = _tente(escrever, "Session.MetaInfo", lambda: sessao.MetaInfo)
     if store is None or meta is None:
         return False
-    listar_classes(meta, escrever)
+    listar_classes(meta, escrever, Path(str(config.raiz)) / "smarteam_classes.txt")
     if not arquivos:
         arquivos = arquivos_de_exemplo(escrever)
-    if not arquivos:
-        escrever("Nenhum arquivo de exemplo. Abra pelo SmarTeam uma peca, uma montagem e um desenho no "
-                 "CATIA, ou passe os arquivos: python -m ciclopn sonda-smarteam <arquivo>")
-        return False
     achou = False
     for caminho in arquivos:
         achou = sondar_arquivo(sessao, store, meta, Path(caminho), escrever) or achou
+    if not arquivos:
+        escrever("Nenhum arquivo de exemplo. Abra pelo SmarTeam uma peca, uma montagem e um desenho no "
+                 "CATIA, ou passe os arquivos: python -m ciclopn sonda-smarteam <arquivo>")
+    componentes_de_operacao(app, sessao, escrever, Path(str(config.raiz)) / "smarteam_api_operacoes.txt")
     escrever("Sonda do SmarTeam terminou: {}".format("objeto(s) encontrado(s)" if achou else "NENHUM objeto encontrado"))
     return achou
 
@@ -56,7 +68,8 @@ def executar(config: Config, arquivos: Optional[List[str]] = None, anotar: Calla
 def _com_log(anotar):
     def escrever(texto: str) -> None:
         log.info("SONDA ST | %s", texto)
-        anotar(texto)
+        if anotar is not None:
+            anotar(texto)
     return escrever
 
 
@@ -76,7 +89,7 @@ def _sessao(config: Config, escrever):
         escrever("SmarTeam: sem sessao: {}".format(" | ".join(tentativas)))
         return None
     escrever("SmarTeam conectado ({}), sessao {}".format(progid, tentativas[-1]))
-    return sessao
+    return app, sessao
 
 
 # ---------------------------------------------------------------- utilitarios
@@ -144,23 +157,48 @@ def _descrever_simples(item) -> str:
 
 # ---------------------------------------------------------------- 1. classes
 
-def listar_classes(meta, escrever) -> None:
+def _linha_classe(c) -> str:
+    tipo = _ler(c, "ClassType")
+    return "classe {} | {} | externo {} | {} | tabela {} | super {} | revisao {} | arquivo {}".format(
+        _ler(c, "ClassId"), _ler(c, "Name"), _ler(c, "ExternalName"), TIPOS_DE_CLASSE.get(tipo, tipo),
+        _ler(c, "TableName"), _ler(c, "SuperClassId"), _ler(c, "RevisionManaged"), _ler(c, "FileManaged"))
+
+
+def _classe_do_catia(c) -> bool:
+    nome = str(_ler(c, "Name") or "").upper()
+    return "CATIA" in nome or _ler(c, "ClassId") in (CLASSE_DOCUMENTOS, CLASSE_ITENS, 7, 8, 378, 386)
+
+
+def listar_classes(meta, escrever, arquivo: Optional[Path] = None) -> None:
+    """Todas as classes vao para o arquivo; no relatorio, so as do CATIA e as de documento/item,
+    e os atributos das classes que o ciclo usa."""
     classes = _tente(escrever, "MetaInfo.SmAllClasses", lambda: meta.SmAllClasses)
     if classes is None:
         return
     lista = itens(classes)
-    escrever("Classes do banco: {}".format(len(lista)))
-    contagem = {}
+    if arquivo is not None:
+        try:
+            arquivo.parent.mkdir(parents=True, exist_ok=True)
+            arquivo.write_text("\n".join(_linha_classe(c) for c in lista) + "\n", encoding="utf-8")
+            escrever("Classes do banco: {} (todas em {})".format(len(lista), arquivo))
+        except OSError as e:
+            escrever("Classes do banco: {} (nao gravei {}: {})".format(len(lista), arquivo, e))
     for c in lista:
-        tipo = _ler(c, "ClassType")
-        contagem[tipo] = contagem.get(tipo, 0) + 1
-        if tipo not in CLASSES_MOSTRADAS:
-            continue
-        escrever("  classe {} | {} | externo {} | {} | tabela {} | super {} | revisao {} | arquivo {}".format(
-            _ler(c, "ClassId"), _ler(c, "Name"), _ler(c, "ExternalName"), TIPOS_DE_CLASSE.get(tipo, tipo),
-            _ler(c, "TableName"), _ler(c, "SuperClassId"), _ler(c, "RevisionManaged"), _ler(c, "FileManaged")))
-    escrever("  por tipo: {}".format(", ".join("{} {}".format(n, TIPOS_DE_CLASSE.get(t, t))
-                                                for t, n in sorted(contagem.items(), key=lambda x: str(x[0])))))
+        if _classe_do_catia(c):
+            escrever("  " + _linha_classe(c))
+    for classe_id in CLASSES_COM_ATRIBUTOS:
+        classe = _tente(escrever, "MetaInfo.SmClass({})".format(classe_id), lambda i=classe_id: meta.SmClass(i))
+        if classe is not None:
+            escrever("  atributos de {} ({}), identificador primario {}: {}".format(
+                _ler(classe, "Name"), classe_id, _descrever(_ler(classe, "PrimaryIdentifier")),
+                ", ".join(_texto_atributo(a) for a in itens(_ler(classe, "Attributes")))))
+
+
+def _texto_atributo(a) -> str:
+    texto = "{} [{}]".format(_ler(a, "Name"), _ler(a, "ExternalName"))
+    if _ler(a, "ReferencedClassId"):
+        texto += " ->{}".format(_ler(a, "ReferencedClassId"))
+    return texto
 
 
 # ---------------------------------------------------------------- 2. arquivos de exemplo
@@ -196,35 +234,105 @@ def arquivos_de_exemplo(escrever) -> List[str]:
 
 def sondar_arquivo(sessao, store, meta, caminho: Path, escrever) -> bool:
     escrever("=== Arquivo {}".format(caminho))
-    objetos = achar_por_arquivo(store, caminho, escrever)
-    lista = itens(objetos, 3) if objetos is not None else []
-    if not lista:
-        escrever("  nenhum objeto do SmarTeam referencia este arquivo")
-    for obj in lista:
-        sondar_objeto(sessao, store, meta, obj, caminho.stem, escrever)
-    pesquisar_pn(store, lista[0] if lista else None, caminho.stem, escrever)
-    return bool(lista)
+    pn = caminho.stem
+    classe_id = CLASSE_POR_EXTENSAO.get(caminho.suffix.lower(), CLASSE_DOCUMENTOS)
+    objetos = achar_objetos(store, meta, caminho, classe_id, escrever)
+    if not objetos:
+        escrever("  NAO achei o objeto do PN {} de nenhuma forma".format(pn))
+        return False
+    for obj in objetos[:2]:
+        sondar_objeto(sessao, store, meta, obj, pn, escrever)
+    return True
 
 
-def achar_por_arquivo(store, caminho: Path, escrever):
-    """ObjectStore.NewSearchObjectsByReferencedFile: objeto(s) que referenciam o arquivo."""
-    for pasta in (str(caminho.parent), str(caminho.parent) + "\\"):
-        busca = _tente(escrever, "NewSearchObjectsByReferencedFile", store.NewSearchObjectsByReferencedFile)
-        if busca is None:
-            return None
+def achar_objetos(store, meta, caminho: Path, classe_id: int, escrever) -> list:
+    """Tenta, em ordem: busca pelo arquivo (com e sem a classe), identidade primaria e SELECT/consulta
+    nos atributos que podem ter o PN. Devolve os objetos da primeira forma que achar."""
+    pn = caminho.stem
+    for com_classe in (False, True):
+        achados = itens(_busca_por_arquivo(store, meta, caminho, classe_id if com_classe else None, escrever), 3)
+        if achados:
+            return achados
+    for classe in (classe_id, CLASSE_DOCUMENTOS):
+        obj = _tente(escrever, "RetrieveObjectByPrimaryIdentity({}, {})".format(classe, pn),
+                     lambda c=classe: store.RetrieveObjectByPrimaryIdentity(c, pn))
+        if obj is not None and _ler(obj, "ObjectId"):
+            escrever("  RetrieveObjectByPrimaryIdentity({}, {}) achou: {}".format(classe, pn, _resumo_objeto(obj)))
+            return [obj]
+    classe = _tente(escrever, "MetaInfo.SmClass({})".format(classe_id), lambda: meta.SmClass(classe_id))
+    if classe is None:
+        return []
+    tabelas = [t for t in (_ler(classe, "TableName"), "TN_DOCUMENTATION") if t]
+    for atributo in atributos_candidatos(classe):
+        for tabela in tabelas:
+            achados = itens(_select(store, tabela, atributo, pn, escrever), 3)
+            if achados:
+                return achados
+        achados = itens(_consulta(store, classe_id, atributo, pn, escrever), 3)
+        if achados:
+            return achados
+    return []
+
+
+def atributos_candidatos(classe) -> List[str]:
+    nomes = [str(_ler(a, "Name")) for a in itens(_ler(classe, "Attributes")) if _ler(a, "Name")]
+    candidatos = [n for n in nomes if any(p in n.upper() for p in PISTAS_DE_PN)]
+    return candidatos[:MAX_ATRIBUTOS_TESTADOS]
+
+
+def _busca_por_arquivo(store, meta, caminho: Path, classe_id, escrever):
+    """ObjectStore.NewSearchObjectsByReferencedFile (o Work e copia local: pode nao achar)."""
+    rotulo = "busca pelo arquivo {}{}".format(caminho.name, " na classe {}".format(classe_id) if classe_id else "")
+    try:
+        busca = store.NewSearchObjectsByReferencedFile()
+        busca.FileName = caminho.name
+        busca.Directory = str(caminho.parent)
+        if classe_id:
+            classes = meta.NewSmClasses()
+            classes.Add(classe_id)
+            busca.Classes = classes
+        busca.Execute()
+        resultado = busca.ResultObjects
+    except Exception as e:
+        escrever("  {} falhou: {}".format(rotulo, e))
+        return None
+    escrever("  {}: {} objeto(s)".format(rotulo, _total(resultado)))
+    return resultado
+
+
+def _select(store, tabela: str, atributo: str, pn: str, escrever):
+    sql = "SELECT * FROM {} WHERE {} LIKE '%{}%'".format(tabela, atributo, pn.replace("'", "''"))
+    try:
+        consulta = store.NewSimpleQuery()
+        consulta.SelectStatement = sql
         try:
-            busca.FileName = caminho.name
-            busca.Directory = pasta
-            retorno = busca.Execute()
-            resultado = busca.ResultObjects
-        except Exception as e:
-            escrever("  busca pelo arquivo (pasta [{}]) falhou: {}".format(pasta, e))
-            continue
-        escrever("  busca pelo arquivo (pasta [{}]): Execute devolveu {} | {} objeto(s)".format(
-            pasta, _descrever_simples(retorno), _total(resultado)))
-        if itens(resultado, 1):
-            return resultado
-    return None
+            consulta.MaxSelectedRecords = 20
+        except Exception:
+            pass
+        consulta.Run()
+        objetos = store.ObjectsFromData(consulta.QueryResult, True)
+    except Exception as e:
+        escrever("  SELECT [{}] falhou: {}".format(sql, e))
+        return None
+    escrever("  SELECT [{}]: {} objeto(s)".format(sql, _total(objetos)))
+    return objetos
+
+
+def _consulta(store, classe_id, atributo: str, pn: str, escrever):
+    rotulo = "consulta NewQuery classe {} {} = {}".format(classe_id, atributo, pn)
+    try:
+        consulta = store.NewQuery()
+        definicao = consulta.QueryDefinition
+        definicao.Roles.Add(classe_id, "A")
+        definicao.Select.Add(atributo, "A", False)
+        definicao.Where.Add("", atributo, "=", pn, False, "A")
+        consulta.Run()
+        objetos = store.ObjectsFromData(consulta.QueryResult, True)
+    except Exception as e:
+        escrever("  {} falhou: {}".format(rotulo, e))
+        return None
+    escrever("  {}: {} objeto(s)".format(rotulo, _total(objetos)))
+    return objetos
 
 
 def atributos_preenchidos(obj, store) -> List[tuple]:
@@ -262,8 +370,8 @@ def sondar_objeto(sessao, store, meta, obj, pn: str, escrever) -> None:
     escrever("    {} atributo(s) preenchido(s):".format(len(valores)))
     for nome, valor, texto in valores:
         escrever("      {} = {}{}".format(nome, valor, texto))
-    com_pn = [n for n, v, _ in valores if str(v).strip().upper() == pn.upper()]
-    escrever("    atributo(s) com o PN {}: {}".format(pn, ", ".join(com_pn) or "nenhum"))
+    com_pn = [n for n, v, _ in valores if pn.upper() in str(v).strip().upper()]
+    escrever("    atributo(s) que contem o PN {}: {}".format(pn, ", ".join(com_pn) or "nenhum"))
 
     trava = _tente(escrever, "RetrieveLockStatus", obj.RetrieveLockStatus)
     if trava is not None:
@@ -299,51 +407,33 @@ def _listar(rotulo: str, colecao, escrever) -> None:
                                    else _descrever_simples(item)))
 
 
-# ---------------------------------------------------------------- 3. pesquisa pelo PN
+# ---------------------------------------------------------------- 3. componentes das operacoes que gravam
 
-def pesquisar_pn(store, exemplo, pn: str, escrever) -> None:
-    """Pesquisa o PN de dois jeitos (consulta do SmarTeam e SELECT simples) usando a classe e os
-    atributos do objeto de exemplo que contem o PN."""
-    if exemplo is None:
-        return
-    valores = atributos_preenchidos(exemplo, store)
-    atributos = [n for n, v, _ in valores if str(v).strip().upper() == pn.upper()]
-    if not atributos:
-        escrever("  pesquisa pelo PN: nenhum atributo do objeto tem o valor {}".format(pn))
-        return
-    classe = _ler(exemplo, "SmClass")
-    tabela = _ler(classe, "TableName")
-    for atributo in atributos[:2]:
-        _consulta(store, exemplo.ClassId, atributo, pn, escrever)
-        if tabela:
-            _select(store, tabela, atributo, pn, escrever)
-
-
-def _consulta(store, classe_id, atributo: str, pn: str, escrever) -> None:
-    rotulo = "consulta NewQuery {}={}".format(atributo, pn)
+def componentes_de_operacao(app, sessao, escrever, arquivo: Optional[Path] = None) -> None:
+    """Le so a lista de comandos (informacao de tipo) dos componentes que podem fazer Save As,
+    New Release, check-out e check-in. Nao chama nenhum comando deles."""
+    escrever("Componentes para Save As / New Release / check-in (so os nomes dos comandos):")
+    achados = []
+    obj = _tente(escrever, "Application.GetIntegrationTools", lambda: app.GetIntegrationTools(sessao))
+    if _e_com(obj):
+        achados.append(("GetIntegrationTools", obj))
     try:
-        consulta = store.NewQuery()
-        definicao = consulta.QueryDefinition
-        definicao.Roles.Add(classe_id, "A")
-        definicao.Select.Add(atributo, "A", False)
-        definicao.Where.Add("", atributo, "=", pn, False, "A")
-        consulta.Run()
-        resultado = consulta.QueryResult
-        escrever("  {}: RecordCount={} | resultado [{}]".format(rotulo, _ler(consulta, "RecordCount"),
-                                                               nome_do_tipo(resultado)))
-        _listar("achados", store.ObjectsFromData(resultado, True), escrever)
-    except Exception as e:
-        escrever("  {} falhou: {}".format(rotulo, e))
-
-
-def _select(store, tabela: str, atributo: str, pn: str, escrever) -> None:
-    sql = "SELECT * FROM {} WHERE {} = '{}'".format(tabela, atributo, pn.replace("'", "''"))
-    try:
-        consulta = store.NewSimpleQuery()
-        consulta.SelectStatement = sql
-        consulta.Run()
-        resultado = consulta.QueryResult
-        escrever("  SELECT [{}]: resultado [{}]".format(sql, nome_do_tipo(resultado)))
-        _listar("achados", store.ObjectsFromData(resultado, True), escrever)
-    except Exception as e:
-        escrever("  SELECT [{}] falhou: {}".format(sql, e))
+        import win32com.client  # type: ignore
+    except ImportError:
+        win32com = None
+    for progid in PROGIDS_OPERACOES:
+        if win32com is None:
+            break
+        obj = _tente(escrever, progid, lambda p=progid: win32com.client.Dispatch(p))
+        if _e_com(obj):
+            achados.append((progid, obj))
+    for nome, obj in achados:
+        membros = membros_com(obj)
+        escrever("  {} [{}] ({}): {}".format(nome, nome_do_tipo(obj), len(membros), ", ".join(membros)))
+    if arquivo is not None and achados:
+        try:
+            linhas = api_com([obj for _, obj in achados], detalhe=True)
+            arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+            escrever("  API desses componentes (com descricoes) em {}".format(arquivo))
+        except Exception as e:
+            escrever("  nao gravei {}: {}".format(arquivo, e))
