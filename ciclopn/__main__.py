@@ -1,11 +1,13 @@
 """Linha de comando do Ciclo de PN.
 
     python -m ciclopn diagnostico [--smarteam]      Fase 0: ambiente, CATIA, SmarTeam
-    python -m ciclopn crf <arquivo> [--detalhe]     Fase 2: le o CRF e mostra o pedido
+    python -m ciclopn crf <arquivo> [--detalhe] [--linha N]
+                                                    Fase 2: le o CRF e mostra as linhas/o pedido
     python -m ciclopn cenario --pn PN1000 [...]     registra arquivos no vault simulado
     python -m ciclopn listar                        mostra o catalogo do vault simulado
     python -m ciclopn zerar --confirmar             apaga o vault simulado
-    python -m ciclopn ciclo <crf> [--ensaio]        Fase 8: ciclo completo
+    python -m ciclopn ciclo <crf> [--linha N] [--ensaio]
+                                                    Fase 8: ciclo completo (uma linha do CRF)
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
 
@@ -30,7 +32,8 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("crf", help="Fase 2: le um CRF e mostra o pedido")
     p.add_argument("arquivo")
-    p.add_argument("--detalhe", action="store_true", help="mostra tudo o que achou para cada rotulo")
+    p.add_argument("--detalhe", action="store_true", help="mostra onde achou o cabecalho e cada coluna")
+    p.add_argument("--linha", type=int, help="linha do Excel (tabela Design Impact com varios PNs)")
 
     p = sub.add_parser("cenario", help="registra no vault simulado os arquivos salvos em files/")
     p.add_argument("--pn", required=True)
@@ -45,6 +48,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("ciclo", help="Fase 8: executa o ciclo completo a partir de um CRF")
     p.add_argument("crf")
+    p.add_argument("--linha", type=int, help="linha do Excel (tabela Design Impact com varios PNs)")
     p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
 
     p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
@@ -69,11 +73,23 @@ def _executar(args, config: Config) -> int:
         return 0
 
     if args.comando == "crf":
-        from .crf import campos_encontrados, ler_crf
+        from .crf import campos_encontrados, estrutura_tabela, ler_crf, ler_itens
         if args.detalhe:
+            for texto in estrutura_tabela(args.arquivo, config):
+                print(texto)
+        itens = ler_itens(args.arquivo, config)
+        if itens:
+            print("Tabela Design Impact: {} linha(s) com PN".format(len(itens)))
+            for item in itens:
+                print("  " + item.resumo())
+            validos = [it for it in itens if it.pedido is not None]
+            if args.linha is None and len(validos) != 1:
+                print("{} linha(s) entram no ciclo. Rode o ciclo com --linha <numero>.".format(len(validos)))
+                return 0 if validos else 1
+        elif args.detalhe:
             for campo, valores in campos_encontrados(args.arquivo, config).items():
                 print("{}: {}".format(campo, valores or "(nada)"))
-        pedido = ler_crf(args.arquivo, config)
+        pedido = ler_crf(args.arquivo, config, linha=args.linha)
         print("Pedido: {} | PN antigo={} PN novo={} tipo={}".format(
             pedido.descricao(), pedido.pn_antigo, pedido.pn_novo, pedido.tipo))
         return 0
@@ -103,7 +119,7 @@ def _executar(args, config: Config) -> int:
         from .ciclo import Ciclo
         from .crf import ler_crf
         from .smarteam import criar_smarteam
-        pedido = ler_crf(args.crf, config)
+        pedido = ler_crf(args.crf, config, linha=args.linha)
         catia = None if args.ensaio else CatiaCOM(config)   # o ensaio so valida, nao precisa do CATIA
         resultado = Ciclo(config, criar_smarteam(config), catia).executar(pedido, ensaio=args.ensaio)
         print(resultado.resumo())

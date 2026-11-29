@@ -49,15 +49,15 @@ Rodam sem CATIA e sem SmarTeam. Esperado: todos OK.
 | Comando | O que faz | Altera algo? |
 | --- | --- | --- |
 | `python -m ciclopn diagnostico [--smarteam]` | Fase 0: Python, pywin32, versão do CATIA, documentos abertos, nomes de automação do SmarTeam | Não |
-| `python -m ciclopn crf <arquivo> [--detalhe]` | Lê o CRF e mostra o pedido. `--detalhe` mostra o que achou em cada rótulo | Não |
+| `python -m ciclopn crf <arquivo> [--detalhe] [--linha N]` | Lê o CRF e lista as linhas da tabela Design Impact. `--detalhe` mostra onde achou o cabeçalho e cada coluna | Não |
 | `python -m ciclopn sonda abrir <arquivo>` | Abre no CATIA e mostra o Part Number | Não |
 | `python -m ciclopn sonda componentes <montagem>` | Lista os componentes e as posições | Não |
 | `python -m ciclopn sonda vistas <desenho>` | Lista as vistas, a que 3D cada uma aponta e as cotas | Não |
 | `python -m ciclopn cenario --pn PN1000 [--montagem M500]` | Registra no vault simulado os arquivos salvos em `files\` | Vault simulado |
 | `python -m ciclopn listar` | Mostra o catálogo do vault simulado | Não |
 | `python -m ciclopn zerar --confirmar` | Apaga o vault simulado | Vault simulado |
-| `python -m ciclopn ciclo <crf> --ensaio` | Valida tudo e mostra o plano, sem CATIA | Não |
-| `python -m ciclopn ciclo <crf>` | Ciclo completo | Sim |
+| `python -m ciclopn ciclo <crf> [--linha N] --ensaio` | Valida tudo e mostra o plano, sem CATIA | Não |
+| `python -m ciclopn ciclo <crf> [--linha N]` | Ciclo completo de uma linha do CRF | Sim |
 
 Cada execução grava um log em `C:\CicloPN\logs`.
 

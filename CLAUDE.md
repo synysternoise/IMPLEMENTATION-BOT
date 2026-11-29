@@ -30,9 +30,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 - Próximo: Fase 0 no PC do trabalho (R32 + SmarTeam real) para escrever `smarteam_real.py`.
 - PC de casa: CATIA V5 R20 SP0, Python 3.12, SmarTeam **simulado**.
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
-- CRF: é um Excel e os PNs ficam na aba **Design Impact** (padrão do leitor, `CRF_ABA`). A disposição
-  das colunas ainda não foi vista: o leitor procura por rótulos configuráveis (`CRF_ROTULO_*`) e recusa
-  tabela com mais de um PN. Quando chegar um CRF real, rode `python -m ciclopn crf <arquivo> --detalhe`.
+- CRF: Excel, aba **Design Impact**, visto por foto em 2026-11-29. Tabela com uma linha por PN:
+  `AFFECTED P/N`, `P/N REVISION AFFECTED`, `NEW P/N OR REVISION`, `P/N NEW REVISION`, `P/N DESCRIPTION`
+  (cabeçalho na linha 8, dados a partir da 9). Não tem coluna de tipo: o tipo sai da linha. Um CRF tem
+  vários PNs: o ciclo roda uma linha por vez (`--linha`). Afetado `N/A` = criação de PN, fora do ciclo.
+  O arquivo tem rótulo de sensibilidade "Reserved": se o openpyxl não abrir, o leitor usa o Excel (COM).
+  Falta: rodar `crf <arquivo> --detalhe` no CRF real e confirmar; esquema de revisão "NC" no SmarTeam.
+  **Nunca** versionar CRF real nem PNs reais no repositório (testes usam PNs fictícios).
 
 ## Regras do projeto (não negociáveis)
 

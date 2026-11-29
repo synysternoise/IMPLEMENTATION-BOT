@@ -28,6 +28,14 @@ CRF_VALOR_REID=REIDENTIFICACAO|REIDENTIFICAR|REID
 CRF_VALOR_REV=REVISAO|REVISAR|NEW RELEASE|REV
 # Aba do Excel onde estao os PNs (vazio = todas as abas). Nao diferencia maiusculas.
 CRF_ABA=Design Impact
+# Tabela Design Impact (CRF real): cabecalhos das colunas, varias opcoes separadas por |
+CRF_COL_PN_AFETADO=AFFECTED P/N|AFFECTED PN|AFFECTED PART NUMBER
+CRF_COL_REV_AFETADA=P/N REVISION AFFECTED|PN REVISION AFFECTED|AFFECTED REVISION
+CRF_COL_PN_NOVO=NEW P/N OR REVISION|NEW PN OR REVISION|NEW P/N|NEW PN
+CRF_COL_REV_NOVA=P/N NEW REVISION|PN NEW REVISION|NEW REVISION
+CRF_COL_DESCRICAO=P/N DESCRIPTION|PN DESCRIPTION
+# Valores que significam "nao se aplica" (NC NAO entra: e revisao inicial)
+CRF_VAZIO=N/A|NA|-|--|NONE
 
 # ---------------- Ciclo (Fases 3 a 8)
 # 1 = para se o PN nao tiver desenho Liberado
