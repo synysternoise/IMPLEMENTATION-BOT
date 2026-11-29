@@ -101,8 +101,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   - Drawing Code: CN_DRAWING_CODE (->lista classe 866) existe so nas subclasses (TN_CATIA_PART/PRODUCT/
     DRAWING), nao em TN_DOCUMENTATION (que tem CN_DRAWING_CODE1). Description = TDM_DESCRIPTION, Nomenclature =
     CN_NOMENCLATURE (em TN_DOCUMENTATION). Profile Card mostra "Drawing Code: IN".
-  Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
-  componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
+  **Leituras do SmarTeam real implementadas** em `smarteam_real.py` (so SQL direto): pesquisar, achar_desenho
+  (desenho principal pelo PN; ligacao desenho -> 3D no banco ainda nao achada), revisao_em_andamento
+  (iteracao posterior a ultima liberada do mesmo TDM_ID; no 2D so o principal), existe_pn, onde_usado
+  (DOCUMEN_TREE, so a revisao liberada mais recente de cada montagem). `python -m ciclopn ciclo <crf>
+  --linha N --ensaio --real` valida no SmarTeam real sem mudar o MODO (as operacoes que gravam recusam).
+  Proximo: rodar o ensaio real (a linha ja reidentificada a mao tem que parar em "PN novo ja existe") e
+  descobrir Copy File/Save As/New Release/check-in (SmLifeCycleManager, PerformLCOperations, sem chamar).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (`python -m ciclopn preencher-crf <arquivo>`, pedido do usuario em 2026-11-29): Description

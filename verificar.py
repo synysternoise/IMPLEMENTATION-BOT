@@ -36,7 +36,7 @@ PASTAS_IGNORADAS = {".venv", "venv", ".idea", ".git", "__pycache__"}
 # arquivo: (linhas, assinatura)
 MANIFESTO = {
     "ciclopn/__init__.py": (8, '495b95eaac194d17'),
-    "ciclopn/__main__.py": (194, '22723b424d4cbdc0'),
+    "ciclopn/__main__.py": (205, 'e9970113499e0d52'),
     "ciclopn/config.py": (61, '31d5b1a41e90a6f7'),
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
@@ -44,11 +44,11 @@ MANIFESTO = {
     "ciclopn/crf.py": (536, '11e2258660020917'),
     "ciclopn/diagnostico.py": (294, '83ec9a11c57d41d7'),
     "ciclopn/smarteam.py": (66, '0e735797177f99dd'),
-    "ciclopn/smarteam_real.py": (76, 'e4a2f0e2e0dc31a8'),
+    "ciclopn/smarteam_real.py": (202, 'bdbbd1c66f977296'),
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
     "ciclopn/catia/base.py": (58, 'f7cfb7fabe2242ad'),
     "ciclopn/catia/com.py": (316, 'fcdf27c321b6508a'),
-    "ciclopn/smarteam_regras.py": (123, '86c8538bcb46a8a2'),
+    "ciclopn/smarteam_regras.py": (132, 'e76b60eade71d2ce'),
     "ciclopn/sonda_smarteam.py": (536, '3909ce19120cb455'),
     "ciclopn/preencher_crf.py": (428, '62467b1a24176ae5'),
 }

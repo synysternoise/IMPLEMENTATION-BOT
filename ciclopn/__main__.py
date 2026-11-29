@@ -6,8 +6,9 @@
     python -m ciclopn cenario --pn PN1000 [...]     registra arquivos no vault simulado
     python -m ciclopn listar                        mostra o catalogo do vault simulado
     python -m ciclopn zerar --confirmar             apaga o vault simulado
-    python -m ciclopn ciclo <crf> [--linha N] [--ensaio]
-                                                    Fase 8: ciclo completo (uma linha do CRF)
+    python -m ciclopn ciclo <crf> [--linha N] [--ensaio [--real]]
+                                                    Fase 8: ciclo completo (uma linha do CRF);
+                                                    --ensaio --real valida no SmarTeam real, so lendo
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
@@ -52,6 +53,8 @@ def main(argv=None) -> int:
     p.add_argument("crf")
     p.add_argument("--linha", type=int, help="linha do Excel (tabela Design Impact com varios PNs)")
     p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
+    p.add_argument("--real", action="store_true",
+                   help="com --ensaio: valida no SmarTeam REAL (so leitura), sem mudar o MODO do config")
 
     p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
     p.add_argument("o_que", choices=["abrir", "componentes", "vistas"])
@@ -132,9 +135,17 @@ def _executar(args, config: Config) -> int:
         from .ciclo import Ciclo
         from .crf import ler_crf
         from .smarteam import criar_smarteam
+        if args.real and not args.ensaio:
+            print("ERRO: --real so vale com --ensaio (o SmarTeam real ainda nao grava nada)")
+            return 1
         pedido = ler_crf(args.crf, config, linha=args.linha)
         catia = None if args.ensaio else CatiaCOM(config)   # o ensaio so valida, nao precisa do CATIA
-        resultado = Ciclo(config, criar_smarteam(config), catia).executar(pedido, ensaio=args.ensaio)
+        if args.real:
+            from .smarteam_real import SmarTeamReal
+            smarteam = SmarTeamReal(config)   # so leitura: as operacoes que gravam recusam com erro
+        else:
+            smarteam = criar_smarteam(config)
+        resultado = Ciclo(config, smarteam, catia).executar(pedido, ensaio=args.ensaio)
         print(resultado.resumo())
         return 0 if resultado.sucesso else 1
 

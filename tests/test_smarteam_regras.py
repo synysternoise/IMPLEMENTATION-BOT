@@ -56,10 +56,20 @@ class TesteRegras(unittest.TestCase):
         desenho = r.desenho_principal(PECA, "P-1")
         self.assertEqual((desenho.rev, desenho.id, desenho.tdm_id), ("C", 21, "DRW-1"))
 
-    def test_desenho_de_ecn_em_andamento_aparece(self):
-        self.assertEqual([l.rev for l in r.em_andamento(PECA, TIPO_2D)], [])
+    def test_iteracoes_antes_da_letra_liberada_sao_historico(self):
+        # dados reais: desenho de ECN com NC.00 e NC.01 (STATE 1) e a rev A liberada
+        ecn = [linha(684, 60, "DRW-4", "NC.00", 1, "ECNP-1B1_60_684.CATDrawing"),
+               linha(684, 61, "DRW-4", "NC.01", 1, "ECNP-1B1_61_684.CATDrawing"),
+               linha(684, 62, "DRW-4", "A", 3, "ECNP-1B1_62_684.CATDrawing")]
+        self.assertEqual(r.em_andamento(ecn, TIPO_2D), [])
+
+    def test_desenho_principal_em_andamento_e_ecn_nao_bloqueia(self):
+        self.assertEqual(r.em_andamento(PECA, TIPO_2D, pn="P-1"), [])
         com_ecn_aberto = PECA + [linha(684, 32, "DRW-3", "NC.00", 1, "ECNP-1B1_32_684.CATDrawing")]
         self.assertEqual([l.tdm_id for l in r.em_andamento(com_ecn_aberto, TIPO_2D)], ["DRW-3"])
+        self.assertEqual(r.em_andamento(com_ecn_aberto, TIPO_2D, pn="P-1"), [])
+        nova_rev = PECA + [linha(684, 23, "DRW-1", "D.000", 1, "P-1_23_684.CATDrawing")]
+        self.assertEqual([l.rev for l in r.em_andamento(nova_rev, TIPO_2D, pn="P-1")], ["D.000"])
 
     def test_state_liberado_configuravel(self):
         linhas = [linha(687, 1, "X", "A", 7)]

@@ -189,12 +189,12 @@ class TesteRevisao(unittest.TestCase):
 
 
 class TesteFachada(BaseTeste):
-    def test_modo_real_ainda_recusa_com_mensagem_clara(self):
+    def test_modo_real_ainda_recusa_gravar_com_mensagem_clara(self):
         self.config.definir("MODO", "REAL")
         st = criar_smarteam(self.config)
         self.assertIsInstance(st, SmarTeamReal)
-        with self.assertRaisesRegex(ErroSmarTeam, "depende da Fase 0"):
-            st.pesquisar("X", "3D")
+        with self.assertRaisesRegex(ErroSmarTeam, "ainda nao implementada"):
+            st.save_as(None, "X")
 
     def test_modo_invalido(self):
         self.config.definir("MODO", "OUTRO")

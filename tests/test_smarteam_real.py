@@ -1,0 +1,144 @@
+"""SmarTeam real: leituras por SQL com um banco falso (PNs ficticios). Nada grava."""
+import re
+import unittest
+
+from ciclopn.ciclo import Ciclo
+from ciclopn.config import Config
+from ciclopn.erros import ErroSmarTeam
+from ciclopn.modelos import LIBERADO, REIDENTIFICACAO, REVISAO, TIPO_2D, TIPO_3D, Documento, PedidoMudanca
+from ciclopn.smarteam_real import ConsultaSQL, SmarTeamReal
+
+
+def doc(classe, oid, tdm, pn, rev, state, arquivo=""):
+    return {"CLASS_ID": str(classe), "OBJECT_ID": str(oid), "TDM_ID": tdm, "CN_PART_NUMBER": pn,
+            "REVISION": rev, "STATE": str(state), "PHASE": "8", "FILE_NAME": arquivo or "{}_{}.x".format(pn, oid)}
+
+
+# Peca P-1 (liberada A e B) usada nas montagens M-1 (rev NC usa P-1 B; a rev A, mais recente, tambem)
+# e M-2 (so a rev antiga NC usa P-1; a rev A liberada nao usa mais).
+DOCUMENTOS = [
+    doc(687, 10, "PRT-1", "P-1", "A", 3), doc(687, 11, "PRT-1", "P-1", "B", 3),
+    doc(687, 12, "PRT-1", "P-1", "B.000", 1),
+    doc(684, 20, "DRW-1", "P-1", "B", 3, "P-1_20_684.CATDrawing"),
+    doc(684, 21, "DRW-9", "P-1", "NC.00", 1, "ECNP-1A1_21_684.CATDrawing"),
+    doc(688, 30, "PRD-1", "M-1", "NC", 3), doc(688, 31, "PRD-1", "M-1", "A", 3),
+    doc(688, 40, "PRD-2", "M-2", "NC", 3), doc(688, 41, "PRD-2", "M-2", "A", 3),
+    doc(688, 50, "PRD-3", "M-3", "NC.00", 1),
+    doc(258, 60, "DOC-1", "P-1", "B", 3, "P-1_PL_60_258.pdf"),
+]
+ARVORE = [  # (montagem, classe da montagem, componente)
+    (30, 688, 11), (31, 688, 11), (40, 688, 10), (50, 688, 11), (70, 20, 20),
+]
+
+
+class BancoFalso(object):
+    """Responde aos SELECTs que o SmarTeamReal faz (formato fixo), como a ConsultaSQL."""
+
+    def __init__(self):
+        self.sql = []
+
+    def select(self, sql, colunas):
+        self.sql.append(sql)
+        m = re.search(r"WHERE CN_PART_NUMBER = '(.*)'", sql)
+        if m:
+            return [d for d in DOCUMENTOS if d["CN_PART_NUMBER"] == m.group(1)]
+        m = re.search(r"WHERE SON_OBJECT_ID IN \((.*)\)", sql)
+        if m:
+            filhos = {int(x) for x in m.group(1).split(",")}
+            return [{"PAR_OBJECT_ID": str(p), "CLASS_ID1": str(c)} for p, c, f in ARVORE if f in filhos]
+        m = re.search(r"WHERE OBJECT_ID IN \((.*)\)", sql)
+        if m:
+            ids = {x.strip() for x in m.group(1).split(",")}
+            return [{"CN_PART_NUMBER": d["CN_PART_NUMBER"]} for d in DOCUMENTOS if d["OBJECT_ID"] in ids]
+        raise AssertionError("SELECT inesperado: " + sql)
+
+
+def real():
+    banco = BancoFalso()
+    return SmarTeamReal(Config({}), consulta=banco), banco
+
+
+class TesteSmarTeamReal(unittest.TestCase):
+    def test_pesquisar_3d_liberado_mais_recente(self):
+        st, _ = real()
+        d = st.pesquisar("P-1", TIPO_3D)
+        self.assertEqual((d.id, d.rev, d.estado, d.tipo), (11, "B", LIBERADO, TIPO_3D))
+
+    def test_pn_inexistente_ou_sem_liberado(self):
+        st, _ = real()
+        with self.assertRaisesRegex(ErroSmarTeam, "nao existe"):
+            st.pesquisar("X-9", TIPO_3D)
+        with self.assertRaisesRegex(ErroSmarTeam, "nao tem 3D Liberado"):
+            st.pesquisar("M-3", TIPO_3D)
+
+    def test_desenho_principal(self):
+        st, _ = real()
+        d = st.achar_desenho(st.pesquisar("P-1", TIPO_3D))
+        self.assertEqual((d.id, d.rev, d.tipo), (20, "B", TIPO_2D))
+
+    def test_em_andamento_ignora_historico_e_ecn(self):
+        st, _ = real()
+        self.assertFalse(st.revisao_em_andamento("P-1", TIPO_3D))   # B.000 e historico de B
+        self.assertFalse(st.revisao_em_andamento("P-1", TIPO_2D))   # ECN aberto nao bloqueia
+        self.assertTrue(st.revisao_em_andamento("M-3", TIPO_3D))    # PN novo so com NC.00
+
+    def test_existe_pn(self):
+        st, _ = real()
+        self.assertTrue(st.existe_pn("P-1", TIPO_2D))
+        self.assertTrue(st.existe_pn("M-3", TIPO_3D))
+        self.assertFalse(st.existe_pn("X-9", TIPO_3D))
+
+    def test_onde_usado_so_revisao_liberada_mais_recente_da_montagem(self):
+        st, banco = real()
+        montagens = st.onde_usado(st.pesquisar("P-1", TIPO_3D))
+        self.assertEqual([(m.pn, m.rev, m.id) for m in montagens], [("M-1", "A", 31)])
+        self.assertTrue(any("FROM DOCUMEN_TREE WHERE SON_OBJECT_ID IN (10, 11, 12)" in s for s in banco.sql))
+
+    def test_cache_por_pn(self):
+        st, banco = real()
+        st.pesquisar("P-1", TIPO_3D)
+        st.revisao_em_andamento("P-1", TIPO_2D)
+        self.assertEqual(sum("CN_PART_NUMBER = 'P-1'" in s for s in banco.sql), 1)
+
+    def test_operacoes_que_gravam_recusam(self):
+        st, _ = real()
+        d = Documento(1, "P-1", "B", TIPO_3D, LIBERADO, "x")
+        for chamada in (lambda: st.caminho(d), lambda: st.save_as(d, "P-2"), lambda: st.new_release(d),
+                        lambda: st.check_in(d), lambda: st.descartar(d)):
+            with self.assertRaisesRegex(ErroSmarTeam, "ainda nao implementada"):
+                chamada()
+
+    def test_ciclo_em_ensaio_com_o_smarteam_real(self):
+        st, _ = real()
+        ok = Ciclo(Config({}), st, None).executar(PedidoMudanca("P-1", "P-2", REIDENTIFICACAO), ensaio=True)
+        self.assertTrue(ok.sucesso, ok.erro)
+        bloqueado = Ciclo(Config({}), st, None).executar(PedidoMudanca("P-1", "M-1", REIDENTIFICACAO), ensaio=True)
+        self.assertFalse(bloqueado.sucesso)
+        self.assertIn("ja existe", bloqueado.erro)
+        revisao = Ciclo(Config({}), st, None).executar(PedidoMudanca("M-3", "M-3", REVISAO), ensaio=True)
+        self.assertFalse(revisao.sucesso)
+
+    def test_consulta_sql_le_o_resultado_e_converte_erro(self):
+        class Registros(object):
+            RecordCount = 2
+
+            def ValueAsString(self, coluna, linha):
+                return "{}{}".format(coluna, linha)
+
+        class Consulta(object):
+            def Run(self):
+                if "ERRO" in self.SelectStatement:
+                    raise RuntimeError("ORA-00942")
+                self.QueryResult = Registros()
+
+        class Store(object):
+            def NewSimpleQuery(self):
+                return Consulta()
+        sql = ConsultaSQL(Store())
+        self.assertEqual(sql.select("SELECT A FROM T", ["A"]), [{"A": "A0"}, {"A": "A1"}])
+        with self.assertRaisesRegex(ErroSmarTeam, "ORA-00942"):
+            sql.select("SELECT ERRO", ["A"])
+
+
+if __name__ == "__main__":
+    unittest.main()

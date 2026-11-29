@@ -86,12 +86,21 @@ def liberado_mais_recente(linhas: Iterable[LinhaDocumento], tipo: str,
     return max(candidatos, key=lambda l: chave_revisao(l.rev)) if candidatos else None
 
 
-def em_andamento(linhas: Iterable[LinhaDocumento], tipo: str,
-                 state_liberado: str = STATE_LIBERADO_PADRAO) -> List[LinhaDocumento]:
-    """Iteracoes de revisoes que ainda nao tem linha liberada (ex.: D.000 com C liberado; NC.00 de PN novo)."""
+def em_andamento(linhas: Iterable[LinhaDocumento], tipo: str, state_liberado: str = STATE_LIBERADO_PADRAO,
+                 pn: Optional[str] = None) -> List[LinhaDocumento]:
+    """Iteracoes posteriores a ultima revisao liberada do mesmo documento (TDM_ID), ou de documento que
+    nunca foi liberado (ex.: D.000 com C liberado; NC.00 de PN novo). Iteracoes da revisao liberada ou de
+    antes dela sao historico (dados reais: NC.00/NC.01 com A liberada; C.000 com C liberada).
+    pn: no 2D, so o desenho principal (arquivo comeca com o PN); desenho de ECN aberto nao bloqueia."""
     linhas = do_tipo(linhas, tipo)
-    liberadas = {(l.tdm_id, l.revisao_base) for l in linhas if liberado(l, state_liberado)}
-    return [l for l in linhas if l.iteracao and (l.tdm_id, l.revisao_base) not in liberadas]
+    if tipo == TIPO_2D and pn:
+        linhas = [l for l in linhas if l.arquivo.upper().startswith(pn.strip().upper())]
+    ultima = {}
+    for l in linhas:
+        if liberado(l, state_liberado):
+            ultima[l.tdm_id] = max(ultima.get(l.tdm_id, chave_revisao(l.rev)), chave_revisao(l.rev))
+    return [l for l in linhas
+            if l.iteracao and (l.tdm_id not in ultima or chave_revisao(l.rev) > ultima[l.tdm_id])]
 
 
 def desenho_principal(linhas: Iterable[LinhaDocumento], pn: str,
@@ -112,7 +121,7 @@ def resumo(linhas: List[LinhaDocumento], pn: str, state_liberado: str = STATE_LI
             atual = liberado_mais_recente(linhas, tipo, state_liberado)
         else:
             atual = desenho_principal(linhas, pn, state_liberado)
-        andamento = em_andamento(linhas, tipo, state_liberado)
+        andamento = em_andamento(linhas, tipo, state_liberado, pn=pn)
         saida.append("{} liberado mais recente: {} | em andamento: {}".format(
             tipo, "rev {} (id {}, {}, {})".format(atual.rev, atual.id, atual.tdm_id, atual.arquivo) if atual else "NENHUM",
             ", ".join("rev {} ({})".format(l.rev, l.tdm_id) for l in andamento) or "nada"))
