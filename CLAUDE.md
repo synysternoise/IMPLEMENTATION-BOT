@@ -83,6 +83,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   STATE=3; iteracoes (NC.00, NC.01, C.000) tem STATE=1 -> provavel 3 = Released, 1 = Checked In (a
   confirmar). PHASE 8 = provavel Production Release. **Ler os campos de um documento (AddAllAttributes,
   RetrieveAttributes, GetSmLookUp) abre janelas ORA-00904 em serie**: a sonda nao faz mais isso.
+  Confirmado no relatorio de 2026-11-29 17:02 (sem janela): resultado do SELECT e ISmRecordList (RecordCount,
+  HeaderCount, HeaderName(i), ValueAsString(coluna, linha)). Iteracoes antigas (NC.00..NC.06) continuam
+  STATE=1 depois da liberacao: "em andamento" = iteracao de revisao sem linha liberada (smarteam_regras.py).
+  Iteracao pode ter 2 ou 3 digitos (NC.00, C.000). Engine.CreateObject cria SmLifeCycleManager
+  (ISmLifeCycleManager: CreateTaskForObject, CreateDefaultTaskGroup, LifeCycleOperation,
+  GetLinksToSingleObject) e PerformLCOperations (.NET: PerformLCOperation(sessao, lista, operacao, log, ...)).
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
@@ -130,6 +136,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/catia/falso.py` | CATIA falso (arquivos JSON) para os testes |
 | `ciclopn/ciclo.py` | Orquestrador das Fases 3 a 8, com rollback e modo ensaio |
 | `ciclopn/diagnostico.py` | Fase 0 (inclui a API do SmarTeam em `<raiz>\smarteam_api.txt`) |
+| `ciclopn/smarteam_regras.py` | Regras sobre as linhas da pesquisa por PN (liberado, iteracao, desenho principal), sem COM |
 | `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |

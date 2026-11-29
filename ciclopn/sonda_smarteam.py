@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from .config import Config
+from . import smarteam_regras as regras
 from .diagnostico import _e_com, _ler, api_com, membros_com, nome_do_tipo, pegar_sessao
 
 log = logging.getLogger("ciclopn.sonda_smarteam")
@@ -48,6 +49,12 @@ PROGIDS_OPERACOES = ("SmartMassLifeCycleOperation.SmLifeCycleManager",
                      "SmarTeam.Std.PerformLCOperations.PerformLCOperations",
                      "SmarTeam.Std.DesignCopy.SmDesignCopy",
                      "SmartClientServices.SmClientServices")
+# Listas (lookup) de STATE e PHASE e tabelas de ligacao vistas na sonda de 2026-11-29: lidas so por SQL
+CLASSES_DE_LISTA = {"STATE": 16392, "PHASE": 16393}
+TABELAS_LIGACAO = ("DOCUMEN_TREE", "TDM_CAT_REF_LNK", "TDM_CAT_DESIGN_LNK", "TDM_CATIA_INSTANCE_LINK",
+                   "CATIA_0_TREE", "TN_LINK_00007")
+MAX_FALHAS_SQL_EXTRA = 3
+MAX_LINHAS_MOSTRADAS = 20
 # Jeitos de ler um valor de uma lista de registros do SmarTeam (a sonda mostra qual funciona)
 LEITORES_DE_REGISTRO = ("ValueAsString", "Value", "GetValue")
 
@@ -74,6 +81,10 @@ def executar(config: Config, arquivos: Optional[List[str]] = None, anotar: Calla
     if not arquivos:
         escrever("Nenhum arquivo de exemplo. Abra pelo SmarTeam uma peca, uma montagem e um desenho no "
                  "CATIA, ou passe os arquivos: python -m ciclopn sonda-smarteam <arquivo>")
+    escrever("etapa: listas de estado e fase")
+    sondar_listas(meta, store, escrever, estado)
+    escrever("etapa: ligacoes (so SQL)")
+    sondar_ligacoes(store, estado.get("ids_ligacao", []), escrever, estado)
     escrever("etapa: componentes")
     componentes_de_operacao(app, sessao, meta, escrever, Path(str(config.raiz)) / "smarteam_api_operacoes.txt")
     escrever("Sonda do SmarTeam terminou: {}".format("objeto(s) encontrado(s)" if achou else "NENHUM objeto encontrado"))
@@ -250,6 +261,14 @@ def sondar_arquivo(sessao, store, meta, caminho: Path, escrever, estado: Optiona
     if not objetos:
         escrever("  NAO achei documento com o PN {}".format(pn))
         return False
+    linhas = [regras.LinhaDocumento.de_registro(r) for r in (estado or {}).get("ultimas_linhas", [])]
+    escrever("  o que o ciclo entende deste PN (confira com a tela do SmarTeam):")
+    for texto in regras.resumo(linhas, pn):
+        escrever("    " + texto)
+    if estado is not None:
+        for doc in (regras.liberado_mais_recente(linhas, "3D"), regras.desenho_principal(linhas, pn)):
+            if doc is not None:
+                estado.setdefault("ids_ligacao", []).append((doc.id, "{} rev {} ({})".format(doc.pn, doc.rev, doc.tipo)))
     if not SONDAR_OBJETO:
         escrever("  leitura dos campos do documento desligada (abria janelas de erro no SmarTeam)")
         return True
@@ -287,6 +306,7 @@ def pesquisar_pn(store, pn: str, escrever, estado: Optional[dict] = None) -> lis
         membros = membros_com(registros)
         escrever("  membros do resultado ({}): {}".format(len(membros), ", ".join(membros)))
     linhas = ler_registros(registros, COLUNAS_PESQUISA, escrever, estado)
+    estado["ultimas_linhas"] = linhas
     escrever("  {} documento(s) com o PN {}".format(len(linhas), pn))
     objetos = []
     for linha in linhas:
@@ -309,8 +329,11 @@ def pesquisar_pn(store, pn: str, escrever, estado: Optional[dict] = None) -> lis
 
 def ler_registros(registros, colunas, escrever, estado: Optional[dict] = None) -> List[dict]:
     """Le as linhas de uma lista de registros do SmarTeam. Tenta RecordCount/Count e os leitores
-    de LEITORES_DE_REGISTRO; guarda em estado["leitor"] o que funcionou."""
+    de LEITORES_DE_REGISTRO; guarda em estado["leitor"] o que funcionou.
+    colunas=None: usa todas as colunas do resultado (HeaderCount/HeaderName)."""
     estado = {} if estado is None else estado
+    if colunas is None:
+        colunas = colunas_do_resultado(registros)
     total = None
     for nome in ("RecordCount", "Count"):
         valor = _ler(registros, nome)
@@ -333,6 +356,13 @@ def ler_registros(registros, colunas, escrever, estado: Optional[dict] = None) -
         estado["leitor"] = leitor
         return linhas
     return []
+
+
+def colunas_do_resultado(registros) -> List[str]:
+    try:
+        return [str(registros.HeaderName(i)) for i in range(int(registros.HeaderCount))]
+    except Exception:
+        return []
 
 
 def atributos_preenchidos(obj, store) -> List[tuple]:
@@ -438,3 +468,69 @@ def componentes_de_operacao(app, sessao, meta, escrever, arquivo: Optional[Path]
             escrever("  API desses componentes (com descricoes) em {}".format(arquivo))
         except Exception as e:
             escrever("  nao gravei {}: {}".format(arquivo, e))
+
+
+# ---------------------------------------------------------------- 4. listas e ligacoes (so SQL)
+
+def _consultar(store, sql: str, escrever, estado: dict):
+    """SELECT direto no banco. Depois de MAX_FALHAS_SQL_EXTRA falhas, nao tenta mais nesta execucao."""
+    if estado.get("falhas_sql_extra", 0) >= MAX_FALHAS_SQL_EXTRA:
+        escrever("  SELECT pulado (ja falharam {}): {}".format(MAX_FALHAS_SQL_EXTRA, sql))
+        return None
+    try:
+        consulta = store.NewSimpleQuery()
+        consulta.SelectStatement = sql
+        try:
+            consulta.RunQueryMode = RUN_QUERY_DIRETO
+        except Exception:
+            pass
+        consulta.Run()
+        return consulta.QueryResult
+    except Exception as e:
+        estado["falhas_sql_extra"] = estado.get("falhas_sql_extra", 0) + 1
+        escrever("  SELECT [{}] falhou: {}".format(sql, e))
+        return None
+
+
+def _mostrar(rotulo: str, linhas: List[dict], escrever) -> None:
+    escrever("  {}: {} linha(s)".format(rotulo, len(linhas)))
+    for linha in linhas[:MAX_LINHAS_MOSTRADAS]:
+        escrever("    " + " | ".join("{}={}".format(k, v) for k, v in linha.items()))
+
+
+def sondar_listas(meta, store, escrever, estado: dict) -> None:
+    """Tabela de cada lista (STATE, PHASE) pelo TableName da classe, lida com SELECT *.
+    Nao usa GetSmLookUp nem StatesForClass (abrem janela de erro)."""
+    for atributo, classe_id in CLASSES_DE_LISTA.items():
+        classe = _tente(escrever, "MetaInfo.SmClass({})".format(classe_id), lambda c=classe_id: meta.SmClass(c))
+        tabela = _ler(classe, "TableName") if classe is not None else None
+        if not tabela:
+            escrever("  lista de {}: sem tabela".format(atributo))
+            continue
+        registros = _consultar(store, "SELECT * FROM {}".format(tabela), escrever, estado)
+        if registros is not None:
+            _mostrar("lista de {} (classe {}, tabela {})".format(atributo, classe_id, tabela),
+                     ler_registros(registros, None, escrever, estado), escrever)
+
+
+def sondar_ligacoes(store, ids: List[tuple], escrever, estado: dict) -> None:
+    """Para cada tabela de ligacao: as colunas (SELECT * ... ROWNUM <= 1) e as linhas que citam o 3D
+    liberado e o desenho principal achados, em cada coluna com OBJECT_ID no nome."""
+    vistos = set()
+    ids = [(i, d) for i, d in ids if not (i in vistos or vistos.add(i))]
+    for tabela in TABELAS_LIGACAO:
+        registros = _consultar(store, "SELECT * FROM {} WHERE ROWNUM <= 1".format(tabela), escrever, estado)
+        if registros is None:
+            continue
+        colunas = colunas_do_resultado(registros)
+        escrever("  tabela {}: colunas {}".format(tabela, ", ".join(colunas) or "(nao li)"))
+        for coluna in [c for c in colunas if "OBJECT_ID" in c.upper()]:
+            for objeto_id, descricao in ids:
+                sql = "SELECT * FROM {} WHERE {} = {} AND ROWNUM <= {}".format(tabela, coluna, int(objeto_id),
+                                                                             MAX_LINHAS_MOSTRADAS)
+                achados = _consultar(store, sql, escrever, estado)
+                if achados is None:
+                    continue
+                linhas = ler_registros(achados, colunas, escrever, estado)
+                if linhas:
+                    _mostrar("{}.{} = {} ({})".format(tabela, coluna, objeto_id, descricao), linhas, escrever)

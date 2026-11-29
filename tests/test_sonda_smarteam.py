@@ -271,5 +271,87 @@ class TesteSonda(unittest.TestCase):
         self.assertEqual(escolhidos, [work + "\\P-1.CATPart", work + "\\M-1.CATProduct", work + "\\D-1.CATDrawing"])
 
 
+class RegistrosComColunas(object):
+    """Lista de registros com HeaderCount/HeaderName e ValueAsString, como o ISmRecordList real."""
+
+    def __init__(self, linhas):
+        self.linhas = linhas
+        self.colunas = list(linhas[0].keys()) if linhas else ["OBJECT_ID1", "OBJECT_ID2", "CLASS_ID1"]
+
+    @property
+    def RecordCount(self):
+        return len(self.linhas)
+
+    @property
+    def HeaderCount(self):
+        return len(self.colunas)
+
+    def HeaderName(self, i):
+        return self.colunas[i]
+
+    def ValueAsString(self, coluna, linha):
+        return str(self.linhas[linha][coluna])
+
+
+class StoreSql(object):
+    """Responde SELECTs por pedaco do texto; o que nao conhece da erro (como o banco)."""
+
+    def __init__(self, respostas):
+        self.respostas, self.sql = respostas, []
+
+    def NewSimpleQuery(self):
+        store = self
+
+        class Consulta(object):
+            SelectStatement = ""
+
+            def Run(self):
+                store.sql.append(self.SelectStatement)
+                for pedaco, linhas in store.respostas:
+                    if pedaco in self.SelectStatement:
+                        self.QueryResult = RegistrosComColunas(linhas)
+                        return
+                raise RuntimeError("ORA-00942: table or view does not exist")
+        return Consulta()
+
+
+class TesteListasELigacoes(unittest.TestCase):
+    def test_listas_de_estado_pela_tabela_da_classe(self):
+        meta = SimpleNamespace(SmClass=lambda c: SimpleNamespace(TableName={16392: "TN_STATES", 16393: "TN_PHASES"}[c]))
+        store = StoreSql([("TN_STATES", [{"ID": 3, "NAME": "Released"}, {"ID": 1, "NAME": "Checked In"}]),
+                          ("TN_PHASES", [{"ID": 8, "NAME": "Production Release"}])])
+        linhas = []
+        sonda.sondar_listas(meta, store, linhas.append, {})
+        texto = "\n".join(linhas)
+        self.assertIn("lista de STATE (classe 16392, tabela TN_STATES): 2 linha(s)", texto)
+        self.assertIn("ID=3 | NAME=Released", texto)
+        self.assertIn("ID=8 | NAME=Production Release", texto)
+        self.assertEqual(store.sql[0], "SELECT * FROM TN_STATES")
+
+    def test_ligacoes_por_coluna_object_id(self):
+        store = StoreSql([("DOCUMEN_TREE WHERE ROWNUM", [{"OBJECT_ID1": 99, "OBJECT_ID2": 7, "CLASS_ID1": 688}]),
+                          ("DOCUMEN_TREE WHERE OBJECT_ID2 = 7", [{"OBJECT_ID1": 99, "OBJECT_ID2": 7, "CLASS_ID1": 688}]),
+                          ("DOCUMEN_TREE WHERE OBJECT_ID1 = 7", [])])
+        linhas, estado = [], {}
+        sonda.sondar_ligacoes(store, [(7, "P-1 rev C (3D)"), (7, "repetido")], linhas.append, estado)
+        texto = "\n".join(linhas)
+        self.assertIn("tabela DOCUMEN_TREE: colunas OBJECT_ID1, OBJECT_ID2, CLASS_ID1", texto)
+        self.assertIn("DOCUMEN_TREE.OBJECT_ID2 = 7 (P-1 rev C (3D)): 1 linha(s)", texto)
+        self.assertIn("OBJECT_ID1=99 | OBJECT_ID2=7 | CLASS_ID1=688", texto)
+        self.assertNotIn("repetido", texto)
+        # as tabelas que nao existem falham; depois de 3 falhas para de tentar
+        self.assertEqual(estado["falhas_sql_extra"], 3)
+        self.assertIn("SELECT pulado (ja falharam 3)", texto)
+
+    def test_resumo_do_pn_no_relatorio(self):
+        estado, linhas = {}, []
+        sonda.sondar_arquivo(SESSAO, Store([Objeto("H-1", "A", 7)]), META, PECA, linhas.append, estado)
+        texto = "\n".join(linhas)
+        self.assertIn("o que o ciclo entende deste PN", texto)
+        self.assertIn("3D liberado mais recente: rev A (id 7, SJ_CATPRT-1, x.CATPart) | em andamento: nada", texto)
+        self.assertIn("2D liberado mais recente: NENHUM", texto)
+        self.assertEqual(estado["ids_ligacao"], [(7, "H-1 rev A (3D)")])
+
+
 if __name__ == "__main__":
     unittest.main()
