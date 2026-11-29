@@ -47,6 +47,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   A busca pelo arquivo do Work (NewSearchObjectsByReferencedFile) NAO acha nada: o Work e copia local.
   **O SmarTeam abre janela modal de erro** em parametro invalido (NewQuery com Role "A" -> Error 02201
   "Invalid Role ... Expected null, Class Id or one of F S L"). Nada de chutar parametros na API.
+  O usuario abre o Liberado pelo SmarTeam com **Copy File** (janela "Copy File: CATIA Product", copia do
+  vault para o Work = ISmObject.CopyFileFromVault): e assim que o ciclo deve pegar 3D/2D sem check-out.
+  Arvore mostra "<PN> <ID>" (ex.: SJ_CATPRD-..., SJ_CATPRT-..., STDCATPART-...); File Name = <PN>.<ext>.
   Passo 2 em andamento: `sonda-smarteam` procura pelo PN (SELECT/consulta nos atributos) e le os
   componentes de operacao (GetIntegrationTools, SmLifeCycleManager, SmDesignCopy).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no

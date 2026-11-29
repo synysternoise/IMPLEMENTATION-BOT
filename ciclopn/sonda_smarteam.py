@@ -35,7 +35,7 @@ CLASSE_POR_EXTENSAO = {".catpart": 687, ".catproduct": 688, ".catdrawing": 684}
 CLASSES_COM_ATRIBUTOS = (CLASSE_DOCUMENTOS, 687, 688, 684, CLASSE_ITENS)
 # Atributos que podem guardar o PN ou o nome do arquivo (escolhidos pelo nome do atributo)
 PISTAS_DE_PN = ("FILE", "PART", "NUMBER", "_ID", "CN_ID", "TDM_ID", "DOC_NAME")
-MAX_ATRIBUTOS_TESTADOS = 6
+MAX_ATRIBUTOS_TESTADOS = 3
 # Componentes que podem fazer as operacoes que gravam (so a lista de comandos e lida)
 PROGIDS_OPERACOES = ("SmartMassLifeCycleOperation.SmLifeCycleManager",
                      "SmarTeam.Std.PerformLCOperations.PerformLCOperations",
@@ -58,8 +58,9 @@ def executar(config: Config, arquivos: Optional[List[str]] = None, anotar: Calla
     if not arquivos:
         arquivos = arquivos_de_exemplo(escrever)
     achou = False
+    estado = {}
     for caminho in arquivos:
-        achou = sondar_arquivo(sessao, store, meta, Path(caminho), escrever) or achou
+        achou = sondar_arquivo(sessao, store, meta, Path(caminho), escrever, estado) or achou
     if not arquivos:
         escrever("Nenhum arquivo de exemplo. Abra pelo SmarTeam uma peca, uma montagem e um desenho no "
                  "CATIA, ou passe os arquivos: python -m ciclopn sonda-smarteam <arquivo>")
@@ -235,11 +236,11 @@ def arquivos_de_exemplo(escrever) -> List[str]:
     return escolhidos
 
 
-def sondar_arquivo(sessao, store, meta, caminho: Path, escrever) -> bool:
+def sondar_arquivo(sessao, store, meta, caminho: Path, escrever, estado: Optional[dict] = None) -> bool:
     escrever("=== Arquivo {}".format(caminho))
     pn = caminho.stem
     classe_id = CLASSE_POR_EXTENSAO.get(caminho.suffix.lower(), CLASSE_DOCUMENTOS)
-    objetos = achar_objetos(store, meta, caminho, classe_id, escrever)
+    objetos = achar_objetos(store, meta, caminho, classe_id, escrever, estado)
     if not objetos:
         escrever("  NAO achei o objeto do PN {} de nenhuma forma".format(pn))
         return False
@@ -248,9 +249,11 @@ def sondar_arquivo(sessao, store, meta, caminho: Path, escrever) -> bool:
     return True
 
 
-def achar_objetos(store, meta, caminho: Path, classe_id: int, escrever) -> list:
+def achar_objetos(store, meta, caminho: Path, classe_id: int, escrever, estado: Optional[dict] = None) -> list:
     """Tenta, em ordem: busca pelo arquivo (com e sem a classe), identidade primaria e SELECT/consulta
-    nos atributos que podem ter o PN. Devolve os objetos da primeira forma que achar."""
+    nos atributos que podem ter o PN. Devolve os objetos da primeira forma que achar.
+    estado["sql_falhou"]: depois do primeiro SELECT com erro, nao tenta outro na execucao."""
+    estado = {} if estado is None else estado
     pn = caminho.stem
     for com_classe in (False, True):
         achados = itens(_busca_por_arquivo(store, meta, caminho, classe_id if com_classe else None, escrever), 3)
@@ -268,16 +271,33 @@ def achar_objetos(store, meta, caminho: Path, classe_id: int, escrever) -> list:
     tabelas = [t for t in (_ler(classe, "TableName"), "TN_DOCUMENTATION") if t]
     for atributo in atributos_candidatos(classe):
         for tabela in tabelas:
-            achados = itens(_select(store, tabela, atributo, pn, escrever), 3)
+            if estado.get("sql_falhou"):
+                escrever("  SELECT pulado: um SELECT ja falhou (evita janela de erro repetida no SmarTeam)")
+                return []
+            achados = itens(_select(store, tabela, atributo, pn, escrever, estado), 3)
             if achados:
                 return achados
     return []
 
 
 def atributos_candidatos(classe) -> List[str]:
-    nomes = [str(_ler(a, "Name")) for a in itens(_ler(classe, "Attributes")) if _ler(a, "Name")]
-    candidatos = [n for n in nomes if any(p in n.upper() for p in PISTAS_DE_PN)]
-    return candidatos[:MAX_ATRIBUTOS_TESTADOS]
+    """Atributos que podem ter o PN: primeiro o nome do arquivo (no SmarTeam da empresa o arquivo e
+    <PN>.<extensao>), depois o Part Number, depois os outros com cara de PN."""
+    def prioridade(atributo):
+        texto = "{} {}".format(_ler(atributo, "Name") or "", _ler(atributo, "ExternalName") or "").upper()
+        if "FILE" in texto and "NAME" in texto:
+            return 0
+        if ("PART" in texto and ("NUMBER" in texto or "NO" in texto.split())) or texto.split()[-1:] in (["PN"], ["P/N"]):
+            return 1
+        if any(p in texto for p in PISTAS_DE_PN):
+            return 2
+        return None
+    pontuados = []
+    for a in itens(_ler(classe, "Attributes")):
+        nome, nota = _ler(a, "Name"), prioridade(a)
+        if nome and nota is not None:
+            pontuados.append((nota, len(pontuados), str(nome)))
+    return [nome for _, _, nome in sorted(pontuados)][:MAX_ATRIBUTOS_TESTADOS]
 
 
 def _busca_por_arquivo(store, meta, caminho: Path, classe_id, escrever):
@@ -300,7 +320,7 @@ def _busca_por_arquivo(store, meta, caminho: Path, classe_id, escrever):
     return resultado
 
 
-def _select(store, tabela: str, atributo: str, pn: str, escrever):
+def _select(store, tabela: str, atributo: str, pn: str, escrever, estado: Optional[dict] = None):
     sql = "SELECT * FROM {} WHERE {} LIKE '%{}%'".format(tabela, atributo, pn.replace("'", "''"))
     try:
         consulta = store.NewSimpleQuery()
@@ -313,6 +333,8 @@ def _select(store, tabela: str, atributo: str, pn: str, escrever):
         objetos = store.ObjectsFromData(consulta.QueryResult, True)
     except Exception as e:
         escrever("  SELECT [{}] falhou: {}".format(sql, e))
+        if estado is not None:
+            estado["sql_falhou"] = True
         return None
     escrever("  SELECT [{}]: {} objeto(s)".format(sql, _total(objetos)))
     return objetos

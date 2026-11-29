@@ -46,7 +46,7 @@ MANIFESTO = {
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
     "ciclopn/catia/base.py": (58, 'f7cfb7fabe2242ad'),
     "ciclopn/catia/com.py": (316, 'fcdf27c321b6508a'),
-    "ciclopn/sonda_smarteam.py": (422, '7a2ab71cd1d8504f'),
+    "ciclopn/sonda_smarteam.py": (444, '02eb9910ffc99165'),
 }
 
 REDE = re.compile(
