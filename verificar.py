@@ -5,7 +5,9 @@ Uso:  python verificar.py        (ou no PyCharm: botao direito > Run 'verificar'
 So leitura: nao cria, nao salva e nao envia nada no CATIA nem no SmarTeam. Nao roda o ciclo.
 Pode rodar quantas vezes precisar. O resultado tambem fica em C:\\CicloPN\\relatorio_pc.txt.
 
-Passo 1 (agora): diagnostico do CATIA/SmarTeam e leitura do CRF que estiver em C:\\CicloPN\\crf\\.
+Passo 1: diagnostico do CATIA/SmarTeam e leitura do CRF que estiver em C:\\CicloPN\\crf\\.
+Passo 2 (agora): o diagnostico tambem lista a API do SmarTeam (so le) e grava
+C:\\CicloPN\\smarteam_api.txt com as descricoes.
 """
 import hashlib
 import os
@@ -38,7 +40,7 @@ MANIFESTO = {
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
     "ciclopn/modelos.py": (76, '79b0e505f4868c39'),
     "ciclopn/crf.py": (536, '11e2258660020917'),
-    "ciclopn/diagnostico.py": (184, 'e6b02108d62b13bf'),
+    "ciclopn/diagnostico.py": (295, '16b267e424a16a05'),
     "ciclopn/smarteam.py": (66, '0e735797177f99dd'),
     "ciclopn/smarteam_real.py": (76, 'e4a2f0e2e0dc31a8'),
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
@@ -272,8 +274,13 @@ def ler_crfs() -> bool:
         else:
             tudo_certo = False
             erro("CRF {} nao foi lido:".format(nome))
-        mostrar(recuado(texto))
+        mostrar(recuado(sem_linhas_do_crf(texto) if codigo == 0 else texto))
     return tudo_certo
+
+
+def sem_linhas_do_crf(texto: str) -> str:
+    """Tira a lista linha a linha do CRF (ja conferida no passo 1): fica o cabecalho e o resumo."""
+    return "\n".join(l for l in texto.splitlines() if not re.match(r"\s*linha \d+:", l))
 
 
 def gravar_relatorio() -> None:

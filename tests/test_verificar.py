@@ -119,6 +119,11 @@ class TesteCRF(unittest.TestCase):
         self.assertIn("cabecalho na linha 1", texto)
         self.assertIn("Pedido: reidentificacao A-1 -> A-2", texto)
 
+    def test_tira_so_a_lista_linha_a_linha_do_crf(self):
+        texto = "cabecalho na linha 8 do Excel\n  linha 9: X -> Y\n  linha 10: Z\nResumo: 1 reidentificacao(oes)"
+        self.assertEqual(verificar.sem_linhas_do_crf(texto),
+                         "cabecalho na linha 8 do Excel\nResumo: 1 reidentificacao(oes)")
+
     def test_relatorio_gravado_com_o_que_apareceu_na_tela(self):
         def passo():
             verificar.ok("teste do relatorio")

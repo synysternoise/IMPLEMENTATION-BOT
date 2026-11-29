@@ -83,5 +83,86 @@ class TesteDocumentosCATIA(unittest.TestCase):
         self.assertEqual(linhas[-1], "  ... e mais 239 (lista cortada)")
 
 
+class ObjetoCOM(object):
+    """Imita o CDispatch do pywin32: tem _oleobj_ e e "callable"."""
+    _oleobj_ = object()
+
+    def __call__(self, *args):
+        return None
+
+
+class TesteLer(unittest.TestCase):
+    def test_objeto_com_e_lido_mesmo_sendo_callable(self):
+        store = ObjetoCOM()
+        sessao = SimpleNamespace(ObjectStore=store, Close=lambda: None, SessionName="S1")
+        self.assertIs(diagnostico._ler(sessao, "ObjectStore"), store)
+        self.assertIsNone(diagnostico._ler(sessao, "Close"))
+        self.assertEqual(diagnostico._ler(sessao, "SessionName"), "S1")
+        self.assertIsNone(diagnostico._ler(sessao, "NaoExiste"))
+
+
+class InfoComDescricao(InfoDeTipo):
+    def GetDocumentation(self, memid):
+        return ("", "descricao {}".format(memid), 0, "")
+
+
+class InfoEnum(object):
+    def __init__(self, valores):
+        self.valores = valores
+
+    def GetTypeAttr(self):
+        return SimpleNamespace(cFuncs=0, cVars=len(self.valores))
+
+    def GetVarDesc(self, i):
+        return SimpleNamespace(memid=i, value=self.valores[i][1])
+
+    def GetNames(self, memid):
+        return (self.valores[memid][0],)
+
+
+class BibliotecaDeTipos(object):
+    def __init__(self, nome, tipos):
+        self.nome, self.tipos = nome, tipos   # [(nome, tkind, info)]
+
+    def GetDocumentation(self, i):
+        return (self.nome if i == -1 else self.tipos[i][0], "", 0, "")
+
+    def GetTypeInfoCount(self):
+        return len(self.tipos)
+
+    def GetTypeInfoType(self, i):
+        return self.tipos[i][1]
+
+    def GetTypeInfo(self, i):
+        return self.tipos[i][2]
+
+
+class TesteApi(unittest.TestCase):
+    def setUp(self):
+        store = InfoComDescricao([(("NewQuery", "ClassId"), 1), (("Count",), 2)])
+        estados = InfoEnum([("Liberado", 3), ("Obsoleto", 4)])
+        self.tlb = BibliotecaDeTipos("SmApplic", [("ISmObjectStore", 4, store), ("ISmObjectStore", 3, store),
+                                                  ("SmState", 0, estados), ("SmSession", 5, None)])
+        info = SimpleNamespace(GetContainingTypeLib=lambda: (self.tlb, 0), GetDocumentation=lambda m: ("ISmSession",))
+        self.obj = SimpleNamespace(_oleobj_=SimpleNamespace(GetTypeInfo=lambda: info))
+
+    def test_resumo_uma_linha_por_tipo_sem_repetir(self):
+        linhas = diagnostico.api_com([self.obj, self.obj])
+        self.assertEqual(linhas, [
+            "Biblioteca SmApplic (4 tipos)",
+            "interface ISmObjectStore (2): Count [propriedade], NewQuery(ClassId) [metodo]",
+            "enum SmState (2): Liberado=3, Obsoleto=4",
+        ])
+
+    def test_detalhe_com_descricoes(self):
+        linhas = diagnostico.api_com([self.obj], detalhe=True)
+        self.assertIn("    NewQuery(ClassId) [metodo] - descricao 0", linhas)
+        self.assertIn("    Liberado=3", linhas)
+
+    def test_nome_do_tipo(self):
+        self.assertEqual(diagnostico.nome_do_tipo(self.obj), "ISmSession")
+        self.assertEqual(diagnostico.nome_do_tipo(object()), "?")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import logging
 import platform
 import struct
 import sys
+from pathlib import Path
 from typing import List
 
 from .config import Config
@@ -110,17 +111,36 @@ def _smarteam(config: Config, anotar) -> None:
     if sessao is None:
         return
     _anotar_membros(anotar, "Session", sessao)
-    for nome in ("UserName", "UserLogin", "DatabaseName", "DBName", "Name"):
+    for nome in ("SessionName", "ApplicationName", "ConfigurationName", "UserLoggedOn", "DefaultLanguage"):
         valor = _ler(sessao, nome)
-        if valor is not None:
+        if valor is not None and not _e_com(valor):
             anotar("SmarTeam: Session.{} = {}".format(nome, valor))
-    for nome in ("ObjectStore", "MetaInfo"):
+    objetos = [app, motor, sessao]
+    for nome in OBJETOS_DA_SESSAO:
         obj = _ler(sessao, nome)
-        if obj is not None:
+        if _e_com(obj):
+            objetos.append(obj)
             _anotar_membros(anotar, "Session.{}".format(nome), obj)
+    _api(config, anotar, objetos)
+
+
+def _api(config: Config, anotar, objetos) -> None:
+    """Todos os tipos das bibliotecas do SmarTeam: resumo no relatorio, detalhe num arquivo."""
+    resumo = api_com(objetos)
+    for linha in resumo:
+        anotar("SmarTeam API | {}".format(linha))
+    arquivo = Path(str(config.raiz)) / "smarteam_api.txt"
+    try:
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text("\n".join(api_com(objetos, detalhe=True)) + "\n", encoding="utf-8")
+        anotar("SmarTeam: API completa (com descricoes) em {}".format(arquivo))
+    except OSError as e:
+        anotar("SmarTeam: nao gravei {}: {}".format(arquivo, e))
 
 
 DOCUMENTOS_MOSTRADOS = 10
+OBJETOS_DA_SESSAO = ("ObjectStore", "MetaInfo", "Database", "Services", "SmSecurity", "UserMetaInfo", "Constants")
+_TKIND_ENUM, _TKIND_INTERFACE, _TKIND_DISPATCH = 0, 3, 4
 _MEMBROS_BASE = {"QueryInterface", "AddRef", "Release", "GetTypeInfoCount", "GetTypeInfo", "GetIDsOfNames", "Invoke"}
 
 
@@ -153,9 +173,14 @@ def membros_com(obj) -> List[str]:
     informacao de tipo; nao chama nada no objeto."""
     try:
         info = obj._oleobj_.GetTypeInfo()
-        atributos = info.GetTypeAttr()
+        info.GetTypeAttr()
     except Exception as e:
         return ["(sem informacao de tipo: {})".format(e)]
+    return _membros_do_tipo(info)
+
+
+def _membros_do_tipo(info, detalhe: bool = False) -> List[str]:
+    atributos = info.GetTypeAttr()
     achados = {}
     for i in range(atributos.cFuncs):
         funcao = info.GetFuncDesc(i)
@@ -164,16 +189,100 @@ def membros_com(obj) -> List[str]:
             continue
         nome = nomes[0] + ("({})".format(", ".join(nomes[1:])) if len(nomes) > 1 else "")
         tipo = "metodo" if funcao.invkind == 1 else "propriedade"
-        achados.setdefault(nomes[0], "{} [{}]".format(nome, tipo))
+        texto = "{} [{}]".format(nome, tipo)
+        if detalhe:
+            texto += _descricao(info, funcao.memid)
+        achados.setdefault(nomes[0], texto)
     for i in range(atributos.cVars):
-        nome = info.GetNames(info.GetVarDesc(i).memid)[0]
-        achados.setdefault(nome, "{} [propriedade]".format(nome))
+        variavel = info.GetVarDesc(i)
+        nome = info.GetNames(variavel.memid)[0]
+        texto = "{} [propriedade]".format(nome)
+        if detalhe:
+            texto += _descricao(info, variavel.memid)
+        achados.setdefault(nome, texto)
     return [achados[n] for n in sorted(achados, key=str.lower)]
+
+
+def _descricao(info, memid) -> str:
+    try:
+        texto = info.GetDocumentation(memid)[1]
+    except Exception:
+        return ""
+    return " - {}".format(texto) if texto else ""
+
+
+def nome_do_tipo(obj) -> str:
+    try:
+        return obj._oleobj_.GetTypeInfo().GetDocumentation(-1)[0]
+    except Exception:
+        return "?"
+
+
+def api_com(objetos, detalhe: bool = False) -> List[str]:
+    """Todos os tipos (interfaces e enumeracoes) das bibliotecas de tipo de onde vem os objetos.
+    Resumo: uma linha por tipo. Detalhe: uma linha por membro, com a descricao. So le."""
+    bibliotecas = {}
+    for obj in objetos:
+        try:
+            tlb = obj._oleobj_.GetTypeInfo().GetContainingTypeLib()[0]
+            bibliotecas.setdefault(tlb.GetDocumentation(-1)[0], tlb)
+        except Exception:
+            continue
+    linhas = []
+    for nome_bib in sorted(bibliotecas, key=str.lower):
+        tlb = bibliotecas[nome_bib]
+        total = tlb.GetTypeInfoCount()
+        linhas.append("Biblioteca {} ({} tipos)".format(nome_bib, total))
+        vistos = set()
+        for i in range(total):
+            try:
+                tipo = tlb.GetTypeInfoType(i)
+                nome = tlb.GetDocumentation(i)[0]
+                if nome in vistos or tipo not in (_TKIND_ENUM, _TKIND_INTERFACE, _TKIND_DISPATCH):
+                    continue
+                vistos.add(nome)
+                info = tlb.GetTypeInfo(i)
+                if tipo == _TKIND_ENUM:
+                    membros = _valores_enum(info)
+                    rotulo = "enum"
+                else:
+                    membros = _membros_do_tipo(info, detalhe)
+                    rotulo = "interface"
+            except Exception as e:
+                linhas.append("  tipo {}: nao li: {}".format(i, e))
+                continue
+            if detalhe:
+                linhas.append("{} {}{}".format(rotulo, nome, _descricao_tipo(tlb, i)))
+                linhas.extend("    " + m for m in membros)
+            else:
+                linhas.append("{} {} ({}): {}".format(rotulo, nome, len(membros), ", ".join(membros)))
+    return linhas
+
+
+def _valores_enum(info) -> List[str]:
+    valores = []
+    for i in range(info.GetTypeAttr().cVars):
+        variavel = info.GetVarDesc(i)
+        valores.append("{}={}".format(info.GetNames(variavel.memid)[0], variavel.value))
+    return valores
+
+
+def _descricao_tipo(tlb, i) -> str:
+    try:
+        texto = tlb.GetDocumentation(i)[1]
+    except Exception:
+        return ""
+    return " - {}".format(texto) if texto else ""
+
+
+def _e_com(valor) -> bool:
+    return hasattr(valor, "_oleobj_")
 
 
 def _anotar_membros(anotar, rotulo: str, obj) -> None:
     membros = membros_com(obj)
-    anotar("SmarTeam: membros de {} ({}): {}".format(rotulo, len(membros), ", ".join(membros)))
+    anotar("SmarTeam: membros de {} [{}] ({}): {}".format(rotulo, nome_do_tipo(obj), len(membros),
+                                                          ", ".join(membros)))
 
 
 def _ler(obj, nome: str):
@@ -181,4 +290,6 @@ def _ler(obj, nome: str):
         valor = getattr(obj, nome)
     except Exception:
         return None
+    if _e_com(valor):
+        return valor   # objeto COM: o CDispatch do pywin32 e "callable", mas e propriedade
     return None if callable(valor) else valor
