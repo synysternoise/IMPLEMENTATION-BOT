@@ -172,7 +172,9 @@ def _linha_classe(c) -> str:
 
 
 def listar_classes(meta, escrever, arquivo: Optional[Path] = None) -> None:
-    """Todas as classes (com os atributos) vao para o arquivo; no relatorio, so as do ciclo."""
+    """Todas as classes vao para o arquivo; no relatorio, so as do ciclo. Atributos so das classes do
+    ciclo: ler os atributos de todas abriu uma janela de erro do SmarTeam por classe (ORA-00904
+    "VALUE_ORDER" em classes de lookup/internas, 2026-11-29)."""
     classes = _tente(escrever, "MetaInfo.SmAllClasses", lambda: meta.SmAllClasses)
     if classes is None:
         return
@@ -181,8 +183,8 @@ def listar_classes(meta, escrever, arquivo: Optional[Path] = None) -> None:
         linhas = []
         for c in lista:
             linhas.append(_linha_classe(c))
-            atributos = itens(_ler(c, "Attributes"))
-            if atributos:
+            if _ler(c, "ClassId") in CLASSES_DO_CICLO:
+                atributos = itens(_ler(c, "Attributes"))
                 linhas.append("    atributos: " + ", ".join(_texto_atributo(a) for a in atributos))
         try:
             arquivo.parent.mkdir(parents=True, exist_ok=True)

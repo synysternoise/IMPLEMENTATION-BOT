@@ -32,7 +32,18 @@ CLASSE_PECA = SimpleNamespace(Name="CATIA Part", ClassId=687, ExternalName="Peca
                               Attributes=Colecao([atributo("CN_PART_NUMBER"), atributo("REVISION"),
                                                   atributo("STATE", referencia=99), atributo("VAZIO")]))
 CLASSE_LOOKUP = SimpleNamespace(Name="States", ClassId=99, ExternalName="Estados", ClassType=5)
-CLASSE_FLUXO = SimpleNamespace(Name="Flow Node", ClassId=274, ExternalName="Flow Node", ClassType=1)
+class ClasseQueAbreJanela(object):
+    """Imita classe de lookup do SmarTeam real: ler Attributes abre janela de erro (ORA-00904)."""
+    Name, ClassId, ExternalName, ClassType = "Flow Node", 274, "Flow Node", 1
+    leituras = 0
+
+    @property
+    def Attributes(self):
+        ClasseQueAbreJanela.leituras += 1
+        raise RuntimeError("ORA-00904: VALUE_ORDER: invalid identifier")
+
+
+CLASSE_FLUXO = ClasseQueAbreJanela()
 
 
 class Objeto(object):
@@ -160,6 +171,7 @@ class TesteSonda(unittest.TestCase):
             sonda.listar_classes(META, linhas.append, arquivo)
             todas = arquivo.read_text(encoding="utf-8")
         self.assertIn("Flow Node", todas)
+        self.assertEqual(ClasseQueAbreJanela.leituras, 0)   # cada leitura abriria uma janela de erro
         self.assertIn("atributos: CN_PART_NUMBER [None], REVISION [None], STATE [None] ->99", todas)
         texto = "\n".join(linhas)
         self.assertIn("Classes do banco: 3", texto)
