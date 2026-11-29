@@ -65,8 +65,6 @@ Rodam sem CATIA e sem SmarTeam. Esperado: todos OK.
 | --- | --- | --- |
 | `python -m ciclopn diagnostico [--smarteam]` | Fase 0: Python, pywin32, versão do CATIA, documentos abertos, nomes de automação do SmarTeam | Não |
 | `python -m ciclopn crf <arquivo> [--detalhe] [--linha N]` | Lê o CRF e lista as linhas da tabela Design Impact. `--detalhe` mostra onde achou o cabeçalho e cada coluna | Não |
-| `python janela_crf.py` | Janela: escolher a CRF, pesquisar no SmarTeam (só leitura), conferir a tabela e gerar uma cópia preenchida em `C:\CicloPN\preencher_crf\` (a CRF original não muda) | Só a cópia |
-| `python -m ciclopn preencher-crf <arquivo>` | Para cada linha da CRF, pesquisa o PN no SmarTeam (só SELECT) e mostra a Description e o Drawing Code. Ensaio: não altera a CRF, grava uma planilha de conferência em `C:\CicloPN\preencher_crf\` | Não |
 | `python -m ciclopn sonda abrir <arquivo>` | Abre no CATIA e mostra o Part Number | Não |
 | `python -m ciclopn sonda componentes <montagem>` | Lista os componentes e as posições | Não |
 | `python -m ciclopn sonda vistas <desenho>` | Lista as vistas, a que 3D cada uma aponta e as cotas | Não |
