@@ -29,6 +29,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   - Instâncias trocadas mantêm o nome antigo (ex.: `PN1000.1` apontando para PN2000). Decidir se renomeia.
 - Próximo: Fase 0 no PC do trabalho (R32 + SmarTeam real) para escrever `smarteam_real.py`.
 - PC de casa: CATIA V5 R20 SP0, Python 3.12, SmarTeam **simulado**.
+- PC da empresa (diagnóstico de 2026-11-29): CATIA **V5 R32 SP5**, Python 3.13.5 em `.venv` (PyCharm
+  2023.2; pip antigo precisou de `ensurepip --upgrade`). SmarTeam conecta por **`SmarTeam.Application`**
+  (GetActiveObject); `SmApplic.SmApplication` não existe. `Engine` OK; `Engine.Sessions` é método
+  (late binding), não coleção: ajustar no diagnóstico/sonda do SmarTeam (passo 2). Sem git: cópia à mão
+  guiada pelo `verificar.py`.
 - PC do trabalho: CATIA V5 R32 (a confirmar), SmarTeam real. `smarteam_real.py` depende da Fase 0 lá.
 - CRF: Excel, aba **Design Impact**, visto por foto em 2026-11-29. Tabela com uma linha por PN:
   `AFFECTED P/N`, `P/N REVISION AFFECTED`, `NEW P/N OR REVISION`, `P/N NEW REVISION`, `P/N DESCRIPTION`
