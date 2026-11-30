@@ -116,6 +116,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   onde-usado de uma peca deu a montagem que a propria CRF tambem reidentifica.
   Proximo: rodar o ensaio real (a linha ja reidentificada a mao tem que parar em "PN novo ja existe") e
   descobrir Copy File/Save As/New Release/check-in (SmLifeCycleManager, PerformLCOperations, sem chamar).
+  **Primeira conquista pedida pelo usuario (2026-11-30)**: um PN de ponta a ponta no real: abrir o Liberado
+  (Copy File), Save As, Profile Card, trocar o PN no CATIA, check-in. Passo 1 (so leitura):
+  `python -m ciclopn estudo-save-as <PN antigo> <PN novo>` sobre um PN ja reidentificado a mao grava
+  `<raiz>\estudo_save_as.txt`: colunas antigo x novo (o que o Profile Card/check-in gravaram), ligacoes do
+  novo em todas as tabelas com OBJECT_ID1/2 (desenho -> 3D, rastro do original), trechos da API do assunto e
+  componentes registrados nas vistas 32/64 bits. Com esse arquivo escreve-se o comando que grava.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

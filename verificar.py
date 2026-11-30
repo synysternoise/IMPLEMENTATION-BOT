@@ -6,8 +6,9 @@ So leitura: nao cria, nao salva e nao envia nada no CATIA nem no SmarTeam. Nao r
 Pode rodar quantas vezes precisar. O resultado tambem fica em C:\\CicloPN\\relatorio_pc.txt.
 
 Passo 1: diagnostico do CATIA/SmarTeam e leitura do CRF que estiver em C:\\CicloPN\\crf\\.
-Passo 2 (agora): sonda do SmarTeam (so le): classes do banco e, para uma peca, uma montagem e um
+Passo 2: sonda do SmarTeam (so le): classes do banco e, para uma peca, uma montagem e um
 desenho abertos no CATIA, o objeto do SmarTeam com atributos, revisoes e onde e usado.
+Passo 3 (agora): estudo do Save As feito a mao (so le): python -m ciclopn estudo-save-as PN_ANTIGO PN_NOVO.
 """
 import hashlib
 import os
@@ -34,7 +35,7 @@ PASTAS_IGNORADAS = {".venv", "venv", ".idea", ".git", "__pycache__"}
 # arquivo: (linhas, assinatura)
 MANIFESTO = {
     "ciclopn/__init__.py": (8, '495b95eaac194d17'),
-    "ciclopn/__main__.py": (216, '2aaa9292566d8b7b'),
+    "ciclopn/__main__.py": (229, '34932702ae01a0df'),
     "ciclopn/config.py": (61, '31d5b1a41e90a6f7'),
     "ciclopn/erros.py": (9, '6d852dcb97212dbb'),
     "ciclopn/log.py": (42, '1df1e58e0a14e862'),
@@ -50,6 +51,7 @@ MANIFESTO = {
     "ciclopn/ordem_crf.py": (135, 'fe3eca942e641853'),
     "ciclopn/smarteam_regras.py": (144, '7b465ee0b37db349'),
     "ciclopn/sonda_smarteam.py": (536, '3909ce19120cb455'),
+    "ciclopn/estudo_save_as.py": (326, '8a3c4fa6bb353869'),
 }
 
 REDE = re.compile(

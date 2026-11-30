@@ -14,6 +14,9 @@
     python -m ciclopn ordem-crf <crf>               ordem de implementacao: pecas primeiro, montagens depois
     python -m ciclopn consultar-pn PN [PN ...]      o que o ciclo ve do PN no SmarTeam real (so leitura)
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
+    python -m ciclopn estudo-save-as PN_ANTIGO PN_NOVO
+                                                    compara um Save As feito a mao (Profile Card, ligacoes,
+                                                    API); so leitura, grava estudo_save_as.txt na raiz
 
 Codigo de saida: 0 = ok, 1 = falhou.
 """
@@ -69,6 +72,10 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("sonda-smarteam", help="le o SmarTeam real, sem alterar nada (Fase 0, passo 2)")
     p.add_argument("arquivos", nargs="*", help="arquivos de exemplo (padrao: abertos no CATIA a partir do Work)")
+
+    p = sub.add_parser("estudo-save-as", help="estuda um Save As feito a mao no SmarTeam real (so leitura)")
+    p.add_argument("pn_antigo", help="PN Liberado que foi reidentificado a mao")
+    p.add_argument("pn_novo", help="PN novo criado a mao (Checked In NC.00)")
 
     args = parser.parse_args(argv)
     config = Config.carregar(args.raiz)
@@ -170,6 +177,12 @@ def _executar(args, config: Config) -> int:
     if args.comando == "sonda-smarteam":
         from .sonda_smarteam import executar as sondar_smarteam
         return 0 if sondar_smarteam(config, args.arquivos) else 1
+
+    if args.comando == "estudo-save-as":
+        from .estudo_save_as import executar as estudar
+        arquivo = estudar(config, args.pn_antigo, args.pn_novo)
+        print("Estudo gravado em {}. Me mande esse arquivo.".format(arquivo))
+        return 0
 
     return 1
 
