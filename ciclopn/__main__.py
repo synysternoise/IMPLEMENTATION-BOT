@@ -14,9 +14,11 @@
     python -m ciclopn ordem-crf <crf>               ordem de implementacao: pecas primeiro, montagens depois
     python -m ciclopn consultar-pn PN [PN ...]      o que o ciclo ve do PN no SmarTeam real (so leitura)
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
-    python -m ciclopn estudo-save-as PN_ANTIGO PN_NOVO
+    python -m ciclopn estudo-save-as --crf <arquivo> | PN_ANTIGO PN_NOVO
                                                     compara um Save As feito a mao (Profile Card, ligacoes,
-                                                    API); so leitura, grava estudo_save_as.txt na raiz
+                                                    operacoes); so leitura, grava estudo_save_as.txt na raiz
+    python -m ciclopn copiar-pn PN [--catia]        Copy File do 3D e do 2D Liberados para <raiz>\\copia_teste
+                                                    (nao grava no banco do SmarTeam)
 
 Codigo de saida: 0 = ok, 1 = falhou.
 """
@@ -74,8 +76,15 @@ def main(argv=None) -> int:
     p.add_argument("arquivos", nargs="*", help="arquivos de exemplo (padrao: abertos no CATIA a partir do Work)")
 
     p = sub.add_parser("estudo-save-as", help="estuda um Save As feito a mao no SmarTeam real (so leitura)")
-    p.add_argument("pn_antigo", help="PN Liberado que foi reidentificado a mao")
-    p.add_argument("pn_novo", help="PN novo criado a mao (Checked In NC.00)")
+    p.add_argument("pn_antigo", nargs="?", default="", help="PN Liberado que foi reidentificado a mao")
+    p.add_argument("pn_novo", nargs="?", default="", help="PN novo criado a mao (Checked In NC.00)")
+    p.add_argument("--crf", default="", help="acha na CRF uma linha ja reidentificada a mao")
+    p.add_argument("--api", action="store_true", help="repete a API de copiar/check-in/vault (ja vista)")
+    p.add_argument("--registro", action="store_true", help="repete os componentes do Windows (ja vistos)")
+
+    p = sub.add_parser("copiar-pn", help="Copy File do 3D e 2D Liberados para uma pasta de teste")
+    p.add_argument("pn")
+    p.add_argument("--catia", action="store_true", help="abre o 3D copiado no CATIA, le o Part Number e fecha")
 
     args = parser.parse_args(argv)
     config = Config.carregar(args.raiz)
@@ -180,8 +189,18 @@ def _executar(args, config: Config) -> int:
 
     if args.comando == "estudo-save-as":
         from .estudo_save_as import executar as estudar
-        arquivo = estudar(config, args.pn_antigo, args.pn_novo)
+        if not args.crf and not (args.pn_antigo and args.pn_novo):
+            print("ERRO: passe --crf <arquivo> ou os dois PNs (antigo e novo)")
+            return 1
+        arquivo = estudar(config, args.pn_antigo, args.pn_novo, crf=args.crf, registro=args.registro,
+                          api_completa=args.api)
         print("Estudo gravado em {}. Me mande esse arquivo.".format(arquivo))
+        return 0
+
+    if args.comando == "copiar-pn":
+        from .copiar_pn import executar as copiar
+        copiados = copiar(config, args.pn, abrir_catia=args.catia, anotar=print)
+        print("Copy File OK: {} arquivo(s) em {}".format(len(copiados), copiados[0].parent))
         return 0
 
     return 1

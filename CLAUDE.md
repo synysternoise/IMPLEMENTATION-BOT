@@ -122,6 +122,24 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   `<raiz>\estudo_save_as.txt`: colunas antigo x novo (o que o Profile Card/check-in gravaram), ligacoes do
   novo em todas as tabelas com OBJECT_ID1/2 (desenho -> 3D, rastro do original), trechos da API do assunto e
   componentes registrados nas vistas 32/64 bits. Com esse arquivo escreve-se o comando que grava.
+  Rodada 1 do estudo (2026-11-30): o par dado nao existia (PN novo com 0 documentos), mas veio a API e o registro:
+  - ISmObject: CopyFileFromVault(FileName, Directory) [= Copy File], CopyFileFromVaultEx(..., ShowErrMsgForRedLineFile),
+    CopyFileToVault(FileName, Directory, VaultType) e MoveFileToVault (VaultTypeEnum: VltInWork=1, VltApprove=2,
+    VltObsolete=3), Clone, Insert/InsertEx(Behavior), Update, Delete/DeleteEx, Value(Name) le e grava, SetDefaultValues,
+    Lock/Unlock(OperationId), StartOperation/EndOperation/FailOperation (transacao), LinkToChild/NewLinkToChild.
+  - ISmObjectStore: NewObject(ClassId), Sequences, NewHierLink, StartOperation/EndOperation/FailOperation.
+    ISmRawMetaInfo.GetStateIdForNewObject(ClassId).
+  - Ciclo de vida: ISmLifeCycleManager.LifeCycleOperation -> ISmLifeCycleOperation (Init(BaseOperation,
+    LifeCycleOptions), BuildTree, Evaluate, FileEvaluate, Run(FileOperationsResult)); PerformLCOperations.
+    PerformLCOperation(sessao, ObjList, LCoperation, Log, LogAttributeList). Falta saber o que e BaseOperation/LCoperation.
+  - SmDesignCopy: Init(SmSession, ClassId, ObjectId), Run, GetCopiedObject (provavel Save As de arvore; pode abrir tela).
+  - ISmIntegrationGUIStore.ObjectProfile abre o Profile Card (tela): o ciclo preenche os campos por Value, sem tela.
+  - Registro: quase tudo do SmarTeam e so 32 bits (SmApplic.dll, SmartMassLifeCycleOperation.dll, PerformLCOperations);
+    SmarTeam.Application e servidor fora do processo (SmarTeam.exe). Por isso o Python 64 bits recebe "Class not
+    registered" ao criar direto e consegue pelo Engine.CreateObject (dentro do SmarTeam). SmDesignCopy tem 32 e 64.
+  Rodada 2: `estudo-save-as --crf <arquivo>` acha sozinho uma linha ja reidentificada a mao (PN novo existe) e le as
+  tabelas de operacao/historico/sequencia; `copiar-pn <PN> [--catia]` faz o Copy File (3D e desenho Liberados) para
+  `<raiz>\copia_teste\<data_hora>`, sem gravar no banco, e confere o Part Number no CATIA.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

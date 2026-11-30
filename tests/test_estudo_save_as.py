@@ -22,6 +22,8 @@ DOC = {  # OBJECT_ID -> linha de TN_DOCUMENTATION
 }
 SUB = {"10": {"OBJECT_ID": "10", "CN_DRAWING_CODE": "2"}, "30": {"OBJECT_ID": "30", "CN_DRAWING_CODE": "2",
                                                                  "CN_ORIGEM": "10"}}
+HISTORICO = [{"OBJECT_ID": "30", "OPERATION": "Save As"}, {"OBJECT_ID": "30", "OPERATION": "Check In"},
+             {"OBJECT_ID": "99", "OPERATION": "outro"}]
 LIGACAO = [{"OBJECT_ID1": "40", "CLASS_ID1": "684", "OBJECT_ID2": "30", "CLASS_ID2": "687"}]
 
 
@@ -56,6 +58,10 @@ class Store(object):
         return Consulta()
 
     def responder(self, sql):
+        m = re.search(r"FROM TN_DOCUMENTATION WHERE UPPER\(CN_PART_NUMBER\) IN \((.*)\)", sql)
+        if m:
+            pns = {x.strip().strip("'") for x in m.group(1).split(",")}
+            return Resultado(list(DOC["10"]), [d for d in DOC.values() if d["CN_PART_NUMBER"] in pns])
         m = re.search(r"FROM TN_DOCUMENTATION WHERE CN_PART_NUMBER = '(.*)'", sql)
         if m:
             linhas = [d for d in DOC.values() if d["CN_PART_NUMBER"] == m.group(1)]
@@ -68,12 +74,25 @@ class Store(object):
             return Resultado(colunas, linhas)
         if "FROM ALL_TABLES" in sql:
             return Resultado(["OWNER"], [{"OWNER": "SMARTEAM"}])
+        if "FROM ALL_TAB_COLUMNS" in sql and "TABLE_NAME LIKE '%OPER%'" in sql:
+            assert "OWNER = 'SMARTEAM'" in sql
+            return Resultado(["TABLE_NAME", "COLUMN_NAME"], [
+                {"TABLE_NAME": "TDM_HISTORY", "COLUMN_NAME": "OBJECT_ID"},
+                {"TABLE_NAME": "TDM_HISTORY", "COLUMN_NAME": "OPERATION"},
+                {"TABLE_NAME": "TDM_OPERATIONS", "COLUMN_NAME": "NAME"}])
         if "FROM ALL_TAB_COLUMNS" in sql:
             assert "OWNER = 'SMARTEAM'" in sql
             return Resultado(["TABLE_NAME", "COLUMN_NAME"], [
                 {"TABLE_NAME": "TDM_CAT_REF_LNK", "COLUMN_NAME": "OBJECT_ID1"},
                 {"TABLE_NAME": "TDM_CAT_REF_LNK", "COLUMN_NAME": "OBJECT_ID2"},
                 {"TABLE_NAME": "SO_UMA", "COLUMN_NAME": "OBJECT_ID1"}])
+        m = re.search(r"FROM TDM_HISTORY WHERE OBJECT_ID IN \(([\d, ]+)\)", sql)
+        if m:
+            ids = {x.strip() for x in m.group(1).split(",")}
+            linhas = [l for l in HISTORICO if l["OBJECT_ID"] in ids]
+            return Resultado(["OBJECT_ID", "OPERATION"], linhas)
+        if "FROM TDM_OPERATIONS WHERE ROWNUM" in sql:
+            return Resultado(["NAME"], [{"NAME": "Check In"}, {"NAME": "Save As"}])
         if "FROM TDM_CAT_REF_LNK" in sql:
             return Resultado(list(LIGACAO[0]), LIGACAO)
         raise AssertionError("SQL inesperado: " + sql)
@@ -108,8 +127,9 @@ class TestEstudoSaveAs(unittest.TestCase):
     def tearDown(self):
         self.pasta.cleanup()
 
-    def rodar(self, store):
-        arquivo = estudo.executar(self.config, "P-OLD", "P-NEW", store=store, meta=Meta(), registro=False)
+    def rodar(self, store, **extra):
+        pns = {} if "itens" in extra else {"pn_antigo": "P-OLD", "pn_novo": "P-NEW"}
+        arquivo = estudo.executar(self.config, store=store, meta=Meta(), **dict(pns, **extra))
         return arquivo.read_text(encoding="utf-8")
 
     def test_profile_card_mostra_o_que_muda_no_3d_e_no_2d(self):
@@ -134,7 +154,7 @@ class TestEstudoSaveAs(unittest.TestCase):
 
     def test_api_traz_so_o_assunto(self):
         (self.raiz / "smarteam_api.txt").write_text(API, encoding="utf-8")
-        texto = self.rodar(Store())
+        texto = self.rodar(Store(), api_completa=True)
         self.assertIn("CopyFileFromVault(Path) [metodo] - copia o arquivo", texto)
         self.assertIn("Value(Name) [propriedade]", texto)        # ISmObject vem inteiro
         self.assertIn("CheckInObject(Obj) [metodo] - sobe", texto)
@@ -142,6 +162,45 @@ class TestEstudoSaveAs(unittest.TestCase):
         self.assertNotIn("interface ISmQuery", texto)
         self.assertIn("lcoCheckOut=2", texto)                     # enum do ciclo de vida inteiro
         self.assertIn("smarteam_api_operacoes.txt: nao existe", texto)
+
+    def test_api_sem_completa_traz_so_operacoes_e_sequencias(self):
+        (self.raiz / "smarteam_api.txt").write_text(API + "interface ISmMetaInfo\n    SmOperations [propriedade]\n"
+                                                    "    SmClass(Id) [propriedade]\n", encoding="utf-8")
+        texto = self.rodar(Store())
+        self.assertIn("lcoCheckOut=2", texto)              # enum SmLifeCycleOperation inteiro
+        self.assertIn("SmOperations [propriedade]", texto)
+        self.assertNotIn("SmClass(Id)", texto)
+        self.assertNotIn("CopyFileFromVault", texto)       # ja visto na rodada anterior
+
+    def test_historico_do_par_e_lista_de_operacoes(self):
+        texto = self.rodar(Store())
+        self.assertIn("TDM_HISTORY: 2 linha(s) do antigo/novo", texto)
+        self.assertIn("OBJECT_ID=30 | OPERATION=Save As", texto)
+        self.assertNotIn("OPERATION=outro", texto)
+        self.assertIn("TDM_OPERATIONS: 2 linha(s)", texto)
+
+    def test_crf_acha_a_linha_ja_feita_a_mao(self):
+        from ciclopn.crf import ItemCRF
+        from ciclopn.modelos import REIDENTIFICACAO, REVISAO, PedidoMudanca
+        itens = [
+            ItemCRF(9, "P-X", "A", "P-Y", "NC", "", PedidoMudanca("P-X", "P-Y", REIDENTIFICACAO)),   # nada existe
+            ItemCRF(10, "P-OLD", "C", "P-OLD", "D", "", PedidoMudanca("P-OLD", "P-OLD", REVISAO)),
+            ItemCRF(11, "P-OLD", "C", "P-NEW", "NC", "", PedidoMudanca("P-OLD", "P-NEW", REIDENTIFICACAO)),
+            ItemCRF(12, "N/A", "", "P-Z", "NC", "", None, "criacao"),
+        ]
+        texto = self.rodar(Store(), itens=itens)
+        self.assertIn("CRF: 1 linha(s) de reidentificacao ja feitas a mao", texto)
+        self.assertIn("linha 11: P-OLD -> P-NEW", texto)
+        self.assertIn("Profile Card 3D: antigo id 10 rev C -> novo id 30 rev NC.00", texto)
+
+    def test_crf_sem_linha_feita_nao_estuda_par(self):
+        from ciclopn.crf import ItemCRF
+        from ciclopn.modelos import REIDENTIFICACAO, PedidoMudanca
+        itens = [ItemCRF(9, "P-X", "A", "P-Y", "NC", "", PedidoMudanca("P-X", "P-Y", REIDENTIFICACAO))]
+        texto = self.rodar(Store(), itens=itens)
+        self.assertIn("Nenhuma: passe o par a mao", texto)
+        self.assertNotIn("##### 1.", texto)
+        self.assertIn("##### 4.", texto)
 
     def test_sql_que_falha_aparece_e_o_resto_segue(self):
         texto = self.rodar(Store(falhar=("ALL_TAB_COLUMNS",)))
@@ -154,7 +213,8 @@ class TestEstudoSaveAs(unittest.TestCase):
         texto = self.rodar(store)
         falhas = [s for s in store.sql if "SELECT *" in s or "ALL_TA" in s]
         self.assertEqual(len(falhas), estudo.MAX_FALHAS_SQL)
-        self.assertIn("SELECT pulado", texto)
+        self.assertEqual(len(store.sql), 2 + estudo.MAX_FALHAS_SQL)   # as 2 pesquisas por PN + as falhas
+        self.assertNotIn("SELECT * FROM TDM_", texto)
 
     def test_filtros(self):
         self.assertTrue(estudo.progid_interessa("SmarTeam.Application"))

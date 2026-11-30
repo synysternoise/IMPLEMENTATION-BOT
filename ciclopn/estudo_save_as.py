@@ -1,4 +1,6 @@
-"""Estudo do Save As no SmarTeam real (so leitura). Comando: python -m ciclopn estudo-save-as <PN antigo> <PN novo>
+"""Estudo do Save As no SmarTeam real (so leitura).
+Comando: python -m ciclopn estudo-save-as --crf <arquivo>   (acha sozinho um PN ja reidentificado a mao)
+     ou: python -m ciclopn estudo-save-as <PN antigo> <PN novo>
 
 Prepara a primeira operacao que grava (abrir o Liberado, Save As, Profile Card, check-in). Usa um PN que o
 usuario ja reidentificou A MAO (PN antigo Liberado -> PN novo Checked In NC.00) e mostra, num arquivo so
@@ -9,7 +11,10 @@ usuario ja reidentificou A MAO (PN antigo Liberado -> PN novo Checked In NC.00) 
      mostra a ligacao desenho -> 3D e se o Save As deixa rastro do original.
   3. API: so os trechos de smarteam_api.txt / smarteam_api_operacoes.txt que falam de copiar arquivo, copia
      de objeto, check-in/out, ciclo de vida, vault, Profile Card e apagar.
-  4. Componentes registrados no Windows (SmarTeam): 32 ou 64 bits e servidor ("Class not registered").
+  4. Tabelas do assunto (operacoes, ciclo de vida, sequencias, historico): as linhas do antigo e do novo, ou
+     as primeiras linhas quando a tabela nao tem OBJECT_ID. Mostra que operacao o SmarTeam registrou.
+  5. (--registro) Componentes registrados no Windows: 32 ou 64 bits e servidor ("Class not registered").
+Rodada de 2026-11-30: o par dado nao existia; a API e o registro ja vieram (so voltam com --api/--registro).
 So SELECT (erro volta como excecao, sem janela) e leitura de registro/arquivos. Nao chama nenhum metodo que
 grava, nao le campos pela API de objetos (abre janelas ORA-00904), nao traduz listas.
 """
@@ -26,7 +31,10 @@ log = logging.getLogger("ciclopn.estudo_save_as")
 
 TABELA_DOCUMENTOS = "TN_DOCUMENTATION"
 RUN_QUERY_DIRETO = 1
-MAX_FALHAS_SQL = 5
+MAX_FALHAS_SQL = 8
+MAX_TABELAS_ASSUNTO = 40
+MAX_LINHAS_ASSUNTO = 30
+MAX_PARES = 15
 MAX_TABELAS_LIGACAO = 120
 MAX_LINHAS_LIGACAO = 20
 MAX_PROGIDS = 400
@@ -35,6 +43,7 @@ ARQUIVOS_API = ("smarteam_api.txt", "smarteam_api_operacoes.txt")
 # Assuntos da API que interessam para a primeira gravacao
 _ASSUNTO = re.compile(r"check.?in|check.?out|copy|clone|insert|save.?as|new.?release|release|life.?cycle|"
                       r"vault|profile|lock|addtodb|undo|delete|remove|newobject|duplicate", re.I)
+_ASSUNTO_NOVO = re.compile(r"operation|sequence|lifecycle|state|revision|history", re.I)
 _ASSUNTO_SIGLA = re.compile(r"LC|Lc(?=[A-Z])")
 
 
@@ -205,33 +214,95 @@ def blocos_api(texto: str) -> List[Tuple[str, List[str]]]:
     return blocos
 
 
-def extrair_api(texto: str) -> List[str]:
-    """Bloco inteiro quando o nome do tipo e do assunto; senao so os membros do assunto."""
+def extrair_api(texto: str, completa: bool = True) -> List[str]:
+    """completa: bloco inteiro quando o nome do tipo e do assunto (copiar, check-in, vault...), senao so os
+    membros do assunto. completa=False: so o que a rodada de 2026-11-30 nao trouxe: tipos de operacao,
+    sequencia, ciclo de vida, estado, revisao, historico (inteiros) e membros com operation/sequence."""
     saida = []
     for cabecalho, membros in blocos_api(texto):
         nome = cabecalho.split(" - ")[0]
-        if tem_assunto(nome) or nome.split()[-1] in ("ISmObject", "ISmObjectStore", "ISmSession"):
+        if completa:
+            inteiro = tem_assunto(nome) or nome.split()[-1] in ("ISmObject", "ISmObjectStore", "ISmSession")
+            achados = [m for m in membros if tem_assunto(m.split(" - ")[0])]
+        else:
+            inteiro = bool(_ASSUNTO_NOVO.search(nome))
+            achados = [m for m in membros if re.search(r"operation|sequence", m.split(" - ")[0], re.I)]
+        if inteiro:
             saida.append(cabecalho)
             saida.extend(membros)
-            continue
-        achados = [m for m in membros if tem_assunto(m.split(" - ")[0])]
-        if achados:
+        elif achados:
             saida.append(cabecalho)
             saida.extend(achados)
     return saida
 
 
-def api(raiz: Path, escrever) -> None:
+def api(raiz: Path, escrever, completa: bool = True) -> None:
     for nome in ARQUIVOS_API:
         arquivo = raiz / nome
         if not arquivo.is_file():
             escrever("{}: nao existe (rode antes: python -m ciclopn diagnostico --smarteam e "
                      "python -m ciclopn sonda-smarteam)".format(arquivo))
             continue
-        trechos = extrair_api(arquivo.read_text(encoding="utf-8", errors="replace"))
+        trechos = extrair_api(arquivo.read_text(encoding="utf-8", errors="replace"), completa)
         escrever("--- {}: {} linha(s) do assunto".format(arquivo, len(trechos)))
         for linha in trechos:
             escrever(linha)
+
+
+# ---------------------------------------------------------------- tabelas do assunto (operacoes, historico)
+
+PALAVRAS_TABELA = ("OPER", "LIFE", "LC", "SEQ", "STATE", "HIST", "AUDIT", "LOG", "REV", "ACTION", "EVENT")
+
+
+def _dono(banco: Banco) -> str:
+    r = banco.select("SELECT OWNER FROM ALL_TABLES WHERE TABLE_NAME = '{}'".format(TABELA_DOCUMENTOS))
+    return r[1][0].get("OWNER", "") if r and r[1] else ""
+
+
+def tabelas_do_assunto(banco: Banco, ids: List[int], escrever) -> None:
+    """Tabelas cujo nome fala de operacao, ciclo de vida, sequencia, estado, historico. Com OBJECT_ID: as
+    linhas do antigo e do novo. Sem: as primeiras linhas (listas de operacoes, sequencias)."""
+    dono = _dono(banco)
+    filtro = " OR ".join("TABLE_NAME LIKE '%{}%'".format(p) for p in PALAVRAS_TABELA)
+    r = banco.select("SELECT TABLE_NAME, COLUMN_NAME FROM ALL_TAB_COLUMNS WHERE {}({})".format(
+        "OWNER = '{}' AND ".format(dono) if dono else "", filtro))
+    if r is None:
+        return
+    colunas: Dict[str, set] = {}
+    for x in r[1]:
+        colunas.setdefault(x.get("TABLE_NAME", ""), set()).add(x.get("COLUMN_NAME", ""))
+    nomes = sorted(t for t in colunas if t)
+    escrever("Tabelas do assunto (dono {}): {}".format(dono or "?", ", ".join(nomes) or "nenhuma"))
+    lista = ", ".join(str(int(i)) for i in ids)
+    for tabela in nomes[:MAX_TABELAS_ASSUNTO]:
+        do_par = bool(ids) and "OBJECT_ID" in colunas[tabela]
+        if do_par:
+            sql = "SELECT * FROM {} WHERE OBJECT_ID IN ({}) AND ROWNUM <= {}".format(tabela, lista, MAX_LINHAS_ASSUNTO)
+        else:
+            sql = "SELECT * FROM {} WHERE ROWNUM <= {}".format(tabela, MAX_LINHAS_ASSUNTO)
+        r = banco.select(sql)
+        if r is None or not r[1]:
+            continue
+        escrever("--- {}: {} linha(s){}".format(tabela, len(r[1]), " do antigo/novo" if do_par else ""))
+        for x in r[1]:
+            escrever("  " + " | ".join("{}={}".format(c, v) for c, v in x.items() if v))
+
+
+# ---------------------------------------------------------------- par pelo CRF
+
+def pares_da_crf(itens, smarteam) -> List[Tuple[int, str, str]]:
+    """Linhas de reidentificacao da CRF cujo PN novo ja existe com 3D no SmarTeam (feitas a mao) e cujo PN
+    antigo tem 3D Liberado. (linha, antigo, novo), na ordem da CRF. smarteam: SmarTeamReal (so leitura)."""
+    from .modelos import REIDENTIFICACAO
+    reid = [it for it in itens if it.pedido is not None and it.pedido.tipo == REIDENTIFICACAO]
+    smarteam.carregar_pns([p for it in reid for p in (it.pedido.pn_antigo, it.pedido.pn_novo)])
+    pares = []
+    for it in reid:
+        antigo, novo = it.pedido.pn_antigo, it.pedido.pn_novo
+        if regras.do_tipo(smarteam.linhas_do_pn(novo), TIPO_3D) and \
+                regras.liberado_mais_recente(smarteam.linhas_do_pn(antigo), TIPO_3D):
+            pares.append((it.linha, antigo, novo))
+    return pares
 
 
 # ---------------------------------------------------------------- 4. registro do Windows
@@ -285,8 +356,9 @@ def _ler_chave(winreg, caminho: str, vista: int = 0) -> str:
 
 # ---------------------------------------------------------------- execucao
 
-def executar(config: Config, pn_antigo: str, pn_novo: str, store=None, meta=None,
-             anotar: Optional[Callable[[str], None]] = None, registro: bool = True) -> Path:
+def executar(config: Config, pn_antigo: str = "", pn_novo: str = "", crf: str = "", store=None, meta=None,
+             anotar: Optional[Callable[[str], None]] = None, registro: bool = False,
+             api_completa: bool = False, itens=None) -> Path:
     raiz = Path(str(config.raiz))
     saida: List[str] = []
 
@@ -296,7 +368,6 @@ def executar(config: Config, pn_antigo: str, pn_novo: str, store=None, meta=None
         if anotar is not None:
             anotar(texto)
 
-    escrever("Estudo do Save As (so leitura): PN antigo {} -> PN novo {}".format(pn_antigo, pn_novo))
     if store is None or meta is None:
         from .diagnostico import pegar_sessao
         from .smarteam_real import conectar_smarteam
@@ -307,18 +378,38 @@ def executar(config: Config, pn_antigo: str, pn_novo: str, store=None, meta=None
             raise ErroSmarTeam("SmarTeam sem sessao (esta logado?): " + " | ".join(tentativas))
         store, meta = sessao.ObjectStore, sessao.MetaInfo
     banco = Banco(store, escrever)
+    if crf or itens is not None:
+        from .smarteam_real import ConsultaSQL, SmarTeamReal
+        if itens is None:
+            from .crf import ler_itens
+            itens = ler_itens(crf, config)
+        pares = pares_da_crf(itens, SmarTeamReal(config, ConsultaSQL(store)))
+        escrever("CRF: {} linha(s) de reidentificacao ja feitas a mao (PN novo existe no SmarTeam)".format(len(pares)))
+        for linha, antigo, novo in pares[:MAX_PARES]:
+            escrever("  linha {}: {} -> {}".format(linha, antigo, novo))
+        if not pares:
+            escrever("Nenhuma: passe o par a mao (estudo-save-as PN_ANTIGO PN_NOVO)")
+        elif not (pn_antigo and pn_novo):
+            _, pn_antigo, pn_novo = pares[0]
+    escrever("Estudo do Save As (so leitura): PN antigo {} -> PN novo {}".format(pn_antigo or "?", pn_novo or "?"))
+    ids: List[int] = []
+    if pn_antigo and pn_novo:
+        escrever("")
+        escrever("##### 1. Profile Card: o que o Save As feito a mao gravou")
+        ids = profile_card(banco, meta, pn_antigo, pn_novo, escrever)
+        escrever("")
+        escrever("##### 2. Ligacoes do antigo e do novo (todas as tabelas com OBJECT_ID1/OBJECT_ID2)")
+        ligacoes(banco, ids, escrever)
     escrever("")
-    escrever("##### 1. Profile Card: o que o Save As feito a mao gravou")
-    ids = profile_card(banco, meta, pn_antigo, pn_novo, escrever)
+    escrever("##### 3. API: {}".format("copiar, check-in/out, ciclo de vida, vault, apagar" if api_completa
+                                      else "operacoes, sequencias, estados (o que faltou na rodada anterior)"))
+    api(raiz, escrever, completa=api_completa)
     escrever("")
-    escrever("##### 2. Ligacoes do antigo e do novo (todas as tabelas com OBJECT_ID1/OBJECT_ID2)")
-    ligacoes(banco, ids, escrever)
-    escrever("")
-    escrever("##### 3. API: copiar, check-in/out, ciclo de vida, vault, apagar")
-    api(raiz, escrever)
+    escrever("##### 4. Tabelas de operacoes, ciclo de vida, sequencias e historico")
+    tabelas_do_assunto(banco, ids, escrever)
     if registro:
         escrever("")
-        escrever("##### 4. Componentes do SmarTeam no Windows")
+        escrever("##### 5. Componentes do SmarTeam no Windows")
         componentes_registrados(escrever)
     arquivo = raiz / "estudo_save_as.txt"
     arquivo.parent.mkdir(parents=True, exist_ok=True)
