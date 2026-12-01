@@ -63,12 +63,16 @@ class ResultadoCiclo:
 
 class Ciclo:
     def __init__(self, config: Config, smarteam: SmarTeam, catia: Optional[Catia], crf_itens: Optional[list] = None,
-                 so_3d: bool = False):
+                 so_3d: bool = False, trocas_manuais: Optional[Dict[str, str]] = None):
         """crf_itens: todas as linhas da CRF (crf.ItemCRF), para saber o que mais a CRF muda.
+        trocas_manuais: PN do componente -> PN que entra no lugar ("replace PN x por y" da description of change,
+        que o leitor da CRF ainda nao le). O PN que entra precisa existir no SmarTeam (o Liberado mais recente,
+        ou o mais recente se ainda nao liberou).
         so_3d: so o 3D (Save As, troca de componentes, check-in); o desenho fica para depois (SmarTeam real,
         pedido do usuario em 2026-12-01: primeiro o Product de ponta a ponta)."""
         self.config = config
         self.so_3d = so_3d
+        self.trocas_manuais = {k.strip().upper(): v.strip() for k, v in (trocas_manuais or {}).items()}
         self.st = smarteam
         self.catia = catia
         self.pns_na_crf: Dict[str, int] = {}                      # PN afetado -> linha
@@ -163,12 +167,31 @@ class Ciclo:
     def _trocas_dentro_da_montagem(self, pedido: PedidoMudanca, doc3d: Documento) -> List[Tuple[Documento, Documento]]:
         """Componentes desta montagem que a CRF muda: (documento antigo, documento novo). O documento novo
         precisa existir (a linha da peca ja rodou): PN novo na reidentificacao, revisao nova na revisao."""
-        if not self.trocas_da_crf:
+        if not self.trocas_da_crf and not self.trocas_manuais:
             return []
         trocas, vistos = [], set()
-        for comp in self.st.componentes(doc3d):
+        componentes = self.st.componentes(doc3d)
+        faltam = sorted(set(self.trocas_manuais) - {c.pn.strip().upper() for c in componentes})
+        if faltam:
+            raise ErroCicloPN("--trocar: {} nao e componente direto de {} (componentes: {})".format(
+                ", ".join(faltam), doc3d.pn, ", ".join(sorted({c.pn for c in componentes})) or "nenhum"))
+        for comp in componentes:
             chave = comp.pn.strip().upper()
-            if chave in vistos or chave == pedido.pn_antigo.strip().upper() or chave not in self.trocas_da_crf:
+            if chave in vistos or chave == pedido.pn_antigo.strip().upper():
+                continue
+            if chave in self.trocas_manuais:
+                vistos.add(chave)
+                pn_novo = self.trocas_manuais[chave]
+                if not self.st.existe_pn(pn_novo, TIPO_3D):
+                    raise ErroCicloPN("--trocar: {} nao existe no SmarTeam (3D)".format(pn_novo))
+                try:
+                    novo = self.st.pesquisar(pn_novo, TIPO_3D)
+                except ErroSmarTeam:
+                    novo = self.st.mais_recente(pn_novo, TIPO_3D)
+                trocas.append((comp, novo))
+                self._passo("componente {} sera trocado por {} rev {} (--trocar)".format(comp.pn, novo.pn, novo.rev))
+                continue
+            if chave not in self.trocas_da_crf:
                 continue
             vistos.add(chave)
             pn_novo, linha, tipo = self.trocas_da_crf[chave]

@@ -64,6 +64,8 @@ def main(argv=None) -> int:
     p.add_argument("--real", action="store_true",
                    help="SmarTeam REAL sem mudar o MODO do config: com --ensaio so le; sem --ensaio GRAVA (so 3D)")
     p.add_argument("--so-3d", action="store_true", help="so o 3D: o desenho nao e tocado")
+    p.add_argument("--trocar", action="append", default=[], metavar="X=Y",
+                   help="troca o componente X pelo Y na montagem (pode repetir): o replace da description of change")
     p.add_argument("--preparar", action="store_true",
                    help="deixa a montagem aberta no CATIA com PN e componentes trocados, sem salvar nem gravar; "
                         "voce faz SmarTeam > Save As e check-in")
@@ -171,7 +173,14 @@ def _executar(args, config: Config) -> int:
             smarteam = SmarTeamReal(config)   # pedido explicito do usuario (2026-12-01): o MODO do config nao muda
         else:
             smarteam = criar_smarteam(config)
-        resultado = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d).executar(pedido, ensaio=args.ensaio,
+        trocas = {}
+        for texto in args.trocar:
+            if "=" not in texto or not texto.split("=", 1)[0].strip() or not texto.split("=", 1)[1].strip():
+                print("ERRO: --trocar precisa ser PN_ANTIGO=PN_NOVO (ex.: --trocar H0001-23=H0001-25)")
+                return 1
+            antigo, novo = texto.split("=", 1)
+            trocas[antigo.strip()] = novo.strip()
+        resultado = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d, trocas_manuais=trocas).executar(pedido, ensaio=args.ensaio,
                                                                                     preparar=args.preparar)
         for passo in resultado.passos:
             print("  " + passo)

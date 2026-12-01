@@ -300,6 +300,50 @@ class TestePreparar(TesteProductDePontaAPonta):
             self.assertIn(texto, passos)
 
 
+class TesteTrocarManual(unittest.TestCase):
+    """--trocar X=Y: o replace da description of change, sem linha propria do componente na CRF."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.work = self.tmp / "Work"
+        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.store = StoreFalso(self.work)
+        self.st = SmarTeamReal(self.config, consulta=self.store.banco)
+        so_montagem = [ItemCRF(10, "M-1", "A", "M-2", "NC", "MONTAGEM", PedidoMudanca("M-1", "M-2", REIDENTIFICACAO))]
+        self.itens = so_montagem
+
+    def tearDown(self):
+        shutil.rmtree(str(self.tmp), ignore_errors=True)
+
+    def rodar(self, trocas):
+        catia = CatiaFalso()
+        ciclo = Ciclo(self.config, self.st, catia, crf_itens=self.itens, so_3d=True, trocas_manuais=trocas)
+        return ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True), catia
+
+    def test_sem_trocar_nada_e_trocado(self):
+        r, catia = self.rodar({})
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual([c["part_number"] for c in catia.abertos[0].dados["componentes"]], ["P-1", "S-1"])
+
+    def test_trocar_x_por_y(self):
+        r, catia = self.rodar({"p-1": "P-2"})
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual([(c["part_number"], c["posicao"]) for c in catia.abertos[0].dados["componentes"]],
+                         [("P-2", POS), ("S-1", POS)])
+        self.assertTrue(any("(--trocar)" in p for p in r.passos))
+
+    def test_x_que_nao_e_componente_para_e_lista_os_componentes(self):
+        r, _ = self.rodar({"P-9": "P-2"})
+        self.assertFalse(r.sucesso)
+        self.assertIn("P-9 nao e componente direto de M-1", r.erro)
+        self.assertIn("P-1", r.erro)
+
+    def test_y_que_nao_existe_para(self):
+        r, _ = self.rodar({"P-1": "P-77"})
+        self.assertFalse(r.sucesso)
+        self.assertIn("P-77 nao existe", r.erro)
+
+
 class TesteChamarPorNome(unittest.TestCase):
     def test_parametro_desconhecido_nao_chama(self):
         class Objeto(object):

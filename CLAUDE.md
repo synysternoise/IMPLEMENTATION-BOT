@@ -188,6 +188,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   pela integracao (SmarTeam > Save As no CATIA). Nao contornar permissao. Caminho de entrega: `--preparar` (o ciclo
   arruma a montagem no CATIA e mostra o Profile Card; o usuario faz Save As e check-in). Automatizar o Save As da
   integracao fica para depois (API da integracao ou a propria tela).
+  **3o teste real (`--preparar`, 2026-12-01):** PN da montagem trocado no CATIA e Save As feito pelo usuario, mas o
+  componente nao foi trocado: o "replace PN x por y" esta na coluna description of change da CRF (o leitor ainda nao
+  le), nao em linha propria do componente. Paliativo: `--trocar X=Y` (repete). Proximo: ler a description of change.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
