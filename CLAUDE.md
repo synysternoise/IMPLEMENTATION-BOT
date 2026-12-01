@@ -183,6 +183,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Parou no Profile Card: o Data de um NewObject vem sem cabecalho; Data.ValueAsString(campo)=x da erro 08500
   "header does not exist in the record list" com janela por campo. Trocado por ISmObject.Value(Name)=x ("sets or adds
   a value"), parando na primeira falha; o TDM_ID so e pedido depois dos campos. Plano B: `ciclo --real --preparar`.
+  **2o teste real (2026-12-01):** campos entraram por Value; InsertEx recusado pelo SmarTeam: erro 00208 "Unauthorized
+  operation ... 'Add' operation on CATIA Product". O usuario nao tem permissao de Add pela API: documento CATIA so nasce
+  pela integracao (SmarTeam > Save As no CATIA). Nao contornar permissao. Caminho de entrega: `--preparar` (o ciclo
+  arruma a montagem no CATIA e mostra o Profile Card; o usuario faz Save As e check-in). Automatizar o Save As da
+  integracao fica para depois (API da integracao ou a propria tela).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
