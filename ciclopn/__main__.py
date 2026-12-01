@@ -6,9 +6,10 @@
     python -m ciclopn cenario --pn PN1000 [...]     registra arquivos no vault simulado
     python -m ciclopn listar                        mostra o catalogo do vault simulado
     python -m ciclopn zerar --confirmar             apaga o vault simulado
-    python -m ciclopn ciclo <crf> [--linha N] [--ensaio [--real]]
+    python -m ciclopn ciclo <crf> [--linha N] [--ensaio] [--real] [--so-3d]
                                                     Fase 8: ciclo completo (uma linha do CRF);
-                                                    --ensaio --real valida no SmarTeam real, so lendo
+                                                    --ensaio --real valida no SmarTeam real, so lendo;
+                                                    --real sem --ensaio GRAVA no SmarTeam real (so o 3D)
     python -m ciclopn sonda abrir|componentes|vistas <arquivo>
                                                     le um arquivo no CATIA real, sem alterar nada
     python -m ciclopn ordem-crf <crf>               ordem de implementacao: pecas primeiro, montagens depois
@@ -60,7 +61,8 @@ def main(argv=None) -> int:
     p.add_argument("--linha", type=int, help="linha do Excel (tabela Design Impact com varios PNs)")
     p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
     p.add_argument("--real", action="store_true",
-                   help="com --ensaio: valida no SmarTeam REAL (so leitura), sem mudar o MODO do config")
+                   help="SmarTeam REAL sem mudar o MODO do config: com --ensaio so le; sem --ensaio GRAVA (so 3D)")
+    p.add_argument("--so-3d", action="store_true", help="so o 3D: o desenho nao e tocado")
 
     p = sub.add_parser("sonda", help="le um arquivo no CATIA real, sem alterar nada (valida as Fases 4 e 6)")
     p.add_argument("o_que", choices=["abrir", "componentes", "vistas"])
@@ -154,17 +156,20 @@ def _executar(args, config: Config) -> int:
         from .ciclo import Ciclo
         from .crf import ler_crf_e_itens
         from .smarteam import criar_smarteam
-        if args.real and not args.ensaio:
-            print("ERRO: --real so vale com --ensaio (o SmarTeam real ainda nao grava nada)")
-            return 1
+        so_3d = args.so_3d
+        if args.real and not args.ensaio and not so_3d:
+            print("AVISO: no SmarTeam real so o 3D grava por enquanto: rodando com --so-3d")
+            so_3d = True
         pedido, itens = ler_crf_e_itens(args.crf, config, linha=args.linha)
         catia = None if args.ensaio else CatiaCOM(config)   # o ensaio so valida, nao precisa do CATIA
         if args.real:
             from .smarteam_real import SmarTeamReal
-            smarteam = SmarTeamReal(config)   # so leitura: as operacoes que gravam recusam com erro
+            smarteam = SmarTeamReal(config)   # pedido explicito do usuario (2026-12-01): o MODO do config nao muda
         else:
             smarteam = criar_smarteam(config)
-        resultado = Ciclo(config, smarteam, catia, crf_itens=itens).executar(pedido, ensaio=args.ensaio)
+        resultado = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d).executar(pedido, ensaio=args.ensaio)
+        for passo in resultado.passos:
+            print("  " + passo)
         print(resultado.resumo())
         return 0 if resultado.sucesso else 1
 

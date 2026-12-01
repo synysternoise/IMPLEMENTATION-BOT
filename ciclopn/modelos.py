@@ -1,6 +1,6 @@
 """Modelos de dados compartilhados por todas as fases."""
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 # Estados do ciclo de vida (nomes do SmarTeam padrao; confirmar os da empresa na Fase 0).
 NOVO = "Novo"
@@ -30,6 +30,7 @@ class Documento:
     link3d: Optional[int] = None    # desenho: ID do 3D para onde aponta
     atualizado: str = ""
     componentes: List[int] = field(default_factory=list)   # montagem: IDs dos componentes usados
+    trocas: Dict[int, int] = field(default_factory=dict)   # montagem nova: ID antigo -> ID novo do componente
 
     def descricao(self) -> str:
         return "{} rev {} ({}, {}, ID {})".format(self.pn, self.rev, self.tipo, self.estado, self.id)

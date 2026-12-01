@@ -62,9 +62,13 @@ class ResultadoCiclo:
 
 
 class Ciclo:
-    def __init__(self, config: Config, smarteam: SmarTeam, catia: Optional[Catia], crf_itens: Optional[list] = None):
-        """crf_itens: todas as linhas da CRF (crf.ItemCRF), para saber o que mais a CRF muda."""
+    def __init__(self, config: Config, smarteam: SmarTeam, catia: Optional[Catia], crf_itens: Optional[list] = None,
+                 so_3d: bool = False):
+        """crf_itens: todas as linhas da CRF (crf.ItemCRF), para saber o que mais a CRF muda.
+        so_3d: so o 3D (Save As, troca de componentes, check-in); o desenho fica para depois (SmarTeam real,
+        pedido do usuario em 2026-12-01: primeiro o Product de ponta a ponta)."""
         self.config = config
+        self.so_3d = so_3d
         self.st = smarteam
         self.catia = catia
         self.pns_na_crf: Dict[str, int] = {}                      # PN afetado -> linha
@@ -115,20 +119,24 @@ class Ciclo:
         self._passo("3D Liberado encontrado: {}".format(doc3d.descricao()))
 
         doc2d = None
-        try:
-            doc2d = self.st.achar_desenho(doc3d)
-            self._passo("2D Liberado encontrado: {}".format(doc2d.descricao()))
-        except ErroSmarTeam:
-            if self.config.get_bool("CICLO_EXIGE_DESENHO", True):
-                raise
-            self._passo("sem desenho Liberado (CICLO_EXIGE_DESENHO=0, segue sem 2D)")
+        tipos = (TIPO_3D,) if self.so_3d else (TIPO_3D, TIPO_2D)
+        if self.so_3d:
+            self._passo("so o 3D: o desenho nao e tocado nesta execucao")
+        else:
+            try:
+                doc2d = self.st.achar_desenho(doc3d)
+                self._passo("2D Liberado encontrado: {}".format(doc2d.descricao()))
+            except ErroSmarTeam:
+                if self.config.get_bool("CICLO_EXIGE_DESENHO", True):
+                    raise
+                self._passo("sem desenho Liberado (CICLO_EXIGE_DESENHO=0, segue sem 2D)")
 
-        for tipo in (TIPO_3D, TIPO_2D):
+        for tipo in tipos:
             if self.st.revisao_em_andamento(pedido.pn_antigo, tipo):
                 raise ErroCicloPN("{} ({}) ja tem revisao em andamento; termine ou cancele antes".format(
                     pedido.pn_antigo, tipo))
         if pedido.tipo == REIDENTIFICACAO:
-            for tipo in (TIPO_3D, TIPO_2D):
+            for tipo in tipos:
                 if self.st.existe_pn(pedido.pn_novo, tipo):
                     raise ErroCicloPN("PN novo {} ({}) ja existe no SmarTeam".format(pedido.pn_novo, tipo))
 
@@ -203,6 +211,7 @@ class Ciclo:
             self.catia.salvar(documento)
             self._fechar(documento)
             antigos = {a.id for a, _ in plano["trocas"]}
+            novo3d.trocas = {a.id: n.id for a, n in plano["trocas"]}
             componentes_3d = [c for c in novo3d.componentes if c not in antigos] + [n.id for _, n in plano["trocas"]]
 
         # 4. 2D

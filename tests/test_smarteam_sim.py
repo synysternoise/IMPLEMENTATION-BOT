@@ -189,12 +189,12 @@ class TesteRevisao(unittest.TestCase):
 
 
 class TesteFachada(BaseTeste):
-    def test_modo_real_ainda_recusa_gravar_com_mensagem_clara(self):
+    def test_modo_real_ainda_recusa_revisao_com_mensagem_clara(self):
         self.config.definir("MODO", "REAL")
         st = criar_smarteam(self.config)
         self.assertIsInstance(st, SmarTeamReal)
-        with self.assertRaisesRegex(ErroSmarTeam, "ainda nao implementada"):
-            st.save_as(None, "X")
+        with self.assertRaisesRegex(ErroSmarTeam, "ainda nao implementado"):
+            st.new_release(None)
 
     def test_sem_simulador_no_pc_da_empresa_explica_o_que_fazer(self):
         import unittest.mock

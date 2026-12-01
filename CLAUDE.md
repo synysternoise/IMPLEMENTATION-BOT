@@ -167,6 +167,18 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Rodada 2: `estudo-save-as --crf <arquivo>` acha sozinho uma linha ja reidentificada a mao (PN novo existe) e le as
   tabelas de operacao/historico/sequencia; `copiar-pn <PN> [--catia]` faz o Copy File (3D e desenho Liberados) para
   `<raiz>\copia_teste\<data_hora>`, sem gravar no banco, e confere o Part Number no CATIA.
+  **Gravacao no real liberada pelo usuario (2026-12-01): "grava". Primeiro alvo = Product (montagem), so o 3D.**
+  Save As do usuario: menu SmarTeam > Save As dentro do CATIA, com a montagem aberta. Troca = "replace PN x por y"
+  (as outras linhas da CRF). Comando: `python -m ciclopn ciclo <crf> --linha N --real --so-3d` (sem --ensaio GRAVA;
+  o MODO do config nao muda). Implementado em `smarteam_real.py` (bloco "operacoes que gravam"): save_as so copia do
+  vault para o Work (<PN novo>.<ext>) e garante a arvore no Work; o CATIA troca PN e componentes; check_in faz
+  NewObject + Profile Card (campos_do_novo) + TDM_ID pela sequencia da classe (TDM_SEQUENCE_USAGE -> Sequences.
+  ItemById) + InsertEx + vinculos DOCUMEN_TREE copiados da afetada (LinkToChild) + SmUtil.SmSessionUtil.CheckIn
+  (achado no script da empresa PLMDB_CadBomExport.ebs). Metodo COM so e chamado se os parametros (lidos da
+  informacao de tipo) tiverem valor conhecido pelo nome; senao para com a assinatura no log. Falha antes do
+  check-in apaga o documento criado (Delete). A confirmar no primeiro teste real: assinaturas de LinkToChild e
+  CheckIn, revisao que o check-in da (esperado NC.00), se o CATIA abre a montagem copiada com os filhos do Work, e se
+  o arquivo copiado leva a identidade do original (integracao CATIA-SmarTeam). Revisao (New Release) e 2D: ainda nao.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

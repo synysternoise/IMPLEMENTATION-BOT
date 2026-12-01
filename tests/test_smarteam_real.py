@@ -126,12 +126,15 @@ class TesteSmarTeamReal(unittest.TestCase):
         st.revisao_em_andamento("P-1", TIPO_2D)
         self.assertEqual(sum("CN_PART_NUMBER = 'P-1'" in s for s in banco.sql), 1)
 
-    def test_operacoes_que_gravam_recusam(self):
+    def test_o_que_ainda_nao_grava_recusa(self):
         st, _ = real()
         d = Documento(1, "P-1", "B", TIPO_3D, LIBERADO, "x")
-        for chamada in (lambda: st.caminho(d), lambda: st.save_as(d, "P-2"), lambda: st.new_release(d),
-                        lambda: st.check_in(d), lambda: st.descartar(d)):
-            with self.assertRaisesRegex(ErroSmarTeam, "ainda nao implementada"):
+        d2 = Documento(20, "P-1", "B", TIPO_2D, LIBERADO, "x.CATDrawing")
+        for chamada, texto in ((lambda: st.new_release(d), "nao implementado"),
+                               (lambda: st.save_as(d2, "P-2"), "so o 3D"),
+                               (lambda: st.check_in(d), "criado por este ciclo"),
+                               (lambda: st.descartar(d), "nao foi criado")):
+            with self.assertRaisesRegex(ErroSmarTeam, texto):
                 chamada()
 
     def test_ciclo_em_ensaio_com_o_smarteam_real(self):

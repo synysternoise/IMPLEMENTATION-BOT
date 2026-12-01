@@ -1,0 +1,307 @@
+"""SmarTeam real gravando (reidentificacao do 3D, Product de ponta a ponta) com um SmarTeam falso em memoria
+e o CATIA falso. PNs e IDs ficticios."""
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from ciclopn.catia import falso
+from ciclopn.catia.falso import CatiaFalso
+from ciclopn.ciclo import Ciclo
+from ciclopn.config import Config
+from ciclopn.crf import ItemCRF
+from ciclopn.erros import ErroSmarTeam
+from ciclopn.modelos import REIDENTIFICACAO, PedidoMudanca
+from ciclopn.smarteam_real import SmarTeamReal, chamar_por_nome
+
+POS = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 20.0, 30.0]
+
+
+def documento(classe, oid, tdm, pn, rev, state, ext, **extra):
+    d = {"CLASS_ID": str(classe), "OBJECT_ID": str(oid), "TDM_ID": tdm, "CN_PART_NUMBER": pn, "REVISION": rev,
+         "STATE": str(state), "PHASE": "8", "FILE_NAME": "{}_{}_{}{}".format(pn, oid, classe, ext)}
+    d.update({k: str(v) for k, v in extra.items()})
+    return d
+
+
+class BancoFalso(object):
+    """Banco em memoria que entende os SELECTs simples do SmarTeamReal (WHERE col = x / IN (...), com AND)."""
+
+    def __init__(self, store):
+        self.store = store
+        self.tabelas = {
+            "TN_DOCUMENTATION": [
+                documento(687, 10, "SJ_CATPRT-000000010", "P-1", "A", 3, ".CATPart"),
+                documento(687, 11, "SJ_CATPRT-000000011", "P-2", "NC.00", 1, ".CATPart"),
+                documento(791, 12, "SJ_STDCATPART-000000012", "S-1", "NC", 3, ".CATPart"),
+                documento(688, 30, "SJ_CATPRD-000000030", "M-1", "A", 3, ".CATProduct", TDM_DESCRIPTION="SUPORTE",
+                          CN_DRAWING_CODE1="IN", CN_PROJECT_CODE="X12", CN_PREPARED_BY1="FULANO",
+                          APPROVAL_DATE="7/10/2023", CN_ECCN1="6"),
+            ],
+            "TN_CATIA_PRODUCT": [{"OBJECT_ID": "30", "CLASS_ID": "688", "CN_BOM_PART_NUMBER": "M-1",
+                                  "CN_MASS1": "5"}],
+            "DOCUMEN_TREE": [
+                {"OBJECT_ID": "501", "CLASS_ID": "8", "PAR_OBJECT_ID": "30", "CLASS_ID1": "688",
+                 "SON_OBJECT_ID": "10", "CLASS_ID2": "687", "CN_QUANTITY": "2", "CN_PL_SEQUENCE": "1"},
+                {"OBJECT_ID": "502", "CLASS_ID": "8", "PAR_OBJECT_ID": "30", "CLASS_ID1": "688",
+                 "SON_OBJECT_ID": "12", "CLASS_ID2": "791", "CN_QUANTITY": "4", "CN_PL_SEQUENCE": "2"},
+            ],
+            "TDM_SEQUENCE_USAGE": [{"TDM_REF_CLASS_ID": "688", "TDM_FIELD_NAME": "TDM_ID", "TDM_MASK_ID": "46"}],
+        }
+        self.sql = []
+
+    def _linhas(self, sql):
+        m = re.match(r"SELECT (.*?) FROM (\w+)(?: WHERE (.*))?$", sql)
+        assert m, sql
+        tabela = self.tabelas[m.group(2)]
+        linhas = list(tabela)
+        for cond in (m.group(3) or "").split(" AND ") if m.group(3) else []:
+            c = re.match(r"(?:UPPER\()?(\w+)\)? (=|IN) (.*)$", cond.strip())
+            coluna, op, valor = c.groups()
+            if op == "=":
+                valores = {valor.strip().strip("'")}
+            else:
+                valores = {v.strip().strip("'") for v in valor.strip("()").split(",")}
+            linhas = [l for l in linhas if l.get(coluna, "") in valores]
+        return m.group(1), linhas
+
+    def select(self, sql, colunas):
+        self.sql.append(sql)
+        _, linhas = self._linhas(sql)
+        return [{c: l.get(c, "") for c in colunas} for l in linhas]
+
+    def select_tudo(self, sql):
+        self.sql.append(sql)
+        _, linhas = self._linhas(sql)
+        return [dict(l) for l in linhas]
+
+    def doc(self, oid):
+        return next((d for d in self.tabelas["TN_DOCUMENTATION"] if d["OBJECT_ID"] == str(oid)), None)
+
+
+class Generico(object):
+    pass
+
+
+class VinculoFalso(object):
+    def __init__(self, linha):
+        self.linha = linha
+        self.Data = Generico()
+        self.Data.ValueAsString_put = lambda campo, valor: self.linha.__setitem__(campo, valor)
+        self.atualizado = False
+
+    def Update(self):
+        self.atualizado = True
+
+
+class ObjetoFalso(object):
+    ASSINATURAS = {"LinkToChild": ["ChildObject"]}
+
+    def __init__(self, store, classe, oid):
+        self.store, self.classe, self.oid = store, classe, oid
+
+    def CopyFileFromVault(self, nome, pasta):
+        self.store.copias.append(nome)
+        falso._gravar(Path(pasta) / nome, self.store.vault[self.oid])
+        return True
+
+    def LinkToChild(self, filho):
+        linha = {"OBJECT_ID": str(600 + len(self.store.banco.tabelas["DOCUMEN_TREE"])), "CLASS_ID": "8",
+                 "PAR_OBJECT_ID": str(self.oid), "CLASS_ID1": str(self.classe), "SON_OBJECT_ID": str(filho.oid),
+                 "CLASS_ID2": str(filho.classe)}
+        self.store.banco.tabelas["DOCUMEN_TREE"].append(linha)
+        return VinculoFalso(linha)
+
+    def Delete(self):
+        self.store.apagados.append(self.oid)
+        tabela = self.store.banco.tabelas["TN_DOCUMENTATION"]
+        tabela[:] = [d for d in tabela if d["OBJECT_ID"] != str(self.oid)]
+        arvore = self.store.banco.tabelas["DOCUMEN_TREE"]
+        arvore[:] = [l for l in arvore if l["PAR_OBJECT_ID"] != str(self.oid)]
+
+
+class NovoFalso(object):
+    def __init__(self, store, classe):
+        self.store, self.classe, self.campos = store, classe, {}
+        self.Data = Generico()
+        self.Data.ValueAsString_put = self._definir
+
+    def _definir(self, campo, valor):
+        if campo in self.store.campos_recusados:
+            raise ValueError("ORA-00904")
+        self.campos[campo] = valor
+
+    def InsertEx(self, comportamento):
+        d = dict(self.campos)
+        d.update({"OBJECT_ID": "900", "CLASS_ID": str(self.classe), "STATE": "0", "REVISION": ""})
+        self.store.banco.tabelas["TN_DOCUMENTATION"].append(d)
+        self.store.inseridos.append(dict(d))
+
+
+class UtilFalso(object):
+    ASSINATURAS = {"CheckIn": ["SmObject", "TaskRecord", "InvokeScripts"]}
+
+    def __init__(self, store):
+        self.store = store
+
+    def CheckIn(self, objeto, tarefa, scripts):
+        if self.store.falhar_check_in:
+            raise RuntimeError("check-in recusado")
+        d = self.store.banco.doc(objeto.oid)
+        d.update({"STATE": "1", "REVISION": "NC.00",
+                  "FILE_NAME": "{}_{}_{}.CATProduct".format(d["CN_PART_NUMBER"], objeto.oid, objeto.classe)})
+        self.store.check_ins.append((objeto.oid, scripts))
+        return objeto
+
+
+class StoreFalso(object):
+    def __init__(self, pasta_work):
+        self.banco = BancoFalso(self)
+        self.copias, self.apagados, self.inseridos, self.check_ins = [], [], [], []
+        self.campos_recusados, self.falhar_check_in = set(), False
+        w = str(pasta_work)
+        self.vault = {
+            10: {"tipo": "part", "part_number": "P-1"},
+            11: {"tipo": "part", "part_number": "P-2"},
+            12: {"tipo": "part", "part_number": "S-1"},
+            30: {"tipo": "product", "part_number": "M-1", "componentes": [
+                {"instancia": "P-1.1", "arquivo": w + "\\P-1.CATPart", "part_number": "P-1", "posicao": POS},
+                {"instancia": "S-1.1", "arquivo": w + "\\S-1.CATPart", "part_number": "S-1", "posicao": POS}]},
+        }
+        self.Sequences = Generico()
+        self.Sequences.ItemById = lambda mascara: self._sequencia(mascara)
+        self.DefaultBehavior = Generico()
+        self.DefaultBehavior.Clone = lambda: "comportamento"
+        self.Session = Generico()
+        self.Session.GetService = lambda nome: UtilFalso(self) if nome == "SmUtil.SmSessionUtil" else None
+        self.proximo_tdm = "SJ_CATPRD-000000999"
+
+    def _sequencia(self, mascara):
+        s = Generico()
+        s.IncrementGlobal = lambda: self.proximo_tdm
+        self.mascara = mascara
+        return s
+
+    def RetrieveObject(self, classe, oid):
+        return ObjetoFalso(self, int(classe), int(oid))
+
+    def NewObject(self, classe):
+        return NovoFalso(self, classe)
+
+
+def itens_da_crf():
+    return [ItemCRF(9, "P-1", "A", "P-2", "NC", "PECA", PedidoMudanca("P-1", "P-2", REIDENTIFICACAO)),
+            ItemCRF(10, "M-1", "A", "M-2", "NC", "MONTAGEM", PedidoMudanca("M-1", "M-2", REIDENTIFICACAO))]
+
+
+class TesteProductDePontaAPonta(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.work = self.tmp / "Work"
+        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.store = StoreFalso(self.work)
+        self.st = SmarTeamReal(self.config, consulta=self.store.banco)
+
+    def tearDown(self):
+        shutil.rmtree(str(self.tmp), ignore_errors=True)
+
+    def rodar(self, catia=None):
+        ciclo = Ciclo(self.config, self.st, catia or CatiaFalso(), crf_itens=itens_da_crf(), so_3d=True)
+        return ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO))
+
+    def test_reidentifica_a_montagem_troca_o_componente_e_faz_check_in(self):
+        r = self.rodar()
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertIsNone(r.novo2d)
+        self.assertEqual((r.novo3d.pn, r.novo3d.rev, r.novo3d.id), ("M-2", "NC.00", 900))
+        # arquivo novo no Work: PN trocado e o componente P-1 trocado por P-2 na mesma posicao
+        dados = falso.ler(self.work / "M-2.CATProduct")
+        self.assertEqual(dados["part_number"], "M-2")
+        self.assertEqual([(c["part_number"], c["posicao"]) for c in dados["componentes"]],
+                         [("P-2", POS), ("S-1", POS)])
+        self.assertTrue((self.work / "P-1.CATPart").exists() and (self.work / "S-1.CATPart").exists())
+        # Profile Card: codigos do afetado, PN novo, ECCN EAR99, aprovacao vazia, ID da sequencia da classe
+        novo = self.store.inseridos[0]
+        self.assertEqual(self.store.mascara, 46)
+        self.assertEqual((novo["CN_PART_NUMBER"], novo["CN_BOM_PART_NUMBER"], novo["TDM_ID"]),
+                         ("M-2", "M-2", "SJ_CATPRD-000000999"))
+        self.assertEqual((novo["CN_DRAWING_CODE1"], novo["CN_PROJECT_CODE"], novo["TDM_DESCRIPTION"]),
+                         ("IN", "X12", "SUPORTE"))
+        self.assertEqual((novo["CN_ECCN1"], novo["CN_ECCN2"]), ("9", "6"))
+        for campo in ("CN_PREPARED_BY1", "APPROVAL_DATE", "CN_MASS1"):
+            self.assertNotIn(campo, novo)
+        self.assertEqual((novo["FILE_NAME"], novo["DIRECTORY"]), ("M-2.CATProduct", str(self.work)))
+        # vinculos: P-2 no lugar de P-1, S-1 mantida, quantidade e sequencia copiadas
+        filhos = [(l["SON_OBJECT_ID"], l.get("CN_QUANTITY"), l.get("CN_PL_SEQUENCE"))
+                  for l in self.store.banco.tabelas["DOCUMEN_TREE"] if l["PAR_OBJECT_ID"] == "900"]
+        self.assertEqual(filhos, [("11", "2", "1"), ("12", "4", "2")])
+        self.assertEqual(self.store.check_ins, [(900, False)])
+        # o afetado continua intocado
+        self.assertEqual(self.store.banco.doc(30)["STATE"], "3")
+
+    def test_falha_no_check_in_apaga_o_documento_criado_e_o_arquivo(self):
+        self.store.falhar_check_in = True
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertIn("check-in recusado", r.erro)
+        self.assertEqual(self.store.apagados, [900])
+        self.assertIsNone(self.store.banco.doc(900))
+        self.assertFalse((self.work / "M-2.CATProduct").exists())
+        self.assertEqual(r.acoes_manuais, [])
+
+    def test_tdm_id_fora_do_formato_para_antes_de_gravar(self):
+        self.store.proximo_tdm = "OUTRO-1"
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertIn("fora do formato", r.erro)
+        self.assertEqual(self.store.inseridos, [])
+
+    def test_campo_obrigatorio_recusado_para_antes_de_gravar(self):
+        self.store.campos_recusados = {"CN_PART_NUMBER"}
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertEqual(self.store.inseridos, [])
+
+    def test_nao_sobrescreve_arquivo_do_usuario_no_work(self):
+        self.work.mkdir(parents=True)
+        (self.work / "M-2.CATProduct").write_text("meu", encoding="utf-8")
+        r = self.rodar()
+        self.assertFalse(r.sucesso)
+        self.assertIn("ja existe no Work", r.erro)
+        self.assertEqual((self.work / "M-2.CATProduct").read_text(encoding="utf-8"), "meu")
+
+    def test_arquivo_ja_no_work_nao_e_copiado_de_novo(self):
+        self.work.mkdir(parents=True)
+        falso._gravar(self.work / "S-1.CATPart", {"tipo": "part", "part_number": "S-1"})
+        r = self.rodar()
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertNotIn("S-1.CATPart", self.store.copias)
+
+
+class TesteChamarPorNome(unittest.TestCase):
+    def test_parametro_desconhecido_nao_chama(self):
+        class Objeto(object):
+            ASSINATURAS = {"LinkToChild": ["ChildObject", "LinkData"]}
+            chamado = False
+
+            def LinkToChild(self, *a):
+                Objeto.chamado = True
+
+        with self.assertRaisesRegex(ErroSmarTeam, r"LinkToChild\(ChildObject, LinkData\)"):
+            chamar_por_nome(Objeto(), ("LinkToChild", "NewLinkToChild"), [("child", 1)])
+        self.assertFalse(Objeto.chamado)
+
+    def test_preenche_pelo_nome(self):
+        class Util(object):
+            ASSINATURAS = {"CheckIn": ["SmObject", "TaskRecord", "InvokeScripts"]}
+
+            def CheckIn(self, *a):
+                return a
+
+        retorno = chamar_por_nome(Util(), ("CheckIn",), [("task", None), ("script", False), ("obj", "O")])
+        self.assertEqual(retorno, ("O", None, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

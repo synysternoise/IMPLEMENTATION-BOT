@@ -2,21 +2,28 @@
 
 Leituras implementadas so com SELECT direto no banco (Fase 0, 2026-11-29): pesquisar, achar_desenho,
 revisao_em_andamento, existe_pn e onde_usado. E o que o ciclo usa no modo ensaio (--ensaio), que so
-valida e nao altera nada. As operacoes que gravam (caminho/Copy File, Save As, New Release, check-in,
-descartar) ainda NAO existem: recusam com erro.
+valida e nao altera nada. Gravacao (2026-12-01): reidentificacao do 3D (Save As, vinculos dos componentes,
+check-in), explicada no bloco "operacoes que gravam". Revisao (New Release) e desenho ainda recusam com erro.
 
 Por que SQL e nao a API de objetos: no SmarTeam da empresa ler campos de um objeto (AddAllAttributes,
 RetrieveAttributes, GetSmLookUp, StatesForClass) abre janelas de erro em serie (ORA-00904 "VALUE_ORDER").
 O SELECT em modo direto (RunQueryMode=1) devolve erro como excecao, sem janela.
 """
+import logging
+import os
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import smarteam_regras as regras
 from .config import Config
 from .erros import ErroSmarTeam
-from .modelos import LIBERADO, TIPO_2D, TIPO_3D, Documento
+from .modelos import CHECKED_IN, NOVO, TIPO_2D, TIPO_3D, Documento
+from .profile_card import campos_do_novo
 from .smarteam import SmarTeam
+
+log = logging.getLogger("ciclopn.smarteam_real")
 
 # Nomes de automacao do SmarTeam. O primeiro e o da empresa (Fase 0); pode ser trocado com SMARTEAM_PROGID.
 PROGIDS_CANDIDATOS = ("SmarTeam.Application", "SmApplic.SmApplication")
@@ -28,6 +35,10 @@ COLUNAS_DOCUMENTO = ("CLASS_ID", "OBJECT_ID", "TDM_ID", "CN_PART_NUMBER", "REVIS
                      "FILE_NAME")
 RUN_QUERY_DIRETO = 1                       # RunQueryModeEnum.rqmDirect
 MAX_ITENS_IN = 500                         # Oracle aceita ate 1000 itens num IN
+CLASSE_ARVORE = 8                          # Documents Tree (vinculo montagem -> componente)
+TABELAS_DAS_CLASSES = {687: "TN_CATIA_PART", 688: "TN_CATIA_PRODUCT", 684: "TN_CATIA_DRAWING"}
+EXTENSOES_CATIA = (".catpart", ".catproduct", ".cgr", ".model")
+CAMPOS_OBRIGATORIOS = ("CN_PART_NUMBER", "TDM_ID", "FILE_NAME", "DIRECTORY")
 
 
 def conectar_smarteam(config: Config) -> Tuple[object, str, List[str]]:
@@ -98,12 +109,32 @@ class ConsultaSQL(object):
         except Exception as e:
             raise ErroSmarTeam("consulta ao SmarTeam falhou [{}]: {}".format(sql, e))
 
+    def select_tudo(self, sql: str) -> List[Dict[str, str]]:
+        """SELECT * : as colunas vem do cabecalho do resultado (HeaderCount/HeaderName)."""
+        try:
+            consulta = self.store.NewSimpleQuery()
+            consulta.SelectStatement = sql
+            try:
+                consulta.RunQueryMode = RUN_QUERY_DIRETO
+            except Exception:
+                pass
+            consulta.Run()
+            registros = consulta.QueryResult
+            colunas = [str(registros.HeaderName(i)) for i in range(int(registros.HeaderCount))]
+            return [{c: registros.ValueAsString(c, i) for c in colunas} for i in range(int(registros.RecordCount))]
+        except Exception as e:
+            raise ErroSmarTeam("consulta ao SmarTeam falhou [{}]: {}".format(sql, e))
+
 
 class SmarTeamReal(SmarTeam):
     def __init__(self, config: Config, consulta: Optional[ConsultaSQL] = None):
         self.config = config
         self._consulta = consulta
         self._cache: Dict[str, List[regras.LinhaDocumento]] = {}
+        self._classes: Dict[int, int] = {}          # OBJECT_ID -> CLASS_ID (RetrieveObject pede os dois)
+        self._novos: Dict[int, dict] = {}           # documentos criados por este ciclo (ID provisorio -> dados)
+        self._provisorio = 0
+        self._temporaria: Optional[Path] = None
         self.state_liberado = config.get("SMARTEAM_STATE_LIBERADO", regras.STATE_LIBERADO_PADRAO)
 
     # ------------------------------------------------------------ leitura (SQL)
@@ -136,6 +167,7 @@ class SmarTeamReal(SmarTeam):
             self._cache.update(achados)
 
     def _documento(self, linha: regras.LinhaDocumento) -> Documento:
+        self._classes[linha.id] = linha.classe
         return Documento(id=linha.id, pn=linha.pn, rev=linha.rev, tipo=linha.tipo or "",
                          estado=regras.estado(linha, self.state_liberado), arquivo=linha.arquivo)
 
@@ -244,26 +276,405 @@ class SmarTeamReal(SmarTeam):
                 saida.append("    {} rev {} (ID {})".format(m.pn, m.rev, m.id))
         return saida
 
-    # ------------------------------------------------------------ operacoes que gravam (ainda nao)
+    # ------------------------------------------------------------ operacoes que gravam (3D, reidentificacao)
+    #
+    # Pedido do usuario (2026-12-01): o Product de ponta a ponta no real, gravando. O Save As dele e feito pelo
+    # menu SmarTeam dentro do CATIA, com a montagem aberta. Aqui o mesmo resultado (visto no estudo do par feito
+    # a mao) e montado pela API que o proprio SmarTeam usa nos scripts dele (PLMDB_CadBomExport.ebs):
+    #   1. save_as: so disco. Copia o arquivo Liberado do vault para o Work como <PN novo>.<ext> e garante a
+    #      arvore (componentes) no Work, para o CATIA abrir a montagem. Nada vai para o banco ainda.
+    #   2. o ciclo troca o Part Number e os componentes no CATIA (posicao garantida) e salva.
+    #   3. check_in: NewObject da mesma classe, Profile Card (profile_card.campos_do_novo), TDM_ID da sequencia
+    #      da classe, InsertEx (estado New), vinculos da DOCUMEN_TREE copiados da montagem afetada (componente
+    #      trocado aponta para o novo) e check-in pelo SmUtil.SmSessionUtil (New -> Checked In).
+    # Metodo COM de assinatura nao confirmada (vinculo, check-in) so e chamado se todos os parametros tiverem
+    # valor conhecido pelo nome (informacao de tipo); senao para com a assinatura no log, sem chutar.
+    # Falha depois do InsertEx e antes do check-in: o documento criado e apagado (Delete).
 
-    def _sem_real(self, operacao: str):
-        raise ErroSmarTeam("{}: operacao que grava no SmarTeam ainda nao implementada no MODO=REAL "
-                           "(so o ensaio roda)".format(operacao))
+    @property
+    def store(self):
+        return self.sql.store
+
+    def _passo(self, texto: str) -> None:
+        log.info("SMARTEAM REAL | %s", texto)
+
+    def pasta_work(self) -> Path:
+        configurada = self.config.get("SMARTEAM_WORK", "")
+        if configurada:
+            return Path(configurada)
+        return Path(os.environ.get("USERPROFILE", "C:\\")) / "SmarTeam" / "Work"
+
+    def _pasta_temporaria(self) -> Path:
+        if self._temporaria is None:
+            self._temporaria = Path(str(self.config.raiz)) / "trabalho" / datetime.now().strftime("%Y%m%d_%H%M%S")
+            self._temporaria.mkdir(parents=True, exist_ok=True)
+        return self._temporaria
+
+    def _classe(self, oid: int) -> int:
+        if oid in self._classes:
+            return self._classes[oid]
+        linhas = self.sql.select("SELECT CLASS_ID FROM {} WHERE OBJECT_ID = {}".format(TABELA_DOCUMENTOS, int(oid)),
+                                 ("CLASS_ID",))
+        if not linhas or _inteiro(linhas[0].get("CLASS_ID")) is None:
+            raise ErroSmarTeam("documento {} nao existe no SmarTeam".format(oid))
+        self._classes[oid] = _inteiro(linhas[0]["CLASS_ID"])
+        return self._classes[oid]
+
+    def _copiar_do_vault(self, classe: int, oid: int, nome: str) -> Path:
+        """Copy File (CopyFileFromVault) para a pasta temporaria do ciclo. Devolve o arquivo copiado."""
+        pasta = self._pasta_temporaria() / str(oid)
+        pasta.mkdir(parents=True, exist_ok=True)
+        self._passo("etapa: RetrieveObject({}, {}) e CopyFileFromVault({})".format(classe, oid, nome))
+        try:
+            self.store.RetrieveObject(classe, oid).CopyFileFromVault(nome, str(pasta))
+        except Exception as e:
+            raise ErroSmarTeam("Copy File de {} (ID {}) falhou: {}".format(nome, oid, e))
+        arquivo = pasta / nome
+        if not arquivo.is_file() or arquivo.stat().st_size == 0:
+            raise ErroSmarTeam("Copy File de {} (ID {}) nao gerou o arquivo {}".format(nome, oid, arquivo))
+        return arquivo
+
+    def _no_work(self, classe: int, oid: int, nome: str) -> Path:
+        """Garante <Work>/<nome>. Arquivo que ja esta no Work fica como esta (e o que o usuario usa)."""
+        destino = self.pasta_work() / nome
+        if destino.exists():
+            return destino
+        self.pasta_work().mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(self._copiar_do_vault(classe, oid, nome)), str(destino))
+        self._passo("copiado do vault para o Work: {}".format(destino))
+        return destino
+
+    def _garantir_arvore(self, oid: int) -> int:
+        """Componentes (todos os niveis) da montagem no Work, como <PN>.<ext>, para o CATIA abrir a montagem."""
+        limite = int(self.config.get("SMARTEAM_MAX_ARQUIVOS_ARVORE", "3000"))
+        vistos, fila, copiados = {oid}, [oid], 0
+        while fila:
+            pais, fila = fila[:MAX_ITENS_IN], fila[MAX_ITENS_IN:]
+            filhos = set()
+            for r in self.sql.select("SELECT SON_OBJECT_ID FROM {} WHERE PAR_OBJECT_ID IN ({})".format(
+                    TABELA_ARVORE, ", ".join(str(int(p)) for p in pais)), ("SON_OBJECT_ID",)):
+                f = _inteiro(r.get("SON_OBJECT_ID"))
+                if f is not None and f not in vistos:
+                    filhos.add(f)
+            if len(vistos) + len(filhos) > limite:
+                raise ErroSmarTeam("arvore com mais de {} documentos (SMARTEAM_MAX_ARQUIVOS_ARVORE)".format(limite))
+            vistos |= filhos
+            for lote in _lotes(sorted(filhos)):
+                for r in self.sql.select("SELECT {} FROM {} WHERE OBJECT_ID IN ({})".format(
+                        ", ".join(COLUNAS_DOCUMENTO), TABELA_DOCUMENTOS, ", ".join(str(i) for i in lote)),
+                        COLUNAS_DOCUMENTO):
+                    linha = regras.LinhaDocumento.de_registro(r)
+                    self._classes[linha.id] = linha.classe
+                    extensao = Path(linha.arquivo).suffix
+                    if extensao.lower() not in EXTENSOES_CATIA or not linha.pn.strip():
+                        continue
+                    if not (self.pasta_work() / (linha.pn.strip() + extensao)).exists():
+                        self._no_work(linha.classe, linha.id, linha.pn.strip() + extensao)
+                        copiados += 1
+                    if extensao.lower() == ".catproduct":
+                        fila.append(linha.id)
+        return copiados
 
     def caminho(self, doc) -> Path:
-        self._sem_real("caminho (Copy File)")
+        novo = self._novos.get(doc.id)
+        if novo is not None:
+            return novo["arquivo"]
+        extensao = Path(doc.arquivo).suffix
+        if not extensao:
+            raise ErroSmarTeam("documento {} sem extensao no FILE_NAME ({})".format(doc.id, doc.arquivo))
+        arquivo = self._no_work(self._classe(doc.id), doc.id, doc.pn.strip() + extensao)
+        if extensao.lower() == ".catproduct":
+            self._garantir_arvore(doc.id)
+        return arquivo
 
     def save_as(self, doc, novo_pn):
-        self._sem_real("save_as")
+        if doc.tipo != TIPO_3D:
+            raise ErroSmarTeam("save_as no SmarTeam real: so o 3D por enquanto (rode o ciclo com --so-3d)")
+        if not novo_pn.strip():
+            raise ErroSmarTeam("save_as: PN novo vazio")
+        classe = self._classe(doc.id)
+        extensao = Path(doc.arquivo).suffix
+        nome = novo_pn.strip() + extensao
+        destino = self.pasta_work() / nome
+        if destino.exists():
+            raise ErroSmarTeam("{} ja existe no Work: apague ou renomeie esse arquivo antes (o ciclo nao "
+                               "sobrescreve arquivo seu)".format(destino))
+        origem = self._copiar_do_vault(classe, doc.id, doc.pn.strip() + extensao)
+        self.pasta_work().mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(origem), str(destino))
+        self._passo("save_as (disco): {} rev {} -> {}".format(doc.pn, doc.rev, destino))
+        if extensao.lower() == ".catproduct":
+            self._passo("componentes copiados para o Work: {}".format(self._garantir_arvore(doc.id)))
+        arvore = self.sql.select_tudo("SELECT * FROM {} WHERE PAR_OBJECT_ID = {}".format(TABELA_ARVORE, int(doc.id)))
+        self._provisorio -= 1
+        novo = Documento(id=self._provisorio, pn=novo_pn.strip(), rev="(novo)", tipo=doc.tipo, estado=NOVO,
+                         arquivo=nome, componentes=[c.id for c in self.componentes(doc)])
+        self._novos[novo.id] = {"afetado": doc, "classe": classe, "arquivo": destino, "arvore": arvore,
+                                "oid": None, "check_in": False}
+        return novo
 
     def new_release(self, doc):
-        self._sem_real("new_release")
+        raise ErroSmarTeam("new_release (revisao) ainda nao implementado no SmarTeam real: so reidentificacao")
 
     def check_in(self, doc, link3d: Optional[int] = None, componentes=None):
-        self._sem_real("check_in")
+        novo = self._novos.get(doc.id)
+        if novo is None:
+            raise ErroSmarTeam("check_in no SmarTeam real: so de documento criado por este ciclo")
+        if link3d is not None:
+            raise ErroSmarTeam("check_in de desenho ainda nao implementado no SmarTeam real (use --so-3d)")
+        afetado: Documento = novo["afetado"]
+        classe = novo["classe"]
+        campos = self._campos_do_afetado(afetado.id, classe)
+        gravar, apagar = campos_do_novo(campos, doc.pn, self.config)
+        work = str(novo["arquivo"].parent)
+        gravar.update({"FILE_NAME": novo["arquivo"].name, "DIRECTORY": work,
+                       "CAD_REF_FILE_NAME": novo["arquivo"].name, "CAD_REF_DIRECTORY": work})
+        gravar["TDM_ID"] = self._proximo_tdm_id(classe, campos.get("TDM_ID", ""))
+        self._passo("Profile Card do novo: {} campo(s); aprovacao apagada: {}".format(
+            len(gravar), ", ".join(apagar) or "nada"))
+
+        self._passo("etapa: NewObject({})".format(classe))
+        try:
+            objeto = self.store.NewObject(classe)
+            dados = objeto.Data
+        except Exception as e:
+            raise ErroSmarTeam("NewObject({}) falhou: {}".format(classe, e))
+        recusados = []
+        for campo, valor in sorted(gravar.items()):
+            try:
+                definir_propriedade(dados, "ValueAsString", campo, valor)
+            except Exception as e:
+                if campo in CAMPOS_OBRIGATORIOS:
+                    raise ErroSmarTeam("nao consegui preencher {} no documento novo: {}".format(campo, e))
+                recusados.append("{} ({})".format(campo, e))
+        if recusados:
+            self._passo("AVISO: campos nao preenchidos: {}".format("; ".join(recusados)))
+
+        self._passo("etapa: InsertEx (documento novo {}, TDM_ID {})".format(doc.pn, gravar["TDM_ID"]))
+        try:
+            comportamento = self.store.DefaultBehavior.Clone()
+            objeto.InsertEx(comportamento)
+        except Exception as e:
+            raise ErroSmarTeam("InsertEx do documento novo falhou: {}".format(e))
+        registro = self._registro_por_tdm_id(gravar["TDM_ID"])
+        if registro is None:
+            raise ErroSmarTeam("InsertEx nao gravou o documento {} (TDM_ID {} nao achado)".format(
+                doc.pn, gravar["TDM_ID"]))
+        oid = _inteiro(registro.get("OBJECT_ID"))
+        novo["oid"] = oid
+        self._classes[oid] = classe
+        self._passo("documento novo gravado: ID {}, STATE {}, revisao {}".format(
+            oid, registro.get("STATE"), registro.get("REVISION") or "(vazia)"))
+        try:
+            self._ligar_componentes(self.store.RetrieveObject(classe, oid), oid, novo["arvore"], doc.trocas)
+            final = self._fazer_check_in(classe, oid)
+        except Exception:
+            self._apagar_criado(novo)
+            raise
+        novo["check_in"] = True
+        estado = (final.get("STATE") or "").strip()
+        if estado != self.config.get("SMARTEAM_STATE_CHECKED_IN", regras.STATE_CHECKED_IN_PADRAO):
+            raise ErroSmarTeam("check-in de {} terminou com STATE {} (esperado Checked In)".format(doc.pn, estado))
+        self._passo("check-in OK: {} rev {} (ID {}, arquivo no vault {})".format(
+            doc.pn, final.get("REVISION"), oid, final.get("FILE_NAME")))
+        return Documento(id=oid, pn=doc.pn, rev=final.get("REVISION") or "", tipo=doc.tipo, estado=CHECKED_IN,
+                         arquivo=final.get("FILE_NAME") or doc.arquivo, componentes=list(componentes or []))
 
     def descartar(self, doc):
-        self._sem_real("descartar")
+        novo = self._novos.get(doc.id)
+        if novo is None:
+            raise ErroSmarTeam("descartar: {} nao foi criado por este ciclo".format(doc.descricao()))
+        if novo["check_in"]:
+            raise ErroSmarTeam("{} ja teve check-in (ID {}): apagar so a mao".format(doc.pn, novo["oid"]))
+        self._apagar_criado(novo)
+        arquivo = novo["arquivo"]
+        if arquivo.exists():
+            arquivo.unlink()
+            self._passo("rollback: apagado {}".format(arquivo))
+
+    # ------------------------------------------------------------ apoio da gravacao
+
+    def _campos_do_afetado(self, oid: int, classe: int) -> Dict[str, str]:
+        campos: Dict[str, str] = {}
+        tabelas = [TABELA_DOCUMENTOS]
+        subclasse = self.config.get("SMARTEAM_TABELA_{}".format(classe), TABELAS_DAS_CLASSES.get(classe, ""))
+        if subclasse:
+            tabelas.append(subclasse)
+        for tabela in tabelas:
+            linhas = self.sql.select_tudo("SELECT * FROM {} WHERE OBJECT_ID = {}".format(tabela, int(oid)))
+            if not linhas:
+                raise ErroSmarTeam("documento afetado {} nao achado em {}".format(oid, tabela))
+            for chave, valor in linhas[0].items():
+                if valor not in (None, "") or chave.upper() not in campos:
+                    campos[chave.upper()] = valor
+        return campos
+
+    def _proximo_tdm_id(self, classe: int, tdm_afetado: str) -> str:
+        linhas = self.sql.select("SELECT TDM_MASK_ID FROM TDM_SEQUENCE_USAGE WHERE TDM_REF_CLASS_ID = {} AND "
+                                 "TDM_FIELD_NAME = 'TDM_ID'".format(int(classe)), ("TDM_MASK_ID",))
+        mascara = _inteiro(linhas[0].get("TDM_MASK_ID")) if linhas else None
+        if mascara is None:
+            raise ErroSmarTeam("classe {} sem sequencia de TDM_ID (TDM_SEQUENCE_USAGE)".format(classe))
+        self._passo("etapa: Sequences.ItemById({}).IncrementGlobal".format(mascara))
+        try:
+            valor = self.store.Sequences.ItemById(mascara).IncrementGlobal
+            valor = str(valor() if callable(valor) else valor).strip()
+        except Exception as e:
+            raise ErroSmarTeam("nao consegui o proximo TDM_ID (sequencia {}): {}".format(mascara, e))
+        prefixo = tdm_afetado.rsplit("-", 1)[0] if "-" in tdm_afetado else ""
+        if not valor or (prefixo and not valor.startswith(prefixo + "-")):
+            raise ErroSmarTeam("TDM_ID novo {!r} fora do formato do afetado ({}): parei antes de gravar".format(
+                valor, tdm_afetado))
+        return valor
+
+    def _registro_por_tdm_id(self, tdm_id: str) -> Optional[Dict[str, str]]:
+        linhas = self.sql.select("SELECT OBJECT_ID, STATE, REVISION, FILE_NAME FROM {} WHERE TDM_ID = {}".format(
+            TABELA_DOCUMENTOS, _texto_sql(tdm_id)), ("OBJECT_ID", "STATE", "REVISION", "FILE_NAME"))
+        return linhas[-1] if linhas else None
+
+    def _ligar_componentes(self, objeto, oid: int, arvore: List[Dict[str, str]], trocas: Dict[int, int]) -> None:
+        """Copia os vinculos montagem -> componente (DOCUMEN_TREE) da montagem afetada para a nova."""
+        if not arvore:
+            return
+        try:
+            comportamento = self.store.DefaultBehavior.Clone()
+        except Exception:
+            comportamento = None
+        sem_atributos = 0
+        for linha in arvore:
+            filho_antigo = _inteiro(linha.get("SON_OBJECT_ID"))
+            filho = trocas.get(filho_antigo, filho_antigo)
+            if filho != filho_antigo:
+                classe_filho = self._classe(filho)
+            else:
+                classe_filho = _inteiro(linha.get("CLASS_ID2")) or self._classe(filho)
+            self._passo("etapa: vinculo {} -> componente {} (classe {})".format(oid, filho, classe_filho))
+            try:
+                objeto_filho = self.store.RetrieveObject(classe_filho, filho)
+            except Exception as e:
+                raise ErroSmarTeam("RetrieveObject do componente {} falhou: {}".format(filho, e))
+            valores = [("child", objeto_filho), ("son", objeto_filho), ("class", CLASSE_ARVORE),
+                       ("behav", comportamento)]
+            vinculo = chamar_por_nome(objeto, ("LinkToChild", "NewLinkToChild"), valores)
+            atributos = {k: v for k, v in linha.items() if k.upper().startswith("CN_") and v not in (None, "")}
+            if atributos and not _preencher_vinculo(vinculo, atributos):
+                sem_atributos += 1
+        criados = self.sql.select("SELECT SON_OBJECT_ID FROM {} WHERE PAR_OBJECT_ID = {}".format(
+            TABELA_ARVORE, int(oid)), ("SON_OBJECT_ID",))
+        if len(criados) != len(arvore):
+            raise ErroSmarTeam("a montagem nova ficou com {} vinculo(s) na DOCUMEN_TREE; a afetada tem {}".format(
+                len(criados), len(arvore)))
+        self._passo("{} vinculo(s) de componente criados{}".format(
+            len(arvore), "" if not sem_atributos else
+            " (AVISO: quantidade/sequencia nao copiadas em {})".format(sem_atributos)))
+
+    def _fazer_check_in(self, classe: int, oid: int) -> Dict[str, str]:
+        self._passo("etapa: SmUtil.SmSessionUtil.CheckIn do documento {}".format(oid))
+        try:
+            util = self.store.Session.GetService("SmUtil.SmSessionUtil")
+        except Exception as e:
+            raise ErroSmarTeam("servico SmUtil.SmSessionUtil indisponivel: {}".format(e))
+        objeto = self.store.RetrieveObject(classe, oid)
+        scripts = self.config.get_bool("SMARTEAM_CHECKIN_SCRIPTS", False)
+        valores = [("task", objeto_nulo()), ("rec", objeto_nulo()), ("script", scripts), ("invoke", scripts),
+                   ("obj", objeto)]
+        retorno = chamar_por_nome(util, ("CheckIn",), valores)
+        if retorno is None:
+            raise ErroSmarTeam("CheckIn devolveu vazio (o SmarTeam recusou o check-in)")
+        final = self.sql.select("SELECT OBJECT_ID, STATE, REVISION, FILE_NAME FROM {} WHERE OBJECT_ID = {}".format(
+            TABELA_DOCUMENTOS, int(oid)), ("OBJECT_ID", "STATE", "REVISION", "FILE_NAME"))
+        if not final:
+            raise ErroSmarTeam("documento {} sumiu depois do check-in".format(oid))
+        return final[0]
+
+    def _apagar_criado(self, novo: dict) -> None:
+        if novo.get("oid") is None:
+            return
+        self._passo("rollback: apagando o documento criado (ID {})".format(novo["oid"]))
+        try:
+            self.store.RetrieveObject(novo["classe"], novo["oid"]).Delete()
+        except Exception as e:
+            raise ErroSmarTeam("nao consegui apagar o documento criado (ID {}): {}".format(novo["oid"], e))
+        novo["oid"] = None
+
+
+# ------------------------------------------------------------ COM sem chute
+
+def parametros_com(objeto, metodo: str) -> Optional[List[str]]:
+    """Nomes dos parametros de um metodo COM pela informacao de tipo, ou None se o objeto nao tiver o metodo."""
+    falsas = getattr(objeto, "ASSINATURAS", None)   # objetos falsos dos testes
+    if isinstance(falsas, dict):
+        return list(falsas[metodo]) if metodo in falsas else None
+    try:
+        info = objeto._oleobj_.GetTypeInfo()
+        atributos = info.GetTypeAttr()
+        total = atributos.cFuncs if hasattr(atributos, "cFuncs") else atributos[6]
+    except Exception as e:
+        raise ErroSmarTeam("sem informacao de tipo para descobrir {}: {}".format(metodo, e))
+    for i in range(total):
+        nomes = info.GetNames(info.GetFuncDesc(i).memid)
+        if nomes and str(nomes[0]).lower() == metodo.lower():
+            return [str(n) for n in nomes[1:]]
+    return None
+
+
+def chamar_por_nome(objeto, metodos, valores):
+    """Chama o primeiro metodo que existe, preenchendo cada parametro pelo nome (palavra-chave -> valor).
+    Parametro sem valor conhecido: para sem chamar e mostra a assinatura (chutar abre janela de erro)."""
+    vistos = []
+    for metodo in metodos:
+        nomes = parametros_com(objeto, metodo)
+        if nomes is None:
+            continue
+        vistos.append("{}({})".format(metodo, ", ".join(nomes)))
+        argumentos, faltou = [], []
+        for nome in nomes:
+            achado = [v for chave, v in valores if chave in nome.lower()]
+            if achado:
+                argumentos.append(achado[0])
+            else:
+                faltou.append(nome)
+        if faltou:
+            continue
+        log.info("SMARTEAM REAL | chamando %s", vistos[-1])
+        try:
+            return getattr(objeto, metodo)(*argumentos)
+        except Exception as e:
+            raise ErroSmarTeam("{} falhou: {}".format(vistos[-1], e))
+    raise ErroSmarTeam("nao chamei {}: assinatura(s) {} com parametro sem valor conhecido".format(
+        "/".join(metodos), "; ".join(vistos) or "nenhum metodo encontrado"))
+
+
+def definir_propriedade(alvo, nome: str, *argumentos) -> None:
+    """Propriedade com parametro (ex.: Data.ValueAsString(campo) = valor), que o pywin32 nao faz com '='."""
+    if not hasattr(alvo, "_oleobj_"):
+        getattr(alvo, nome + "_put")(*argumentos)   # objetos falsos dos testes
+        return
+    import pythoncom  # type: ignore
+    dispid = alvo._oleobj_.GetIDsOfNames(nome)
+    alvo._oleobj_.Invoke(dispid, 0, pythoncom.DISPATCH_PROPERTYPUT, 0, *argumentos)
+
+
+def objeto_nulo():
+    """Nothing do VB (objeto vazio), como o script da empresa passa no CheckOut."""
+    try:
+        import pythoncom  # type: ignore
+        import win32com.client  # type: ignore
+        return win32com.client.VARIANT(pythoncom.VT_DISPATCH, None)
+    except ImportError:
+        return None
+
+
+def _preencher_vinculo(vinculo, atributos: Dict[str, str]) -> bool:
+    try:
+        dados = vinculo.Data
+        for campo, valor in atributos.items():
+            definir_propriedade(dados, "ValueAsString", campo, valor)
+        vinculo.Update()
+        return True
+    except Exception as e:
+        log.warning("SMARTEAM REAL | atributos do vinculo nao copiados: %s", e)
+        return False
 
 
 def _inteiro(valor) -> Optional[int]:
