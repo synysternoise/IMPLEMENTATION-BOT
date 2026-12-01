@@ -44,7 +44,7 @@ MANIFESTO = {
     "ciclopn/crf.py": (547, '74a2255db3f71055'),
     "ciclopn/diagnostico.py": (294, '83ec9a11c57d41d7'),
     "ciclopn/smarteam.py": (78, 'af0cd594348eb5df'),
-    "ciclopn/smarteam_real.py": (697, '36e2bc377d7b839f'),
+    "ciclopn/smarteam_real.py": (697, '5e74a42c2ea40580'),
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
     "ciclopn/catia/base.py": (58, 'f7cfb7fabe2242ad'),
     "ciclopn/catia/com.py": (316, 'fcdf27c321b6508a'),

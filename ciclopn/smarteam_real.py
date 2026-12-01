@@ -38,7 +38,6 @@ MAX_ITENS_IN = 500                         # Oracle aceita ate 1000 itens num IN
 CLASSE_ARVORE = 8                          # Documents Tree (vinculo montagem -> componente)
 TABELAS_DAS_CLASSES = {687: "TN_CATIA_PART", 688: "TN_CATIA_PRODUCT", 684: "TN_CATIA_DRAWING"}
 EXTENSOES_CATIA = (".catpart", ".catproduct", ".cgr", ".model")
-CAMPOS_OBRIGATORIOS = ("CN_PART_NUMBER", "TDM_ID", "FILE_NAME", "DIRECTORY")
 
 
 def conectar_smarteam(config: Config) -> Tuple[object, str, List[str]]:
@@ -429,26 +428,28 @@ class SmarTeamReal(SmarTeam):
         work = str(novo["arquivo"].parent)
         gravar.update({"FILE_NAME": novo["arquivo"].name, "DIRECTORY": work,
                        "CAD_REF_FILE_NAME": novo["arquivo"].name, "CAD_REF_DIRECTORY": work})
-        gravar["TDM_ID"] = self._proximo_tdm_id(classe, campos.get("TDM_ID", ""))
-        self._passo("Profile Card do novo: {} campo(s); aprovacao apagada: {}".format(
+        self._passo("Profile Card do novo: {} campo(s) + TDM_ID; aprovacao apagada: {}".format(
             len(gravar), ", ".join(apagar) or "nada"))
 
-        self._passo("etapa: NewObject({})".format(classe))
+        # Teste real de 2026-12-01: o Data de um NewObject vem sem cabecalho, e Data.ValueAsString(campo) = x
+        # da "header does not exist in the record list" (uma janela por campo). ISmObject.Value(Name) "retrieves,
+        # sets or adds a value to the object data" (API da empresa): ele acrescenta o campo. Qualquer falha para
+        # na hora (no maximo uma janela) e o TDM_ID so e gasto depois que os campos entraram.
+        self._passo("etapa: NewObject({}) e Value(campo) = valor".format(classe))
         try:
             objeto = self.store.NewObject(classe)
-            dados = objeto.Data
         except Exception as e:
             raise ErroSmarTeam("NewObject({}) falhou: {}".format(classe, e))
-        recusados = []
         for campo, valor in sorted(gravar.items()):
             try:
-                definir_propriedade(dados, "ValueAsString", campo, valor)
+                definir_propriedade(objeto, "Value", campo, valor)
             except Exception as e:
-                if campo in CAMPOS_OBRIGATORIOS:
-                    raise ErroSmarTeam("nao consegui preencher {} no documento novo: {}".format(campo, e))
-                recusados.append("{} ({})".format(campo, e))
-        if recusados:
-            self._passo("AVISO: campos nao preenchidos: {}".format("; ".join(recusados)))
+                raise ErroSmarTeam("nao consegui preencher {} no documento novo: {}".format(campo, e))
+        gravar["TDM_ID"] = self._proximo_tdm_id(classe, campos.get("TDM_ID", ""))
+        try:
+            definir_propriedade(objeto, "Value", "TDM_ID", gravar["TDM_ID"])
+        except Exception as e:
+            raise ErroSmarTeam("nao consegui preencher TDM_ID no documento novo: {}".format(e))
 
         self._passo("etapa: InsertEx (documento novo {}, TDM_ID {})".format(doc.pn, gravar["TDM_ID"]))
         try:
@@ -680,9 +681,8 @@ def objeto_nulo():
 
 def _preencher_vinculo(vinculo, atributos: Dict[str, str]) -> bool:
     try:
-        dados = vinculo.Data
-        for campo, valor in atributos.items():
-            definir_propriedade(dados, "ValueAsString", campo, valor)
+        for campo, valor in atributos.items():   # Value(Name) acrescenta o campo (Data vem sem cabecalho)
+            definir_propriedade(vinculo, "Value", campo, valor)
         vinculo.Update()
         return True
     except Exception as e:

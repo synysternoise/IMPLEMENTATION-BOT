@@ -179,6 +179,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   check-in apaga o documento criado (Delete). A confirmar no primeiro teste real: assinaturas de LinkToChild e
   CheckIn, revisao que o check-in da (esperado NC.00), se o CATIA abre a montagem copiada com os filhos do Work, e se
   o arquivo copiado leva a identidade do original (integracao CATIA-SmarTeam). Revisao (New Release) e 2D: ainda nao.
+  **1o teste real do completo (2026-12-01):** Copy File, CATIA (abrir, trocar PN, salvar, conferir) e rollback OK.
+  Parou no Profile Card: o Data de um NewObject vem sem cabecalho; Data.ValueAsString(campo)=x da erro 08500
+  "header does not exist in the record list" com janela por campo. Trocado por ISmObject.Value(Name)=x ("sets or adds
+  a value"), parando na primeira falha; o TDM_ID so e pedido depois dos campos. Plano B: `ciclo --real --preparar`.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

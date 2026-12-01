@@ -87,9 +87,10 @@ class Generico(object):
 class VinculoFalso(object):
     def __init__(self, linha):
         self.linha = linha
-        self.Data = Generico()
-        self.Data.ValueAsString_put = lambda campo, valor: self.linha.__setitem__(campo, valor)
         self.atualizado = False
+
+    def Value_put(self, campo, valor):
+        self.linha[campo] = valor
 
     def Update(self):
         self.atualizado = True
@@ -124,10 +125,8 @@ class ObjetoFalso(object):
 class NovoFalso(object):
     def __init__(self, store, classe):
         self.store, self.classe, self.campos = store, classe, {}
-        self.Data = Generico()
-        self.Data.ValueAsString_put = self._definir
 
-    def _definir(self, campo, valor):
+    def Value_put(self, campo, valor):
         if campo in self.store.campos_recusados:
             raise ValueError("ORA-00904")
         self.campos[campo] = valor
@@ -257,11 +256,13 @@ class TesteProductDePontaAPonta(unittest.TestCase):
         self.assertIn("fora do formato", r.erro)
         self.assertEqual(self.store.inseridos, [])
 
-    def test_campo_obrigatorio_recusado_para_antes_de_gravar(self):
-        self.store.campos_recusados = {"CN_PART_NUMBER"}
+    def test_campo_recusado_para_na_hora_sem_gastar_tdm_id(self):
+        self.store.campos_recusados = {"CAD_REF_DIRECTORY"}
         r = self.rodar()
         self.assertFalse(r.sucesso)
+        self.assertIn("CAD_REF_DIRECTORY", r.erro)
         self.assertEqual(self.store.inseridos, [])
+        self.assertFalse(hasattr(self.store, "mascara"))   # a sequencia nem foi chamada
 
     def test_nao_sobrescreve_arquivo_do_usuario_no_work(self):
         self.work.mkdir(parents=True)
