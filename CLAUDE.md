@@ -137,6 +137,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   - Registro: quase tudo do SmarTeam e so 32 bits (SmApplic.dll, SmartMassLifeCycleOperation.dll, PerformLCOperations);
     SmarTeam.Application e servidor fora do processo (SmarTeam.exe). Por isso o Python 64 bits recebe "Class not
     registered" ao criar direto e consegue pelo Engine.CreateObject (dentro do SmarTeam). SmDesignCopy tem 32 e 64.
+  Relatorio do verificar de 2026-12-01: ISmMetaInfo tem AllOperations(OnlyExecutables), SmOperation(OperationId),
+  SmOperationByName(OperationName), OperationsForClass(ClassId, OnlyExecutabls), OperationMechanismId: e por ai que
+  se pega a operacao (ex.: check-in) para o ciclo de vida. Tabela de operacoes tem OPERATION_ID/OPERATION_DISPLAY
+  (ex.: 16386 Design Copy). Classe 790 = CATIA Product de norma (TDM_ID SJ_STDCATPR-...), fora de CLASSES_3D.
   Rodada 2: `estudo-save-as --crf <arquivo>` acha sozinho uma linha ja reidentificada a mao (PN novo existe) e le as
   tabelas de operacao/historico/sequencia; `copiar-pn <PN> [--catia]` faz o Copy File (3D e desenho Liberados) para
   `<raiz>\copia_teste\<data_hora>`, sem gravar no banco, e confere o Part Number no CATIA.
