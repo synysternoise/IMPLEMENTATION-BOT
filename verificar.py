@@ -53,6 +53,7 @@ MANIFESTO = {
     "ciclopn/smarteam_regras.py": (144, '7b465ee0b37db349'),
     "ciclopn/sonda_smarteam.py": (536, '3909ce19120cb455'),
     "ciclopn/copiar_pn.py": (95, 'fc3ab542518d3182'),
+    "ciclopn/profile_card.py": (56, '443d862172b71dc7'),
     "ciclopn/estudo_save_as.py": (531, 'aaff0a5c1eb080f6'),
 }
 

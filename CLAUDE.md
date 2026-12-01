@@ -157,6 +157,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
     NewRelease 8, Freeze(Obsolete) 9 (lista cortada em 30 linhas: falta ver 11..49, ex. 18). TDM_SON_STATE_DEPEND:
     check-in (6) exige filhos em STATE 1 ou 3. Operacoes da empresa (ScriptMaint): "Check In Document",
     "Update Profile Card (CCB Only)", "Unlock Object"; Design Copy = 16386. TDM_DEF_SEQUENCES: REVISION mascara a.9.9.
+  **Decisoes do usuario (2026-12-01):** o Save As e feito **no SmarTeam** (nao pelo CATIA). Os codigos do Profile
+  Card (Drawing Code, Project Code) sao **os do PN afetado** (o 197 do par estudado nao e regra). ECCN do novo =
+  **EAR99** (CN_ECCN1/2 = 9/6). Ligar o documento novo ao workflow da CRF fica com o usuario por enquanto; ele quer
+  depois um jeito de ligar esse workflow as CRFs (futuro). Regra em `ciclopn/profile_card.py` (campos_do_novo).
   Rodada 3: `estudo-save-as` sem argumentos le operacoes/sequencias inteiras e os scripts da empresa (SMTEAM32.INI ->
   pastas de script; trechos sobre check-in/lifecycle/Profile Card). Pergunta aberta ao usuario: como faz o Save As a
   mao (pelo CATIA ou pelo SmarTeam?) e a regra de Project Code/ECCN.
@@ -213,6 +217,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/diagnostico.py` | Fase 0 (inclui a API do SmarTeam em `<raiz>\smarteam_api.txt`) |
 | `ciclopn/ordem_crf.py` | Ordem de implementacao da CRF (`ordem-crf`): pecas primeiro, montagens por nivel, so leitura |
 | `ciclopn/smarteam_regras.py` | Regras sobre as linhas da pesquisa por PN (liberado, iteracao, desenho principal), sem COM |
+| `ciclopn/profile_card.py` | Campos do Profile Card do documento novo na reidentificacao (copia do afetado, PN novo, aprovacao apagada, EAR99) |
 | `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |
