@@ -21,6 +21,7 @@ DOCUMENTOS = [
     doc(687, 12, "PRT-1", "P-1", "B.000", 1),
     doc(684, 20, "DRW-1", "P-1", "B", 3, "P-1_20_684.CATDrawing"),
     doc(684, 21, "DRW-9", "P-1", "NC.00", 1, "ECNP-1A1_21_684.CATDrawing"),
+    doc(684, 22, "DRW-7", "P-1", "C", 3, "OUTRO_22_684.CATDrawing"),   # liberado, nome fora da regra do PN
     doc(688, 30, "PRD-1", "M-1", "NC", 3), doc(688, 31, "PRD-1", "M-1", "A", 3),
     doc(688, 40, "PRD-2", "M-2", "NC", 3), doc(688, 41, "PRD-2", "M-2", "A", 3),
     doc(688, 50, "PRD-3", "M-3", "NC.00", 1),
@@ -34,8 +35,10 @@ ARVORE = [  # (montagem, classe da montagem, componente)
 class BancoFalso(object):
     """Responde aos SELECTs que o SmarTeamReal faz (formato fixo), como a ConsultaSQL."""
 
-    def __init__(self):
+    def __init__(self, ligacao_desenho=(), falhar_ligacao=False):
         self.sql = []
+        self.ligacao_desenho = list(ligacao_desenho)   # (desenho, 3D)
+        self.falhar_ligacao = falhar_ligacao
 
     def select(self, sql, colunas):
         self.sql.append(sql)
@@ -58,6 +61,11 @@ class BancoFalso(object):
         if m:
             ids = {x.strip() for x in m.group(1).split(",")}
             return [{k: d.get(k, "") for k in colunas} for d in DOCUMENTOS if d["OBJECT_ID"] in ids]
+        m = re.search(r"FROM TDM_CAT_DNSTR_LNK WHERE OBJECT_ID2 = (\d+)", sql)
+        if m:
+            if self.falhar_ligacao:
+                raise ErroSmarTeam("ORA-00942")
+            return [{"OBJECT_ID1": str(d)} for d, t in self.ligacao_desenho if t == int(m.group(1))]
         raise AssertionError("SELECT inesperado: " + sql)
 
 
@@ -83,6 +91,16 @@ class TesteSmarTeamReal(unittest.TestCase):
         st, _ = real()
         d = st.achar_desenho(st.pesquisar("P-1", TIPO_3D))
         self.assertEqual((d.id, d.rev, d.tipo), (20, "B", TIPO_2D))
+
+    def test_desenho_pela_ligacao_com_o_3d(self):
+        st = SmarTeamReal(Config({}), consulta=BancoFalso(ligacao_desenho=[(22, 11), (21, 11)]))
+        d = st.achar_desenho(st.pesquisar("P-1", TIPO_3D))
+        self.assertEqual((d.id, d.rev), (22, "C"))    # 21 esta ligado mas nao liberado
+
+    def test_desenho_sem_ligacao_ou_com_erro_usa_o_pn(self):
+        for banco in (BancoFalso(ligacao_desenho=[(22, 99)]), BancoFalso(falhar_ligacao=True)):
+            st = SmarTeamReal(Config({}), consulta=banco)
+            self.assertEqual(st.achar_desenho(st.pesquisar("P-1", TIPO_3D)).id, 20)
 
     def test_em_andamento_ignora_historico_e_ecn(self):
         st, _ = real()
@@ -151,7 +169,7 @@ class TesteSmarTeamReal(unittest.TestCase):
     def test_relatorio_do_pn(self):
         st, _ = real()
         texto = "\n".join(st.relatorio("P-1"))
-        self.assertIn("PN P-1: 6 documento(s) no SmarTeam", texto)
+        self.assertIn("PN P-1: 7 documento(s) no SmarTeam", texto)
         self.assertIn("3D Liberado: rev B (ID 11", texto)
         self.assertIn("2D Liberado: rev B (ID 20", texto)
         self.assertIn("3D em andamento: nada", texto)

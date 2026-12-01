@@ -72,6 +72,8 @@ class Store(object):
             linhas = [fonte[i] for i in m.group(2, 3) if i in fonte]
             colunas = sorted({c for l in linhas for c in l})
             return Resultado(colunas, linhas)
+        if "FROM ALL_TABLES WHERE" in sql and "SCRIPT" in sql:
+            return Resultado(["TABLE_NAME"], [{"TABLE_NAME": "TDM_SCRIPTS"}])
         if "FROM ALL_TABLES" in sql:
             return Resultado(["OWNER"], [{"OWNER": "SMARTEAM"}])
         if "FROM ALL_TAB_COLUMNS" in sql and "TABLE_NAME LIKE '%OPER%'" in sql:
@@ -79,7 +81,10 @@ class Store(object):
             return Resultado(["TABLE_NAME", "COLUMN_NAME"], [
                 {"TABLE_NAME": "TDM_HISTORY", "COLUMN_NAME": "OBJECT_ID"},
                 {"TABLE_NAME": "TDM_HISTORY", "COLUMN_NAME": "OPERATION"},
-                {"TABLE_NAME": "TDM_OPERATIONS", "COLUMN_NAME": "NAME"}])
+                {"TABLE_NAME": "TDM_OPERATIONS", "COLUMN_NAME": "NAME"},
+                {"TABLE_NAME": "TDM_CONFLICT_LOG", "COLUMN_NAME": "CONFLICT_DATA"}])
+        if "FROM ALL_TABLES WHERE" in sql and "SCRIPT" in sql:
+            return Resultado(["TABLE_NAME"], [{"TABLE_NAME": "TDM_SCRIPTS"}])
         if "FROM ALL_TAB_COLUMNS" in sql:
             assert "OWNER = 'SMARTEAM'" in sql
             return Resultado(["TABLE_NAME", "COLUMN_NAME"], [
@@ -91,7 +96,7 @@ class Store(object):
             ids = {x.strip() for x in m.group(1).split(",")}
             linhas = [l for l in HISTORICO if l["OBJECT_ID"] in ids]
             return Resultado(["OBJECT_ID", "OPERATION"], linhas)
-        if "FROM TDM_OPERATIONS WHERE ROWNUM" in sql:
+        if "FROM TDM_OPERATIONS WHERE ROWNUM <= 300" in sql:
             return Resultado(["NAME"], [{"NAME": "Check In"}, {"NAME": "Save As"}])
         if "FROM TDM_CAT_REF_LNK" in sql:
             return Resultado(list(LIGACAO[0]), LIGACAO)
@@ -129,6 +134,7 @@ class TestEstudoSaveAs(unittest.TestCase):
 
     def rodar(self, store, **extra):
         pns = {} if "itens" in extra else {"pn_antigo": "P-OLD", "pn_novo": "P-NEW"}
+        extra.setdefault("raizes_script", [])
         arquivo = estudo.executar(self.config, store=store, meta=Meta(), **dict(pns, **extra))
         return arquivo.read_text(encoding="utf-8")
 
@@ -215,6 +221,38 @@ class TestEstudoSaveAs(unittest.TestCase):
         self.assertEqual(len(falhas), estudo.MAX_FALHAS_SQL)
         self.assertEqual(len(store.sql), 2 + estudo.MAX_FALHAS_SQL)   # as 2 pesquisas por PN + as falhas
         self.assertNotIn("SELECT * FROM TDM_", texto)
+
+    def test_scripts_da_empresa(self):
+        smarteam = self.raiz / "SmarTeam"
+        (smarteam / "Bin").mkdir(parents=True)
+        pasta_scripts = self.raiz / "scripts_rede"
+        (pasta_scripts / "sub").mkdir(parents=True)
+        (smarteam / "Bin" / "SMTEAM32.INI").write_text(
+            "[Paths]\nScriptPath={}\nOutro=x\n".format(pasta_scripts), encoding="latin-1")
+        (pasta_scripts / "sub" / "CheckInDocument.ebs").write_text(
+            "Sub Main\n  Dim x\n  Set lc = Engine.CreateObject(\"SmartMassLifeCycleOperation.SmLifeCycleManager\")\n"
+            "  lc.LifeCycleOperation.Init 6, opcoes\nEnd Sub\n", encoding="latin-1")
+        (pasta_scripts / "nada.vbs").write_text("MsgBox 1\n", encoding="latin-1")
+        (pasta_scripts / "leia.txt").write_text("check in\n", encoding="latin-1")
+        linhas = []
+        estudo.scripts_da_empresa([smarteam], linhas.append)
+        texto = "\n".join(linhas)
+        self.assertIn("ScriptPath=", texto)
+        self.assertIn("Scripts achados: 2", texto)                 # .ebs e .vbs; o .txt fica de fora
+        self.assertIn("CheckInDocument.ebs (5 linha(s)", texto)
+        self.assertIn("lc.LifeCycleOperation.Init 6, opcoes", texto)
+        self.assertNotIn("--- script {}".format(pasta_scripts / "nada.vbs"), texto)
+
+    def test_sem_par_so_operacoes_e_scripts(self):
+        store = Store()
+        arquivo = estudo.executar(self.config, store=store, meta=Meta(), raizes_script=[])
+        texto = arquivo.read_text(encoding="utf-8")
+        self.assertNotIn("##### 1.", texto)
+        self.assertIn("TDM_OPERATIONS", texto)
+        self.assertIn("##### 5. Scripts", texto)
+        self.assertTrue(any("FROM TDM_OPERATIONS WHERE ROWNUM <= {}".format(estudo.MAX_LINHAS_INTEIRA) in q
+                            for q in store.sql))
+        self.assertFalse(any("CONFLICT" in q for q in store.sql if "SELECT * FROM" in q))
 
     def test_filtros(self):
         self.assertTrue(estudo.progid_interessa("SmarTeam.Application"))

@@ -141,6 +141,25 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   SmOperationByName(OperationName), OperationsForClass(ClassId, OnlyExecutabls), OperationMechanismId: e por ai que
   se pega a operacao (ex.: check-in) para o ciclo de vida. Tabela de operacoes tem OPERATION_ID/OPERATION_DISPLAY
   (ex.: 16386 Design Copy). Classe 790 = CATIA Product de norma (TDM_ID SJ_STDCATPR-...), fora de CLASSES_3D.
+  **Estudo de 2026-12-01 (par reidentificado a mao, montagem):** o Save As + check-in gravou TDM_ID novo (sequencia),
+  REVISION NC.00, STATE 1, PHASE igual, PAR_REVISION vazio, FILE_NAME <PN>_<OID>_<CLS>, CAD_REF_FILE_NAME <PN>.<ext>,
+  CAD_REF_DIRECTORY = Work do usuario, VAULT_OBJECT_ID de outro vault (trabalho), TDM_ORIGIN_ID = o proprio ID
+  (nao aponta para o original), CN_BOM_PART_NUMBER = PN novo (TN_CATIA_PRODUCT), massa recalculada; apagou os
+  campos de aprovacao (CN_PREPARED*/CHECKED*/STRESS*/FLAMMABILITY*/PRODUCTION*/APPROVED*, APPROVAL_DATE,
+  TDM_APPROVED_BY) e CN_ATPNO. Manteve TDM_DESCRIPTION, CN_NOMENCLATURE, CN_DRAWING_CODE1, CN_PAC, CN_FEAT_ID.
+  **Mudaram e falta saber a regra:** CN_PROJECT_CODE (ex.: codigo antigo -> prefixo do PN), CN_ECCN1/2,
+  CN_TNF_CONFIGURABLE. Desenho: TN_CATIA_DRAWING.CN_SHEET_NO novo (sequencia de folha).
+  - **Ligacao desenho -> 3D: TDM_CAT_DNSTR_LNK (classe 780)**, OBJECT_ID1 = desenho, OBJECT_ID2 = 3D, uma linha por
+    iteracao do desenho. `achar_desenho` usa essa ligacao (cai na regra do PN se nao achar).
+  - Documento novo ligado ao processo de workflow da CRF (TDM_SF_PROCS_CONT, OBJECT_ID1 = processo classe 718) e a
+    um projeto (TN_LINK_00006, classe 854). DOCUMEN_TREE da montagem nova com STATE 1.
+  - TDM_OPERATIONS: ADD 1, UPDATE 2, DELETE 3, REGISTRATION 4, CheckOut 5, CheckIn 6, Approve(Release) 7,
+    NewRelease 8, Freeze(Obsolete) 9 (lista cortada em 30 linhas: falta ver 11..49, ex. 18). TDM_SON_STATE_DEPEND:
+    check-in (6) exige filhos em STATE 1 ou 3. Operacoes da empresa (ScriptMaint): "Check In Document",
+    "Update Profile Card (CCB Only)", "Unlock Object"; Design Copy = 16386. TDM_DEF_SEQUENCES: REVISION mascara a.9.9.
+  Rodada 3: `estudo-save-as` sem argumentos le operacoes/sequencias inteiras e os scripts da empresa (SMTEAM32.INI ->
+  pastas de script; trechos sobre check-in/lifecycle/Profile Card). Pergunta aberta ao usuario: como faz o Save As a
+  mao (pelo CATIA ou pelo SmarTeam?) e a regra de Project Code/ECCN.
   Rodada 2: `estudo-save-as --crf <arquivo>` acha sozinho uma linha ja reidentificada a mao (PN novo existe) e le as
   tabelas de operacao/historico/sequencia; `copiar-pn <PN> [--catia]` faz o Copy File (3D e desenho Liberados) para
   `<raiz>\copia_teste\<data_hora>`, sem gravar no banco, e confere o Part Number no CATIA.

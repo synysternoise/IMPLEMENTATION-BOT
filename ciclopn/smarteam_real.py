@@ -23,6 +23,7 @@ PROGIDS_CANDIDATOS = ("SmarTeam.Application", "SmApplic.SmApplication")
 
 TABELA_DOCUMENTOS = "TN_DOCUMENTATION"
 TABELA_ARVORE = "DOCUMEN_TREE"            # Documents Tree: PAR_OBJECT_ID (montagem) -> SON_OBJECT_ID (componente)
+TABELA_DESENHO_3D = "TDM_CAT_DNSTR_LNK"   # desenho (OBJECT_ID1) -> 3D (OBJECT_ID2), uma linha por revisao do desenho
 COLUNAS_DOCUMENTO = ("CLASS_ID", "OBJECT_ID", "TDM_ID", "CN_PART_NUMBER", "REVISION", "STATE", "PHASE",
                      "FILE_NAME")
 RUN_QUERY_DIRETO = 1                       # RunQueryModeEnum.rqmDirect
@@ -151,8 +152,20 @@ class SmarTeamReal(SmarTeam):
         return self._documento(achado)
 
     def achar_desenho(self, doc3d: Documento) -> Documento:
-        """Desenho principal Liberado do mesmo PN (arquivo comeca com o PN). A ligacao desenho -> 3D no
-        banco ainda nao foi achada (Fase 0): a regra e pelo PN, como o usuario faz."""
+        """Desenho Liberado ligado ao 3D pela TDM_CAT_DNSTR_LNK (OBJECT_ID1 = desenho, OBJECT_ID2 = 3D; achada
+        no estudo de 2026-12-01). Sem ligacao (ou se a consulta falhar), a regra antiga: desenho principal do
+        mesmo PN (arquivo comeca com o PN)."""
+        try:
+            ligados = {_inteiro(r.get("OBJECT_ID1")) for r in self.sql.select(
+                "SELECT OBJECT_ID1 FROM {} WHERE OBJECT_ID2 = {} AND CLASS_ID1 IN ({})".format(
+                    TABELA_DESENHO_3D, int(doc3d.id), ", ".join(str(c) for c in regras.CLASSES_2D)),
+                ("OBJECT_ID1",))}
+        except ErroSmarTeam:
+            ligados = set()
+        candidatos = [l for l in regras.do_tipo(self.linhas_do_pn(doc3d.pn), TIPO_2D)
+                      if l.id in ligados and regras.liberado(l, self.state_liberado)]
+        if candidatos:
+            return self._documento(max(candidatos, key=lambda l: regras.chave_revisao(l.rev)))
         return self.pesquisar(doc3d.pn, TIPO_2D)
 
     def revisao_em_andamento(self, pn: str, tipo: str) -> bool:

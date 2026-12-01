@@ -252,6 +252,13 @@ def api(raiz: Path, escrever, completa: bool = True) -> None:
 # ---------------------------------------------------------------- tabelas do assunto (operacoes, historico)
 
 PALAVRAS_TABELA = ("OPER", "LIFE", "LC", "SEQ", "STATE", "HIST", "AUDIT", "LOG", "REV", "ACTION", "EVENT")
+# Tabelas pequenas lidas inteiras (a rodada de 2026-12-01 cortou TDM_OPERATIONS em 30 linhas)
+TABELAS_INTEIRAS = ("TDM_OPERATIONS", "TDM_UD_OPERATIONS", "TDM_OPER_MECHANISM", "TDM_OPER_STATE",
+                    "TDM_SON_STATE_DEPEND", "TDM_DEF_SEQUENCES", "TDM_SEQUENCE_DEFINITION", "TDM_SEQUENCE_PATTERN",
+                    "TDM_SEQUENCE_USAGE", "TDM_PART_STATE_TRANS", "TDM_PARTS_LC_SETUP")
+MAX_LINHAS_INTEIRA = 300
+IGNORAR_TABELAS = ("CONFLICT",)    # TDM_CONFLICT_LOG: XML enorme, sem nada do ciclo
+MAX_VALOR = 150
 
 
 def _dono(banco: Banco) -> str:
@@ -271,7 +278,7 @@ def tabelas_do_assunto(banco: Banco, ids: List[int], escrever) -> None:
     colunas: Dict[str, set] = {}
     for x in r[1]:
         colunas.setdefault(x.get("TABLE_NAME", ""), set()).add(x.get("COLUMN_NAME", ""))
-    nomes = sorted(t for t in colunas if t)
+    nomes = sorted(t for t in colunas if t and not any(i in t.upper() for i in IGNORAR_TABELAS))
     escrever("Tabelas do assunto (dono {}): {}".format(dono or "?", ", ".join(nomes) or "nenhuma"))
     lista = ", ".join(str(int(i)) for i in ids)
     for tabela in nomes[:MAX_TABELAS_ASSUNTO]:
@@ -279,13 +286,114 @@ def tabelas_do_assunto(banco: Banco, ids: List[int], escrever) -> None:
         if do_par:
             sql = "SELECT * FROM {} WHERE OBJECT_ID IN ({}) AND ROWNUM <= {}".format(tabela, lista, MAX_LINHAS_ASSUNTO)
         else:
-            sql = "SELECT * FROM {} WHERE ROWNUM <= {}".format(tabela, MAX_LINHAS_ASSUNTO)
+            limite = MAX_LINHAS_INTEIRA if tabela.upper() in TABELAS_INTEIRAS else MAX_LINHAS_ASSUNTO
+            sql = "SELECT * FROM {} WHERE ROWNUM <= {}".format(tabela, limite)
         r = banco.select(sql)
         if r is None or not r[1]:
             continue
         escrever("--- {}: {} linha(s){}".format(tabela, len(r[1]), " do antigo/novo" if do_par else ""))
         for x in r[1]:
-            escrever("  " + " | ".join("{}={}".format(c, v) for c, v in x.items() if v))
+            escrever("  " + " | ".join("{}={}".format(c, _curto(v)) for c, v in x.items() if v))
+    r = banco.select("SELECT TABLE_NAME FROM ALL_TABLES WHERE {}TABLE_NAME LIKE '%SCRIPT%'".format(
+        "OWNER = '{}' AND ".format(dono) if dono else ""))
+    if r is not None:
+        escrever("Tabelas com SCRIPT no nome (so os nomes): {}".format(
+            ", ".join(x.get("TABLE_NAME", "") for x in r[1]) or "nenhuma"))
+
+
+def _curto(valor: str) -> str:
+    valor = " ".join(str(valor).split())
+    return valor if len(valor) <= MAX_VALOR else valor[:MAX_VALOR] + "..."
+
+
+# ---------------------------------------------------------------- scripts da empresa (arquivos)
+
+EXTENSOES_SCRIPT = (".ebs", ".bas", ".vbs", ".sbs", ".cls", ".vb", ".cs", ".js", ".py")
+NOMES_INI = ("SMTEAM32.INI",)
+_ASSUNTO_SCRIPT = re.compile(r"check.?in|check.?out|performlcoperation|lifecycle|life cycle|save.?as|designcopy|"
+                             r"copyfiletovault|copyfilefromvault|newrelease|new release|\.insert|sequence|"
+                             r"profile|unlock", re.I)
+MAX_ARQUIVOS_VARRIDOS = 20000
+MAX_SCRIPTS_LIDOS = 15
+MAX_TRECHOS_POR_SCRIPT = 40
+MAX_BYTES_SCRIPT = 512 * 1024
+
+
+def _andar(raiz: Path, profundidade: int = 6):
+    """os.walk limitado em profundidade e em quantidade de arquivos."""
+    import os
+    vistos = 0
+    base = len(raiz.parts)
+    for pasta, subpastas, arquivos in os.walk(str(raiz)):
+        if len(Path(pasta).parts) - base >= profundidade:
+            subpastas[:] = []
+        for nome in arquivos:
+            vistos += 1
+            if vistos > MAX_ARQUIVOS_VARRIDOS:
+                return
+            yield Path(pasta) / nome
+
+
+def pastas_de_script(raizes: List[Path], escrever) -> List[Path]:
+    """Le o SMTEAM32.INI (configuracao da sessao do SmarTeam) e devolve as pastas citadas em linhas com 'script'."""
+    pastas: List[Path] = []
+    inis = []
+    for raiz in raizes:
+        if raiz.is_file() and raiz.name.upper() in NOMES_INI:
+            inis.append(raiz)
+        elif raiz.is_dir():
+            inis += [a for a in _andar(raiz, 4) if a.name.upper() in NOMES_INI]
+    for ini in inis[:5]:
+        escrever("INI {}:".format(ini))
+        try:
+            linhas = ini.read_text(encoding="latin-1", errors="replace").splitlines()
+        except OSError as e:
+            escrever("  nao li: {}".format(e))
+            continue
+        for linha in [l for l in linhas if "script" in l.lower()][:40]:
+            escrever("  " + linha.strip())
+            if "=" in linha:
+                caminho = Path(linha.split("=", 1)[1].strip().strip('"'))
+                if caminho.is_dir() and caminho not in pastas:
+                    pastas.append(caminho)
+    return pastas
+
+
+def scripts_da_empresa(raizes: List[Path], escrever) -> None:
+    """Scripts do SmarTeam (ex.: "Check In Document", "Update Profile Card"): mostram como a empresa chama
+    check-in, Save As e Profile Card pela API. So le arquivos; nao executa nada."""
+    pastas = pastas_de_script(raizes, escrever) + [r for r in raizes if r.is_dir()]
+    achados: List[Path] = []
+    for pasta in pastas:
+        for arquivo in _andar(pasta):
+            if arquivo.suffix.lower() in EXTENSOES_SCRIPT and arquivo not in achados:
+                achados.append(arquivo)
+    escrever("Scripts achados: {} em {}".format(len(achados), ", ".join(str(p) for p in pastas) or "nenhuma pasta"))
+    for arquivo in achados[:200]:
+        escrever("  " + str(arquivo))
+    # primeiro os que tem o assunto no nome, depois os que tem no conteudo
+    ordem = sorted(achados, key=lambda a: (not _ASSUNTO_SCRIPT.search(a.name), str(a).lower()))
+    lidos = 0
+    for arquivo in ordem:
+        if lidos >= MAX_SCRIPTS_LIDOS:
+            break
+        try:
+            if arquivo.stat().st_size > MAX_BYTES_SCRIPT:
+                continue
+            linhas = arquivo.read_text(encoding="latin-1", errors="replace").splitlines()
+        except OSError:
+            continue
+        indices = [i for i, l in enumerate(linhas) if _ASSUNTO_SCRIPT.search(l)]
+        if not indices:
+            continue
+        lidos += 1
+        escrever("--- script {} ({} linha(s), {} trecho(s) do assunto)".format(arquivo, len(linhas), len(indices)))
+        mostradas = set()
+        for i in indices[:MAX_TRECHOS_POR_SCRIPT]:
+            for j in range(max(0, i - 2), min(len(linhas), i + 3)):
+                if j not in mostradas:
+                    mostradas.add(j)
+                    escrever("  {:5d}: {}".format(j + 1, linhas[j].rstrip()[:200]))
 
 
 # ---------------------------------------------------------------- par pelo CRF
@@ -358,7 +466,7 @@ def _ler_chave(winreg, caminho: str, vista: int = 0) -> str:
 
 def executar(config: Config, pn_antigo: str = "", pn_novo: str = "", crf: str = "", store=None, meta=None,
              anotar: Optional[Callable[[str], None]] = None, registro: bool = False,
-             api_completa: bool = False, itens=None) -> Path:
+             api_completa: bool = False, itens=None, raizes_script: Optional[List[Path]] = None) -> Path:
     raiz = Path(str(config.raiz))
     saida: List[str] = []
 
@@ -407,9 +515,15 @@ def executar(config: Config, pn_antigo: str = "", pn_novo: str = "", crf: str = 
     escrever("")
     escrever("##### 4. Tabelas de operacoes, ciclo de vida, sequencias e historico")
     tabelas_do_assunto(banco, ids, escrever)
+    escrever("")
+    escrever("##### 5. Scripts da empresa (Check In Document, Update Profile Card...)")
+    if raizes_script is None:
+        import os
+        raizes_script = [Path(r"C:\SmarTeam"), Path(os.environ.get("WINDIR", r"C:\Windows")) / "SMTEAM32.INI"]
+    scripts_da_empresa(raizes_script, escrever)
     if registro:
         escrever("")
-        escrever("##### 5. Componentes do SmarTeam no Windows")
+        escrever("##### 6. Componentes do SmarTeam no Windows")
         componentes_registrados(escrever)
     arquivo = raiz / "estudo_save_as.txt"
     arquivo.parent.mkdir(parents=True, exist_ok=True)

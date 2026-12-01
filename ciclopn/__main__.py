@@ -189,8 +189,8 @@ def _executar(args, config: Config) -> int:
 
     if args.comando == "estudo-save-as":
         from .estudo_save_as import executar as estudar
-        if not args.crf and not (args.pn_antigo and args.pn_novo):
-            print("ERRO: passe --crf <arquivo> ou os dois PNs (antigo e novo)")
+        if bool(args.pn_antigo) != bool(args.pn_novo):
+            print("ERRO: passe os dois PNs (antigo e novo), --crf <arquivo> ou nada (so operacoes e scripts)")
             return 1
         arquivo = estudar(config, args.pn_antigo, args.pn_novo, crf=args.crf, registro=args.registro,
                           api_completa=args.api)
