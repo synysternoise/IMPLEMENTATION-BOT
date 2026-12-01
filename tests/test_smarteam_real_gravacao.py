@@ -279,6 +279,26 @@ class TesteProductDePontaAPonta(unittest.TestCase):
         self.assertNotIn("S-1.CATPart", self.store.copias)
 
 
+class TestePreparar(TesteProductDePontaAPonta):
+    def test_deixa_a_montagem_aberta_arrumada_sem_salvar_nem_gravar(self):
+        catia = CatiaFalso()
+        ciclo = Ciclo(self.config, self.st, catia, crf_itens=itens_da_crf(), so_3d=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual(len(catia.abertos), 1)
+        aberto = catia.abertos[0]
+        self.assertEqual(aberto.dados["part_number"], "M-2")
+        self.assertEqual([(c["part_number"], c["posicao"]) for c in aberto.dados["componentes"]],
+                         [("P-2", POS), ("S-1", POS)])
+        self.assertEqual(falso.ler(self.work / "M-1.CATProduct")["part_number"], "M-1")   # nada salvo
+        self.assertEqual((self.store.inseridos, self.store.check_ins), ([], []))          # nada gravado
+        self.assertFalse((self.work / "M-2.CATProduct").exists())
+        passos = " | ".join(r.passos)
+        for texto in ("Profile Card | Part Number: M-2", "Drawing Code: IN", "Project Code: X12", "ECCN: EAR99",
+                      "Description: SUPORTE", "SmarTeam > Save As"):
+            self.assertIn(texto, passos)
+
+
 class TesteChamarPorNome(unittest.TestCase):
     def test_parametro_desconhecido_nao_chama(self):
         class Objeto(object):

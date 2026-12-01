@@ -87,7 +87,10 @@ class Ciclo:
 
     # ------------------------------------------------------------ entrada
 
-    def executar(self, pedido: PedidoMudanca, ensaio: bool = False) -> ResultadoCiclo:
+    def executar(self, pedido: PedidoMudanca, ensaio: bool = False, preparar: bool = False) -> ResultadoCiclo:
+        """preparar: deixa a montagem Liberada aberta no CATIA com o Part Number novo e os componentes da CRF
+        trocados na posicao, SEM salvar e sem gravar no SmarTeam; o usuario faz SmarTeam > Save As e o check-in
+        como faz a mao (plano B, 2026-12-01). O Profile Card sugerido sai nos passos."""
         self._criados, self._com_checkin, self._abertos = [], [], []
         self._resultado = ResultadoCiclo(sucesso=False, pedido=pedido, ensaio=ensaio)
         log.info("CICLO | inicio | %s%s", pedido.descricao(), " | ENSAIO" if ensaio else "")
@@ -99,7 +102,10 @@ class Ciclo:
                 return self._resultado
             if self.catia is None:
                 raise ErroCicloPN("CATIA nao conectado: so o modo ensaio roda sem CATIA")
-            self._executar_plano(pedido, plano)
+            if preparar:
+                self._preparar(pedido, plano)
+            else:
+                self._executar_plano(pedido, plano)
             self._resultado.sucesso = True
             log.info("CICLO | %s", self._resultado.resumo())
         except Exception as e:   # qualquer falha (inclusive do COM) precisa acionar o rollback
@@ -244,6 +250,25 @@ class Ciclo:
 
         self._resultado.novo3d = novo3d
         self._resultado.novo2d = novo2d
+
+    def _preparar(self, pedido: PedidoMudanca, plano: dict) -> None:
+        doc3d: Documento = plano["doc3d"]
+        documento = self._abrir(self.st.caminho(doc3d))
+        tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
+        for antigo, novo in plano.get("trocas") or []:
+            for t in self.catia.substituir_componente(documento, antigo.pn, self.st.caminho(novo), tolerancia):
+                self._passo("{}: {} trocado por {} rev {}, posicao {} (diferenca {:.6f})".format(
+                    doc3d.pn, t.instancia, novo.pn, novo.rev, "restaurada" if t.restaurada else "mantida",
+                    t.posicao_antes.diferenca(t.posicao_depois)))
+        if pedido.tipo == REIDENTIFICACAO:
+            self.catia.definir_part_number(documento, pedido.pn_novo)
+            self._passo("Part Number no CATIA: {} -> {} (nao salvo)".format(pedido.pn_antigo, pedido.pn_novo))
+        sugerido = getattr(self.st, "profile_card_sugerido", None)
+        if sugerido is not None and pedido.tipo == REIDENTIFICACAO:
+            for campo, valor in sugerido(doc3d, pedido.pn_novo):
+                self._passo("Profile Card | {}: {}".format(campo, valor))
+        self._abertos.remove(documento)   # fica aberto para o usuario
+        self._passo("PRONTO: a montagem esta aberta no CATIA. Agora SmarTeam > Save As e check-in, como voce faz")
 
     def _rodar_macro(self) -> None:
         biblioteca = self.config.get("MACRO_BIBLIOTECA", "")

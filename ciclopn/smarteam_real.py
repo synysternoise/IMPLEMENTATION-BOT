@@ -492,6 +492,19 @@ class SmarTeamReal(SmarTeam):
             arquivo.unlink()
             self._passo("rollback: apagado {}".format(arquivo))
 
+    def profile_card_sugerido(self, doc, pn_novo: str) -> List[Tuple[str, str]]:
+        """Campos do Profile Card do novo para o usuario digitar no Save As (plano B). So leitura."""
+        campos = self._campos_do_afetado(doc.id, self._classe(doc.id))
+        gravar, _ = campos_do_novo(campos, pn_novo, self.config)
+        nomes = (("Part Number", "CN_PART_NUMBER"), ("Description", "TDM_DESCRIPTION"),
+                 ("Nomenclature", "CN_NOMENCLATURE"), ("Drawing Code", "CN_DRAWING_CODE1"),
+                 ("Project Code", "CN_PROJECT_CODE"), ("PAC", "CN_PAC"))
+        saida = [(rotulo, gravar.get(campo, "")) for rotulo, campo in nomes]
+        eccn = (gravar.get("CN_ECCN1", ""), gravar.get("CN_ECCN2", ""))
+        saida.append(("ECCN", "EAR99" if eccn == ("9", "6") else "codigos {}/{}".format(*eccn)))
+        saida.append(("Aprovacao (Prepared/Checked/Approved...)", "em branco"))
+        return saida
+
     # ------------------------------------------------------------ apoio da gravacao
 
     def _campos_do_afetado(self, oid: int, classe: int) -> Dict[str, str]:
