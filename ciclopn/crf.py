@@ -46,6 +46,7 @@ PADROES = {
     "CRF_COL_PN_NOVO": "NEW P/N OR REVISION|NEW PN OR REVISION|NEW P/N|NEW PN",
     "CRF_COL_REV_NOVA": "P/N NEW REVISION|PN NEW REVISION|NEW REVISION",
     "CRF_COL_DESCRICAO": "P/N DESCRIPTION|PN DESCRIPTION",
+    "CRF_COL_MUDANCA": "DESCRIPTION OF CHANGE|CHANGE DESCRIPTION|DESCRICAO DA MUDANCA",
     "CRF_VAZIO": "N/A|NA|-|--|NONE",
     # valor de NEW P/N OR REVISION que e uma revisao, nao um PN (ex.: B, AC, 02)
     "CRF_REV_REGEX": r"^([A-Z]{1,2}|[0-9]{1,3})$",
@@ -330,18 +331,35 @@ class ItemCRF:
     descricao: str
     pedido: Optional[PedidoMudanca] = None
     motivo: str = ""           # por que ficou fora do ciclo
+    mudanca: str = ""          # DESCRIPTION OF CHANGE (ex.: "Replace H0001-23 by H0001-21")
+
+    @property
+    def trocas(self) -> Dict[str, str]:
+        """Componentes que a DESCRIPTION OF CHANGE manda trocar nesta montagem: PN que sai -> PN que entra."""
+        return trocas_da_mudanca(self.mudanca)
 
     def resumo(self) -> str:
         de = "{} ({})".format(self.pn_afetado or "-", self.rev_afetada or "-")
         para = "{} ({})".format(self.pn_novo or "-", self.rev_nova or "-")
         situacao = self.pedido.descricao() if self.pedido else "FORA DO CICLO: " + self.motivo
         texto = "linha {}: {} -> {} | {}".format(self.linha, de, para, situacao)
+        if self.trocas:
+            texto += " | troca: " + ", ".join("{} por {}".format(a, b) for a, b in self.trocas.items())
         return texto + (" | {}".format(self.descricao) if self.descricao else "")
+
+
+_REGEX_TROCA = re.compile(r"\b(?:REPLACE|SUBSTITUIR|TROCAR)\s+([A-Z0-9][A-Z0-9._-]*)\s+(?:BY|WITH|FOR|POR|PELO|PELA)\s+"
+                          r"([A-Z0-9][A-Z0-9._-]*)", re.IGNORECASE)
+
+
+def trocas_da_mudanca(texto: str) -> Dict[str, str]:
+    """"Replace X by Y" (usuario, foto da CRF de 2026-12-01), uma ou varias vezes no texto."""
+    return {a.strip(".-"): b.strip(".-") for a, b in _REGEX_TROCA.findall(texto or "")}
 
 
 _COLUNAS = (("pn_afetado", "CRF_COL_PN_AFETADO"), ("rev_afetada", "CRF_COL_REV_AFETADA"),
             ("pn_novo", "CRF_COL_PN_NOVO"), ("rev_nova", "CRF_COL_REV_NOVA"),
-            ("descricao", "CRF_COL_DESCRICAO"))
+            ("descricao", "CRF_COL_DESCRICAO"), ("mudanca", "CRF_COL_MUDANCA"))
 
 
 def _cabecalho_tabela(grade: Grade, config: Config) -> Optional[Tuple[int, Dict[str, int]]]:

@@ -191,6 +191,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   **3o teste real (`--preparar`, 2026-12-01):** PN da montagem trocado no CATIA e Save As feito pelo usuario, mas o
   componente nao foi trocado: o "replace PN x por y" esta na coluna description of change da CRF (o leitor ainda nao
   le), nao em linha propria do componente. Paliativo: `--trocar X=Y` (repete). Proximo: ler a description of change.
+  Feito no mesmo dia: o leitor le a coluna DESCRIPTION OF CHANGE (CRF_COL_MUDANCA) da linha da montagem; texto
+  "Replace X by Y" (pode repetir) vira troca do componente X por Y (Liberado mais recente de Y). --trocar prevalece.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
