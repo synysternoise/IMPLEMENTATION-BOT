@@ -138,6 +138,19 @@ class TesteRobo(unittest.TestCase):
         with self.assertRaisesRegex(ErroRobo, "clique voce"):
             self.rodar(tela)
 
+    def test_duas_eccn_abaixo_da_phase(self):
+        tela = TelaFalsa()
+        campos = tela.campos_ficha
+        posicoes = {2: (400, 200), 3: (100, 560), 11: (100, 500), 12: (100, 530)}   # State, ECCN Doc, Phase, ECCN Prod
+        for c in campos:
+            c.retangulo = (10, 10)
+        for i, r in posicoes.items():
+            campos[i].retangulo = r
+        self.rodar(tela)
+        self.assertEqual((campos[12].valor, campos[3].valor), ("EAR99", "EAR99"))
+        self.assertEqual(campos[2].valor, "")                       # State nao e tocada
+        self.assertEqual(tela.acoes.count("digitar EAR99"), 2)
+
     def test_achar_campos_exige_um_part_number(self):
         campos = [c for c in ficha() if c.valor != "P-501"]
         with self.assertRaisesRegex(ErroRobo, "0 campo"):

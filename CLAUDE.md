@@ -208,6 +208,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (ultimo SMTEdit). Janelas procuradas tambem por EnumWindows (as do CATIA nao aparecem no desktop UIA).
   Robo, 4o teste real: Save As, erro de obrigatorio, PN e Project Code OK; o ECCN Product (SMTLookupCombo) nao aceita
   texto digitado + Tab: precisa escolher o item. Agora tenta select(), abrir e clicar no ListItem, Alt+Seta + Enter.
+  5o teste: faltou a 2a ECCN. Profile Card tem ECCN Product e ECCN Document (as duas EAR99, logo abaixo da Phase na
+  mesma coluna): o robo acha a Phase pelo valor e pega as 2 listas abaixo dela (posicao relativa, nao fixa).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

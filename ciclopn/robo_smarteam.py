@@ -53,10 +53,29 @@ def achar_campos(campos: List, pn_antigo: str, pn_novo: str) -> dict:
             if i + 1 < len(campos) and campos[i + 1].tipo == "Edit":
                 projeto = campos[i + 1]
             break
+    return {"pn": pn[0], "projeto": projeto, "eccn": achar_eccns(campos)}
+
+
+FASES = ("PRODUCTION RELEASE", "PRELIMINARY DESIGN", "UNVALIDATED RELEASE")
+
+
+def achar_eccns(campos: List) -> List:
+    """ECCN Product e ECCN Document (5o teste real: as duas sao obrigatorias). Na ficha elas ficam logo abaixo da
+    lista Phase, na mesma coluna: acha a Phase pelo valor e pega as 2 listas seguintes para baixo. Sem posicao na
+    tela (testes antigos), cai na regra da ordem: 2a lista."""
     listas = [c for c in campos if c.tipo == "ComboBox" and c.classe == "SMTLookupCombo"]
+    fase = [c for c in listas if (c.valor or "").strip().upper() in FASES]
+    if fase and all(getattr(c, "retangulo", None) for c in listas):
+        esq, topo = fase[0].retangulo
+        abaixo = sorted((c for c in listas if c is not fase[0] and abs(c.retangulo[0] - esq) <= 20
+                         and c.retangulo[1] > topo), key=lambda c: c.retangulo[1])
+        if len(abaixo) >= 2:
+            return abaixo[:2]
+        raise ErroRobo("Profile Card: achei {} lista(s) abaixo da Phase (esperava ECCN Product e ECCN Document)".format(
+            len(abaixo)))
     if len(listas) < 2:
-        raise ErroRobo("Profile Card: esperava pelo menos 2 listas (ECCN e a 2a), achei {}".format(len(listas)))
-    return {"pn": pn[0], "projeto": projeto, "eccn": listas[1]}
+        raise ErroRobo("Profile Card: esperava pelo menos 2 listas (ECCN), achei {}".format(len(listas)))
+    return [listas[1]]
 
 
 def codigo_de_projeto(pn_novo: str, config: Config) -> str:
@@ -137,12 +156,18 @@ class Robo(object):
                 self.tela.digitar(alvo["projeto"], codigo)
                 self._passo("Project Code vazio: preenchido com {}".format(codigo))
         eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
-        self.tela.digitar(alvo["eccn"], eccn, lista=True)
-        lido = {k: self.tela.valor(c) for k, c in alvo.items() if c is not None}
+        for lista in alvo["eccn"]:
+            if (self.tela.valor(lista) or "").strip().upper() != eccn.upper():
+                self.tela.digitar(lista, eccn, lista=True)
+        lido = {k: self.tela.valor(c) for k, c in alvo.items() if c is not None and k != "eccn"}
+        for i, lista in enumerate(alvo["eccn"], 1):
+            lido["eccn{}".format(i)] = self.tela.valor(lista)
         if (lido["pn"] or "").strip().upper() != pn_novo.strip().upper():
             raise ErroRobo("Profile Card: o Part Number ficou {!r} (esperado {}); nao cliquei OK".format(lido["pn"], pn_novo))
-        if (lido["eccn"] or "").strip().upper() != eccn.upper():
-            raise ErroRobo("Profile Card: o ECCN ficou {!r} (esperado {}); nao cliquei OK".format(lido["eccn"], eccn))
+        for i in range(1, len(alvo["eccn"]) + 1):
+            if (lido["eccn{}".format(i)] or "").strip().upper() != eccn.upper():
+                raise ErroRobo("Profile Card: o ECCN {} ficou {!r} (esperado {}); nao cliquei OK".format(
+                    i, lido["eccn{}".format(i)], eccn))
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
         self.tela.clicar(janela, "OK")
@@ -185,8 +210,9 @@ class Robo(object):
 
 
 class ControleTela(object):
-    def __init__(self, tipo, classe, valor, wrapper=None):
+    def __init__(self, tipo, classe, valor, wrapper=None, retangulo=None):
         self.tipo, self.classe, self.valor, self.wrapper = tipo, classe, valor, wrapper
+        self.retangulo = retangulo   # (esquerda, topo) na tela, so para posicao relativa entre campos
 
 
 class JanelaTela(object):
@@ -389,7 +415,13 @@ class TelaPywinauto(object):
         saida = []
         for el in caixa.children():
             info = el.element_info
-            saida.append(ControleTela(str(info.control_type or ""), str(info.class_name or ""), self._ler(el), el))
+            try:
+                r = el.rectangle()
+                retangulo = (r.left, r.top)
+            except Exception:
+                retangulo = None
+            saida.append(ControleTela(str(info.control_type or ""), str(info.class_name or ""), self._ler(el), el,
+                                      retangulo))
         return saida
 
     @staticmethod
