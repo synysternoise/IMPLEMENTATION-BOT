@@ -162,10 +162,28 @@ class TelaPywinauto(object):
         self.desktop = Desktop(backend="uia")
 
     def _catia(self):
-        for w in self.desktop.windows(visible_only=True):
-            if str(w.element_info.name or "").startswith("CATIA V5"):
-                return w
-        raise ErroRobo("janela do CATIA nao encontrada")
+        """Janela principal do CATIA. 1o teste real: desktop.windows() nao a devolveu; agora procura pelo
+        Windows (EnumWindows) por titulo com "CATIA V5" ou classe CATDlgDocument, e restaura se minimizada."""
+        import win32con  # type: ignore
+        import win32gui  # type: ignore
+        achadas, vistas = [], []
+
+        def ver(hwnd, _):
+            titulo = win32gui.GetWindowText(hwnd)
+            classe = win32gui.GetClassName(hwnd)
+            if win32gui.IsWindowVisible(hwnd) and titulo:
+                vistas.append("{!r} ({})".format(titulo, classe))
+            if "CATIA V5" in titulo or classe.startswith("CATDlgDocument"):
+                achadas.append(hwnd)
+            return True
+
+        win32gui.EnumWindows(ver, None)
+        if not achadas:
+            raise ErroRobo("janela do CATIA nao encontrada. Janelas abertas: {}".format("; ".join(vistas[:40])))
+        hwnd = achadas[0]
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        return self.desktop.window(handle=hwnd).wrapper_object()
 
     def menu_catia(self, caminho: List[str]) -> None:
         catia = self._catia()
