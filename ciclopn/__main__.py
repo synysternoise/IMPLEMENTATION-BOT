@@ -200,7 +200,10 @@ def _executar(args, config: Config) -> int:
             from .robo_smarteam import executar as robo
             final = robo(config, pedido.pn_antigo, pedido.pn_novo,
                          conferir=lambda: _conferir_novo(smarteam, pedido.pn_novo))
-            print("ROBO OK: " + final)
+            if final.startswith("parcial"):
+                print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
+            else:
+                print("ROBO OK: " + final)
         return 0 if resultado.sucesso else 1
 
     if args.comando == "sonda":

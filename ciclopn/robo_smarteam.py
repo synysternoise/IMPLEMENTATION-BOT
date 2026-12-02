@@ -31,6 +31,10 @@ class ErroRobo(ErroCicloPN):
     pass
 
 
+class ParadaManual(ErroRobo):
+    """O robo parou de proposito, deixando a tela pronta para o usuario terminar (nao e falha)."""
+
+
 def escapar_teclas(texto: str) -> str:
     """type_keys do pywinauto trata + ^ % ~ ( ) { } como comandos."""
     return "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in texto)
@@ -164,10 +168,14 @@ class Robo(object):
             lido["eccn{}".format(i)] = self.tela.valor(lista)
         if (lido["pn"] or "").strip().upper() != pn_novo.strip().upper():
             raise ErroRobo("Profile Card: o Part Number ficou {!r} (esperado {}); nao cliquei OK".format(lido["pn"], pn_novo))
-        for i in range(1, len(alvo["eccn"]) + 1):
-            if (lido["eccn{}".format(i)] or "").strip().upper() != eccn.upper():
-                raise ErroRobo("Profile Card: o ECCN {} ficou {!r} (esperado {}); nao cliquei OK".format(
-                    i, lido["eccn{}".format(i)], eccn))
+        faltam = [i for i in range(1, len(alvo["eccn"]) + 1)
+                  if (lido["eccn{}".format(i)] or "").strip().upper() != eccn.upper()]
+        if faltam:
+            # 6o teste real: tecla mandada as cegas apagou o PN e o Esc fechou a ficha. Agora nada disso:
+            # a ficha fica aberta, preenchida no que deu, e o usuario escolhe a lista e segue.
+            raise ParadaManual("Profile Card aberto com Part Number {} e Project Code preenchidos. Falta voce: escolher "
+                               "{} na(s) ECCN ({} de {}), clicar OK e fazer o check-in (SmarTeam > Life Cycle > "
+                               "Check In)".format(pn_novo, eccn, len(faltam), len(alvo["eccn"]), len(alvo["eccn"])))
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
         self.tela.clicar(janela, "OK")
@@ -187,6 +195,9 @@ class Robo(object):
     def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
         try:
             return self._executar(pn_antigo, pn_novo, conferir)
+        except ParadaManual as e:
+            self._passo("PAREI PARA VOCE: {}".format(e))
+            return "parcial - " + str(e)
         except Exception as e:
             arquivo = ""
             try:
@@ -448,48 +459,32 @@ class TelaPywinauto(object):
         time.sleep(0.5)
 
     def escolher_na_lista(self, controle, texto: str) -> None:
-        """Lista do SmarTeam (SMTLookupCombo). 4o teste real: digitar no campo dela + Tab nao escolhe o item.
-        Tenta, conferindo o valor depois de cada um: selecionar pela automacao, abrir a lista e clicar no item
-        com esse nome, e por fim abrir com Alt+Seta e digitar + Enter."""
-        from pywinauto.keyboard import send_keys  # type: ignore
+        """Lista do SmarTeam (SMTLookupCombo). Por dentro e uma lista comum do Windows (o campo de texto dela tem o
+        id 1001, padrao do ComboBox): escolhe o item pela mensagem do Windows (pywinauto win32), sem mouse e sem
+        teclado; depois tenta a selecao da automacao (UIA). Nunca manda tecla as cegas (6o teste real: apagou o PN)
+        nem Esc (fechou a ficha). Se nada der, deixa como esta: o robo confere e para para o usuario."""
         combo = controle.wrapper
         alvo = texto.strip().upper()
 
         def certo() -> bool:
             return (self._ler(combo) or "").strip().upper() == alvo
 
-        def selecionar():
+        def pelo_windows():
+            from pywinauto.controls.win32_controls import ComboBoxWrapper  # type: ignore
+            hwnd = int(combo.element_info.handle or 0)
+            if not hwnd:
+                raise ErroRobo("lista sem handle do Windows")
+            caixa = ComboBoxWrapper(hwnd)
+            itens = [str(i) for i in caixa.item_texts()]
+            achado = next((i for i in itens if i.strip().upper() == alvo), None)
+            if achado is None:
+                raise ErroRobo("{} nao esta na lista ({})".format(texto, ", ".join(itens[:30])))
+            caixa.select(achado)
+
+        def pela_automacao():
             combo.select(texto)
 
-        def abrir_e_clicar():
-            try:
-                combo.expand()
-            except Exception:
-                combo.click_input()
-            time.sleep(1.0)
-            for janela in self.desktop.windows(visible_only=True):
-                try:
-                    for item in janela.descendants(control_type="ListItem"):
-                        if str(item.element_info.name or "").strip().upper() == alvo:
-                            item.click_input()
-                            return
-                except Exception:
-                    continue
-            for item in combo.descendants(control_type="ListItem"):
-                if str(item.element_info.name or "").strip().upper() == alvo:
-                    item.click_input()
-                    return
-
-        def teclado():
-            try:
-                combo.children(control_type="Edit")[0].click_input()
-            except Exception:
-                combo.click_input()
-            send_keys("%{DOWN}")
-            time.sleep(0.8)
-            send_keys(escapar_teclas(texto) + "{ENTER}", with_spaces=True)
-
-        for tentativa in (selecionar, abrir_e_clicar, teclado):
+        for tentativa in (pelo_windows, pela_automacao):
             try:
                 tentativa()
             except Exception as e:
@@ -498,11 +493,6 @@ class TelaPywinauto(object):
             if certo():
                 log.info("ROBO | lista: %s escolhido por %s", texto, tentativa.__name__)
                 return
-            try:
-                send_keys("{ESC}")   # fecha lista que tenha ficado aberta
-            except Exception:
-                pass
-
 
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
              anotar: Callable[[str], None] = print) -> str:

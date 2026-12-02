@@ -210,6 +210,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   texto digitado + Tab: precisa escolher o item. Agora tenta select(), abrir e clicar no ListItem, Alt+Seta + Enter.
   5o teste: faltou a 2a ECCN. Profile Card tem ECCN Product e ECCN Document (as duas EAR99, logo abaixo da Phase na
   mesma coluna): o robo acha a Phase pelo valor e pega as 2 listas abaixo dela (posicao relativa, nao fixa).
+  6o teste: escolher na lista falhou (UIA "An event was unable to invoke any of the subscribers"); a tentativa por
+  teclado escreveu no campo errado (apagou o PN) e o Esc fechou o Profile Card. Removidos teclado as cegas e Esc.
+  Lista agora pela mensagem do Windows (ComboBoxWrapper win32 pelo handle; o Edit 1001 indica ComboBox padrao) e
+  depois UIA select. Se nao entrar: ParadaManual, a ficha fica aberta preenchida e o usuario escolhe, OK e check-in.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

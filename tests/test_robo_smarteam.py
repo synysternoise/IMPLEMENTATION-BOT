@@ -127,11 +127,15 @@ class TesteRobo(unittest.TestCase):
             self.rodar(tela)
         self.assertNotIn("clicar btnOK em SmarTeam", tela.acoes)
 
-    def test_eccn_que_nao_entrou_nao_clica_ok(self):
+    def test_eccn_que_nao_entrou_para_com_a_ficha_aberta_para_o_usuario(self):
         tela = TelaFalsa(eccn_aceita=False)
-        with self.assertRaisesRegex(ErroRobo, "ECCN"):
-            self.rodar(tela)
+        final = self.rodar(tela)
+        self.assertTrue(final.startswith("parcial"))
+        self.assertIn("escolher EAR99", final)
         self.assertNotIn("clicar OK em Profile Card", tela.acoes)
+        self.assertFalse(any(a.startswith("menu SmarTeam > Life Cycle") for a in tela.acoes))
+        self.assertEqual(tela.falhas, [])                          # nao e falha: nada gravado
+        self.assertEqual(tela.campos_ficha[9].valor, "P-519")      # PN continua preenchido
 
     def test_check_in_sem_botao_conhecido_pede_o_clique(self):
         tela = TelaFalsa(botao_check_in="Executar")
