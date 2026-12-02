@@ -19,7 +19,9 @@ def ficha(pn="P-501", projeto=""):
 
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
-                 projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo=""):
+                 projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False):
+        self.nome_so_pelo_teclado = nome_so_pelo_teclado
+        self.falhas = []
         self.acoes = []
         self.aviso_catia = aviso_catia
         self.nome_arquivo = ControleTela("Edit", "SMTEdit", nome_arquivo)
@@ -60,7 +62,17 @@ class TelaFalsa(object):
     def campos(self, janela):
         return self.campos_ficha
 
+    def digitar_no_foco(self, janela, texto):
+        self.nome_arquivo.valor = texto
+        self.acoes.append("teclado {}".format(texto))
+
+    def registrar_falha(self, config, motivo):
+        self.falhas.append(motivo)
+        return "robo_falha.txt"
+
     def digitar(self, controle, texto, lista=False):
+        if controle is self.nome_arquivo and self.nome_so_pelo_teclado:
+            return
         if lista and not self.eccn_aceita:
             return
         controle.valor = texto
@@ -90,6 +102,18 @@ class TesteRobo(unittest.TestCase):
         tela = TelaFalsa(aviso_catia=False, nome_arquivo="P-519")
         self.rodar(tela)
         self.assertEqual(tela.acoes[:2], ["menu SmarTeam > Save As...", "clicar Save em TfrmSaveAsDialog"])
+
+    def test_file_name_pelo_teclado_quando_o_campo_nao_aceita(self):
+        tela = TelaFalsa(nome_so_pelo_teclado=True)
+        self.rodar(tela)
+        self.assertIn("teclado P-519", tela.acoes)
+        self.assertLess(tela.acoes.index("teclado P-519"), tela.acoes.index("clicar Save em TfrmSaveAsDialog"))
+
+    def test_falha_grava_a_tela_e_cita_o_arquivo(self):
+        tela = TelaFalsa(erros=("Error No: 00208 Unauthorized operation",))
+        with self.assertRaisesRegex(ErroRobo, "robo_falha.txt"):
+            self.rodar(tela)
+        self.assertEqual(len(tela.falhas), 1)
 
     def test_project_code_preenchido_nao_e_trocado(self):
         tela = TelaFalsa(projeto="X12")

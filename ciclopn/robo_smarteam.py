@@ -99,7 +99,14 @@ class Robo(object):
             raise ErroRobo("Configuration Manager sem o campo File Name")
         nome = edits[-1]
         if (self.tela.valor(nome) or "").strip().upper() != pn_novo.strip().upper():
-            self.tela.digitar(nome, pn_novo)
+            try:
+                self.tela.digitar(nome, pn_novo)
+            except Exception as e:
+                self._passo("File Name: digitar no campo falhou ({}), vou pelo teclado".format(e))
+        if (self.tela.valor(nome) or "").strip().upper() != pn_novo.strip().upper():
+            # 3o teste real: parou aqui. Ao abrir, o cursor ja esta no File Name (espiao): digita no foco.
+            self._passo("File Name ainda {!r}: digitando pelo teclado no campo com o cursor".format(self.tela.valor(nome)))
+            self.tela.digitar_no_foco(janela, pn_novo)
         lido = (self.tela.valor(nome) or "").strip()
         if lido.upper() != pn_novo.strip().upper():
             raise ErroRobo("File Name ficou {!r} (esperado {}); nao cliquei Save".format(lido, pn_novo))
@@ -153,6 +160,19 @@ class Robo(object):
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
 
     def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
+        try:
+            return self._executar(pn_antigo, pn_novo, conferir)
+        except Exception as e:
+            arquivo = ""
+            try:
+                arquivo = self.tela.registrar_falha(self.config, str(e))
+            except Exception as e2:   # o registro nunca esconde o erro original
+                log.warning("ROBO | nao consegui registrar a tela da falha: %s", e2)
+            if arquivo:
+                raise ErroRobo("{} | o que estava na tela foi gravado em {} (me mande esse arquivo)".format(e, arquivo))
+            raise
+
+    def _executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
         self.save_as(pn_novo)
         self.tratar_erros(aceitar_obrigatorio=True)
         self.profile_card(pn_antigo, pn_novo)
@@ -287,6 +307,47 @@ class TelaPywinauto(object):
             return None
         hwnd, nome = achadas[0]
         return JanelaTela(nome, self.desktop.window(handle=hwnd).wrapper_object())
+
+    def digitar_no_foco(self, janela, texto: str) -> None:
+        from pywinauto.keyboard import send_keys  # type: ignore
+        try:
+            janela.wrapper.set_focus()
+        except Exception:
+            pass
+        time.sleep(0.5)
+        send_keys("^a{BACKSPACE}" + escapar_teclas(texto), with_spaces=True)
+        time.sleep(0.5)
+
+    def registrar_falha(self, config: Config, motivo: str) -> str:
+        """Grava <raiz>/robo_falha.txt com o motivo e os controles das janelas do CATIA/SmarTeam abertas."""
+        import win32gui  # type: ignore
+        from pathlib import Path
+        linhas = ["Robo parou: " + motivo, ""]
+        janelas = []
+
+        def ver(hwnd, _):
+            if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd):
+                janelas.append((hwnd, win32gui.GetWindowText(hwnd), win32gui.GetClassName(hwnd)))
+            return True
+
+        win32gui.EnumWindows(ver, None)
+        frente = win32gui.GetForegroundWindow()
+        for hwnd, titulo, cls in janelas:
+            interessa = hwnd == frente or cls.startswith("T") or "CATIA" in titulo or "SmarTeam" in titulo or \
+                titulo in ("Save", "Profile Card", "Configuration Manager")
+            linhas.append("JANELA {!r} classe {}{}".format(titulo, cls, " (NA FRENTE)" if hwnd == frente else ""))
+            if not interessa or titulo.startswith("CATIA V5"):
+                continue
+            try:
+                for el in self.desktop.window(handle=hwnd).wrapper_object().descendants()[:300]:
+                    info = el.element_info
+                    linhas.append("    {} {!r} id={} classe={} valor={!r}".format(
+                        info.control_type, info.name, info.automation_id, info.class_name, self._ler(el)))
+            except Exception as e:
+                linhas.append("    (nao li os controles: {})".format(e))
+        arquivo = Path(str(config.raiz)) / "robo_falha.txt"
+        arquivo.write_text("\n".join(linhas), encoding="utf-8")
+        return str(arquivo)
 
     def campos_classe(self, janela, classe: str) -> List[ControleTela]:
         saida = []
