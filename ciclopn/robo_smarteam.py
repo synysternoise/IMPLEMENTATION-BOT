@@ -9,7 +9,8 @@ Telas (espiao de 2026-12-01):
        - Part Number: o campo cujo valor e o PN antigo;
        - Project Code: o campo logo depois do que mostra a versao do CATIA ("CATIAV5..."), preenchido so se vazio;
        - ECCN Product e ECCN Document: as 2 listas abaixo da Phase (sem posicao: a 2a lista da ficha).
-     Digita, confere lendo de volta e so entao clica "OK".
+     Digita, confere lendo de volta e so entao clica "OK". ECCN que nao entrar: a ficha fica aberta, o usuario
+     escolhe e clica OK, e o robo espera a ficha fechar e segue (ROBO_ESPERA_USUARIO, padrao 300 s).
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
      "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
 Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espera a janela certa (tempo limite)
@@ -103,6 +104,7 @@ class Robo(object):
     def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print):
         self.tela, self.config, self.anotar = tela, config, anotar
         self.espera = float(config.get("ROBO_ESPERA_SEGUNDOS", "60"))
+        self.arquivo_tela = ""   # robo_falha.txt ja gravado nesta execucao (nao grava de novo)
 
     def _passo(self, texto: str) -> None:
         log.info("ROBO | %s", texto)
@@ -187,13 +189,36 @@ class Robo(object):
                   if (lido["eccn{}".format(i)] or "").strip().upper() != eccn.upper()]
         if faltam:
             # 6o teste real: tecla mandada as cegas apagou o PN e o Esc fechou a ficha. Agora nada disso:
-            # a ficha fica aberta, preenchida no que deu, e o usuario escolhe a lista e segue.
-            raise ParadaManual("Profile Card aberto com Part Number {} e Project Code preenchidos. Falta voce: escolher "
-                               "{} na(s) ECCN ({} de {} que achei), clicar OK e fazer o check-in (SmarTeam > Life "
-                               "Cycle > Check In)".format(pn_novo, eccn, len(faltam), len(alvo["eccn"])))
+            # a ficha fica aberta, preenchida no que deu, o usuario escolhe a lista e clica OK, e o robo segue.
+            self._esperar_usuario(janela, alvo["eccn"], eccn, len(faltam), pn_novo)
+            return
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
         self.tela.clicar(janela, "OK")
+
+    def _esperar_usuario(self, janela, listas: List, eccn: str, faltam: int, pn_novo: str) -> None:
+        """Pedido do usuario em 2026-12-02 ("preciso finalizar esse ciclo"): a ECCN que o robo nao conseguiu escolher
+        nao para mais o ciclo. A ficha fica aberta; o usuario escolhe a(s) ECCN e clica OK; o robo espera a ficha
+        fechar (tempo limite ROBO_ESPERA_USUARIO) e segue com o check-in. Sem tecla e sem clique do robo na ficha."""
+        limite = float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
+        passo = 0.5
+        try:
+            self.arquivo_tela = self.tela.registrar_falha(
+                self.config, "ECCN nao escolhida pelo robo; ficha deixada aberta para o usuario") or ""
+        except Exception as e:   # o registro nunca atrapalha o ciclo
+            log.warning("ROBO | nao consegui registrar a tela: %s", e)
+        self._passo("FALTA VOCE: no Profile Card escolha {} na(s) ECCN ({} de {} que achei) e clique OK. Eu espero "
+                    "ate {:.0f} s e continuo sozinho com o check-in.".format(eccn, faltam, len(listas), limite))
+        ultimos = []
+        for _ in range(max(1, int(limite / passo))):
+            ultimos = [self.tela.valor(c) for c in listas]
+            if not self.tela.aberta(janela, passo):
+                self._passo("Profile Card fechado (ECCN lidas por ultimo: {}); seguindo para o check-in".format(
+                    ", ".join(repr(v or "") for v in ultimos)))
+                return
+        raise ParadaManual("esperei {:.0f} s e o Profile Card continua aberto (Part Number {} e Project Code ja "
+                           "preenchidos). Falta voce: escolher {} na(s) ECCN, clicar OK e fazer o check-in (SmarTeam > "
+                           "Life Cycle > Check In)".format(limite, pn_novo, eccn))
 
     def check_in(self) -> None:
         self._passo("menu SmarTeam > Life Cycle > Check In")
@@ -212,9 +237,10 @@ class Robo(object):
             return self._executar(pn_antigo, pn_novo, conferir)
         except ParadaManual as e:
             # 7o teste real: a parada nao gravava a tela, e sem ela nao da para ver as listas da ficha.
-            arquivo = ""
+            arquivo = self.arquivo_tela
             try:
-                arquivo = self.tela.registrar_falha(self.config, "parada para o usuario: {}".format(e))
+                if not arquivo:
+                    arquivo = self.tela.registrar_falha(self.config, "parada para o usuario: {}".format(e))
             except Exception as e2:
                 log.warning("ROBO | nao consegui registrar a tela da parada: %s", e2)
             texto = str(e) + (" | tela gravada em {} (me mande esse arquivo)".format(arquivo) if arquivo else "")
@@ -408,6 +434,14 @@ class TelaPywinauto(object):
         arquivo = Path(str(config.raiz)) / "robo_falha.txt"
         arquivo.write_text("\n".join(linhas), encoding="utf-8")
         return str(arquivo)
+
+    def aberta(self, janela, segundos: float = 0.5) -> bool:
+        """Espera 'segundos' e diz se a janela ainda esta aberta (janela fechada da erro ao consultar: False)."""
+        time.sleep(segundos)
+        try:
+            return bool(janela.wrapper.is_visible())
+        except Exception:
+            return False
 
     def campos_classe(self, janela, classe: str) -> List[ControleTela]:
         saida = []

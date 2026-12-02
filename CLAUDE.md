@@ -218,6 +218,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   so 1 lista (caiu na regra da ordem, Phase nao reconhecida ou campo sem posicao) e a escolha falhou sem dizer por
   que no terminal. Agora: o terminal mostra as listas lidas (valor e posicao) e o motivo de cada tentativa; a
   parada tambem grava robo_falha.txt; lista com valor vazio le o campo de dentro. Proximo: ler esse arquivo.
+  Usuario (2026-12-02): "preciso finalizar esse ciclo". ECCN que o robo nao escolher nao para mais o ciclo: a
+  ficha fica aberta, o usuario escolhe e clica OK, o robo espera a ficha fechar (ROBO_ESPERA_USUARIO, 300 s) e
+  segue com o check-in. Proximo: ver a janela "Check In: CATIA Product" (botao) e o conferir do PN novo.
+  Caminho limpo em paralelo: pedir ao admin do SmarTeam a permissao de Add pela API (check_in por API ja escrito).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

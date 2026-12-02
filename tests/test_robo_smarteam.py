@@ -19,7 +19,10 @@ def ficha(pn="P-501", projeto=""):
 
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
-                 projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False):
+                 projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False,
+                 usuario_fecha_apos=None):
+        self.usuario_fecha_apos = usuario_fecha_apos   # None: usuario nunca fecha a ficha; N: fecha na N-esima consulta
+        self.consultas_ficha = 0
         self.nome_so_pelo_teclado = nome_so_pelo_teclado
         self.falhas = []
         self.acoes = []
@@ -83,11 +86,22 @@ class TelaFalsa(object):
     def valor(self, controle):
         return controle.valor
 
+    def aberta(self, janela, segundos=0.5):
+        self.consultas_ficha += 1
+        if self.usuario_fecha_apos is not None and self.consultas_ficha >= self.usuario_fecha_apos:
+            for c in self.campos_ficha:
+                if c.tipo == "ComboBox" and not c.valor:
+                    c.valor = "EAR99"                     # o usuario escolheu e clicou OK
+            self.acoes.append("usuario fechou a ficha")
+            return False
+        return True
+
 
 class TesteRobo(unittest.TestCase):
-    def rodar(self, tela, conferir=None, anotacoes=None):
+    def rodar(self, tela, conferir=None, anotacoes=None, config=None):
         anotar = anotacoes.append if anotacoes is not None else (lambda t: None)
-        return Robo(tela, Config({}), anotar=anotar).executar("P-501", "P-519", conferir)
+        return Robo(tela, config or Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotar).executar("P-501", "P-519",
+                                                                                                    conferir)
 
     def test_caminho_feliz(self):
         tela = TelaFalsa()
@@ -140,13 +154,35 @@ class TesteRobo(unittest.TestCase):
         self.assertNotIn("clicar OK em Profile Card", tela.acoes)
         self.assertFalse(any(a.startswith("menu SmarTeam > Life Cycle") for a in tela.acoes))
         self.assertEqual(len(tela.falhas), 1)
-        self.assertTrue(tela.falhas[0].startswith("parada para o usuario"))
+        self.assertIn("ficha deixada aberta para o usuario", tela.falhas[0])
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")      # PN continua preenchido
         texto = "\n".join(anotacoes)
         self.assertIn("so achei 1 ECCN", texto)                    # sem posicao: diz por que achou so 1
         self.assertIn("4 lista(s) na ficha", texto)
         self.assertIn("'Production Release'", texto)
         self.assertIn("lista ECCN: pelo_windows falhou: EAR99 nao esta na lista", texto)
+
+    def test_eccn_que_nao_entrou_espera_o_usuario_e_segue_com_o_check_in(self):
+        tela = TelaFalsa(eccn_aceita=False, usuario_fecha_apos=3)
+        anotacoes = []
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes)
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertNotIn("clicar OK em Profile Card", tela.acoes)  # o OK da ficha e do usuario
+        self.assertLess(tela.acoes.index("usuario fechou a ficha"),
+                        tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
+        self.assertIn("clicar OK em Check In", tela.acoes)
+        self.assertEqual(len(tela.falhas), 1)                      # tela gravada uma vez, na hora da espera
+        texto = "\n".join(anotacoes)
+        self.assertIn("FALTA VOCE: no Profile Card escolha EAR99", texto)
+        self.assertIn("seguindo para o check-in", texto)
+
+    def test_espera_do_usuario_tem_tempo_limite(self):
+        tela = TelaFalsa(eccn_aceita=False)
+        final = self.rodar(tela, config=Config({"ROBO_ESPERA_USUARIO": "2"}))
+        self.assertTrue(final.startswith("parcial"))
+        self.assertIn("esperei 2 s", final)
+        self.assertEqual(tela.consultas_ficha, 4)                  # 2 s / 0,5 s
+        self.assertEqual(len(tela.falhas), 1)                      # nao grava a tela de novo na parada
 
     def test_check_in_sem_botao_conhecido_pede_o_clique(self):
         tela = TelaFalsa(botao_check_in="Executar")
