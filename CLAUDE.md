@@ -206,6 +206,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Robo, 2o teste real: antes do Configuration Manager o CATIA abre "Save" (documento somente leitura modificado,
   OK/Cancel) e o File Name do Configuration Manager pode vir vazio: o robo clica OK e escreve o PN novo no File Name
   (ultimo SMTEdit). Janelas procuradas tambem por EnumWindows (as do CATIA nao aparecem no desktop UIA).
+  Robo, 4o teste real: Save As, erro de obrigatorio, PN e Project Code OK; o ECCN Product (SMTLookupCombo) nao aceita
+  texto digitado + Tab: precisa escolher o item. Agora tenta select(), abrir e clicar no ListItem, Alt+Seta + Enter.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

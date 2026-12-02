@@ -407,15 +407,69 @@ class TelaPywinauto(object):
         return self._ler(controle.wrapper)
 
     def digitar(self, controle, texto: str, lista: bool = False) -> None:
+        if lista:
+            self.escolher_na_lista(controle, texto)
+            return
         alvo = controle.wrapper
-        if lista:   # lista do SmarTeam: digita no campo de texto dela e sai com Tab
+        alvo.click_input()
+        alvo.type_keys("^a{BACKSPACE}" + escapar_teclas(texto), with_spaces=True)
+        time.sleep(0.5)
+
+    def escolher_na_lista(self, controle, texto: str) -> None:
+        """Lista do SmarTeam (SMTLookupCombo). 4o teste real: digitar no campo dela + Tab nao escolhe o item.
+        Tenta, conferindo o valor depois de cada um: selecionar pela automacao, abrir a lista e clicar no item
+        com esse nome, e por fim abrir com Alt+Seta e digitar + Enter."""
+        from pywinauto.keyboard import send_keys  # type: ignore
+        combo = controle.wrapper
+        alvo = texto.strip().upper()
+
+        def certo() -> bool:
+            return (self._ler(combo) or "").strip().upper() == alvo
+
+        def selecionar():
+            combo.select(texto)
+
+        def abrir_e_clicar():
             try:
-                alvo = controle.wrapper.children(control_type="Edit")[0]
+                combo.expand()
+            except Exception:
+                combo.click_input()
+            time.sleep(1.0)
+            for janela in self.desktop.windows(visible_only=True):
+                try:
+                    for item in janela.descendants(control_type="ListItem"):
+                        if str(item.element_info.name or "").strip().upper() == alvo:
+                            item.click_input()
+                            return
+                except Exception:
+                    continue
+            for item in combo.descendants(control_type="ListItem"):
+                if str(item.element_info.name or "").strip().upper() == alvo:
+                    item.click_input()
+                    return
+
+        def teclado():
+            try:
+                combo.children(control_type="Edit")[0].click_input()
+            except Exception:
+                combo.click_input()
+            send_keys("%{DOWN}")
+            time.sleep(0.8)
+            send_keys(escapar_teclas(texto) + "{ENTER}", with_spaces=True)
+
+        for tentativa in (selecionar, abrir_e_clicar, teclado):
+            try:
+                tentativa()
+            except Exception as e:
+                log.info("ROBO | lista: %s falhou: %s", tentativa.__name__, e)
+            time.sleep(0.8)
+            if certo():
+                log.info("ROBO | lista: %s escolhido por %s", texto, tentativa.__name__)
+                return
+            try:
+                send_keys("{ESC}")   # fecha lista que tenha ficado aberta
             except Exception:
                 pass
-        alvo.click_input()
-        alvo.type_keys("^a{BACKSPACE}" + escapar_teclas(texto) + ("{TAB}" if lista else ""), with_spaces=True)
-        time.sleep(0.5)
 
 
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
