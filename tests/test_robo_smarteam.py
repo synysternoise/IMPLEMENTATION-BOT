@@ -29,6 +29,7 @@ class TelaFalsa(object):
         self.botao_check_in = botao_check_in
         self.campos_ficha = ficha(projeto=projeto)
         self.eccn_aceita = eccn_aceita
+        self.motivos_lista = []
 
     def menu_catia(self, caminho):
         self.acoes.append("menu " + " > ".join(caminho))
@@ -74,6 +75,7 @@ class TelaFalsa(object):
         if controle is self.nome_arquivo and self.nome_so_pelo_teclado:
             return
         if lista and not self.eccn_aceita:
+            self.motivos_lista.append("pelo_windows falhou: EAR99 nao esta na lista")
             return
         controle.valor = texto
         self.acoes.append("digitar {}".format(texto))
@@ -83,8 +85,9 @@ class TelaFalsa(object):
 
 
 class TesteRobo(unittest.TestCase):
-    def rodar(self, tela, conferir=None):
-        return Robo(tela, Config({}), anotar=lambda t: None).executar("P-501", "P-519", conferir)
+    def rodar(self, tela, conferir=None, anotacoes=None):
+        anotar = anotacoes.append if anotacoes is not None else (lambda t: None)
+        return Robo(tela, Config({}), anotar=anotar).executar("P-501", "P-519", conferir)
 
     def test_caminho_feliz(self):
         tela = TelaFalsa()
@@ -129,13 +132,21 @@ class TesteRobo(unittest.TestCase):
 
     def test_eccn_que_nao_entrou_para_com_a_ficha_aberta_para_o_usuario(self):
         tela = TelaFalsa(eccn_aceita=False)
-        final = self.rodar(tela)
+        anotacoes = []
+        final = self.rodar(tela, anotacoes=anotacoes)
         self.assertTrue(final.startswith("parcial"))
         self.assertIn("escolher EAR99", final)
+        self.assertIn("robo_falha.txt", final)                     # 7o teste: a parada grava a tela
         self.assertNotIn("clicar OK em Profile Card", tela.acoes)
         self.assertFalse(any(a.startswith("menu SmarTeam > Life Cycle") for a in tela.acoes))
-        self.assertEqual(tela.falhas, [])                          # nao e falha: nada gravado
+        self.assertEqual(len(tela.falhas), 1)
+        self.assertTrue(tela.falhas[0].startswith("parada para o usuario"))
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")      # PN continua preenchido
+        texto = "\n".join(anotacoes)
+        self.assertIn("so achei 1 ECCN", texto)                    # sem posicao: diz por que achou so 1
+        self.assertIn("4 lista(s) na ficha", texto)
+        self.assertIn("'Production Release'", texto)
+        self.assertIn("lista ECCN: pelo_windows falhou: EAR99 nao esta na lista", texto)
 
     def test_check_in_sem_botao_conhecido_pede_o_clique(self):
         tela = TelaFalsa(botao_check_in="Executar")

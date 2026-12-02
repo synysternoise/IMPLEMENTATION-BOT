@@ -51,10 +51,10 @@ MANIFESTO = {
     "ciclopn/ciclo.py": (369, '526a204105166dfd'),
     "ciclopn/ordem_crf.py": (135, 'fe3eca942e641853'),
     "ciclopn/smarteam_regras.py": (144, '7b465ee0b37db349'),
-    "ciclopn/sonda_smarteam.py": (536, '3909ce19120cb455'),
+    "ciclopn/sonda_smarteam.py": (537, '25f0f483d33ef692'),
     "ciclopn/copiar_pn.py": (95, 'fc3ab542518d3182'),
     "ciclopn/profile_card.py": (56, '443d862172b71dc7'),
-    "ciclopn/robo_smarteam.py": (499, '1519077f31864023'),
+    "ciclopn/robo_smarteam.py": (536, 'c0716e82b41f21ea'),
     "ciclopn/espiao.py": (257, '28405b77a67b7bbb'),
     "ciclopn/estudo_save_as.py": (531, 'aaff0a5c1eb080f6'),
 }

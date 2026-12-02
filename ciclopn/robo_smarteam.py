@@ -8,7 +8,7 @@ Telas (espiao de 2026-12-01):
   3. "Profile Card" (TfrmObjectAttribute): os campos nao tem nome na tela, so o valor. O robo acha:
        - Part Number: o campo cujo valor e o PN antigo;
        - Project Code: o campo logo depois do que mostra a versao do CATIA ("CATIAV5..."), preenchido so se vazio;
-       - ECCN: a 2a lista (SMTLookupCombo) da ficha.
+       - ECCN Product e ECCN Document: as 2 listas abaixo da Phase (sem posicao: a 2a lista da ficha).
      Digita, confere lendo de volta e so entao clica "OK".
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
      "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
@@ -80,6 +80,15 @@ def achar_eccns(campos: List) -> List:
     if len(listas) < 2:
         raise ErroRobo("Profile Card: esperava pelo menos 2 listas (ECCN), achei {}".format(len(listas)))
     return [listas[1]]
+
+
+def descrever_listas(campos: List) -> str:
+    """Resumo das listas (SMTLookupCombo) da ficha para o log: valor lido e posicao. 7o teste real: o robo achou
+    so 1 ECCN (caiu na regra da ordem) e o log nao dizia por que."""
+    listas = [c for c in campos if c.tipo == "ComboBox" and c.classe == "SMTLookupCombo"]
+    partes = ["{}: valor {!r} posicao {}".format(i, c.valor or "", getattr(c, "retangulo", None))
+              for i, c in enumerate(listas, 1)]
+    return "{} lista(s) na ficha [{}]".format(len(listas), "; ".join(partes))
 
 
 def codigo_de_projeto(pn_novo: str, config: Config) -> str:
@@ -160,9 +169,15 @@ class Robo(object):
                 self.tela.digitar(alvo["projeto"], codigo)
                 self._passo("Project Code vazio: preenchido com {}".format(codigo))
         eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
+        if len(alvo["eccn"]) < 2:
+            self._passo("so achei {} ECCN (Phase nao reconhecida pelo valor ou campo sem posicao): {}".format(
+                len(alvo["eccn"]), descrever_listas(campos)))
         for lista in alvo["eccn"]:
             if (self.tela.valor(lista) or "").strip().upper() != eccn.upper():
+                antes = len(getattr(self.tela, "motivos_lista", []))
                 self.tela.digitar(lista, eccn, lista=True)
+                for motivo in getattr(self.tela, "motivos_lista", [])[antes:]:
+                    self._passo("lista ECCN: " + motivo)
         lido = {k: self.tela.valor(c) for k, c in alvo.items() if c is not None and k != "eccn"}
         for i, lista in enumerate(alvo["eccn"], 1):
             lido["eccn{}".format(i)] = self.tela.valor(lista)
@@ -174,8 +189,8 @@ class Robo(object):
             # 6o teste real: tecla mandada as cegas apagou o PN e o Esc fechou a ficha. Agora nada disso:
             # a ficha fica aberta, preenchida no que deu, e o usuario escolhe a lista e segue.
             raise ParadaManual("Profile Card aberto com Part Number {} e Project Code preenchidos. Falta voce: escolher "
-                               "{} na(s) ECCN ({} de {}), clicar OK e fazer o check-in (SmarTeam > Life Cycle > "
-                               "Check In)".format(pn_novo, eccn, len(faltam), len(alvo["eccn"]), len(alvo["eccn"])))
+                               "{} na(s) ECCN ({} de {} que achei), clicar OK e fazer o check-in (SmarTeam > Life "
+                               "Cycle > Check In)".format(pn_novo, eccn, len(faltam), len(alvo["eccn"])))
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
         self.tela.clicar(janela, "OK")
@@ -196,8 +211,15 @@ class Robo(object):
         try:
             return self._executar(pn_antigo, pn_novo, conferir)
         except ParadaManual as e:
-            self._passo("PAREI PARA VOCE: {}".format(e))
-            return "parcial - " + str(e)
+            # 7o teste real: a parada nao gravava a tela, e sem ela nao da para ver as listas da ficha.
+            arquivo = ""
+            try:
+                arquivo = self.tela.registrar_falha(self.config, "parada para o usuario: {}".format(e))
+            except Exception as e2:
+                log.warning("ROBO | nao consegui registrar a tela da parada: %s", e2)
+            texto = str(e) + (" | tela gravada em {} (me mande esse arquivo)".format(arquivo) if arquivo else "")
+            self._passo("PAREI PARA VOCE: {}".format(texto))
+            return "parcial - " + texto
         except Exception as e:
             arquivo = ""
             try:
@@ -240,6 +262,7 @@ class TelaPywinauto(object):
         except ImportError as e:
             raise ErroRobo("falta biblioteca: {} (python -m pip install pywinauto)".format(e))
         self.desktop = Desktop(backend="uia")
+        self.motivos_lista = []   # por que a escolha na lista falhou (o robo mostra no terminal)
 
     def _catia(self):
         """Janela principal do CATIA. 1o teste real: desktop.windows() nao a devolveu; agora procura pelo
@@ -437,14 +460,26 @@ class TelaPywinauto(object):
 
     @staticmethod
     def _ler(el) -> str:
+        valor = ""
         for metodo in ("get_value", "window_text"):
             try:
                 v = getattr(el, metodo)()
                 if v is not None:
-                    return str(v)
+                    valor = str(v)
+                    break
             except Exception:
                 continue
-        return ""
+        if not valor.strip():
+            # A lista do SmarTeam pode mostrar o valor so no campo de texto de dentro (id 1001): le o filho.
+            try:
+                if str(el.element_info.control_type or "") == "ComboBox":
+                    for filho in el.children():
+                        texto = filho.window_text()
+                        if texto and texto.strip():
+                            return str(texto)
+            except Exception:
+                pass
+        return valor
 
     def valor(self, controle) -> str:
         return self._ler(controle.wrapper)
@@ -489,10 +524,12 @@ class TelaPywinauto(object):
                 tentativa()
             except Exception as e:
                 log.info("ROBO | lista: %s falhou: %s", tentativa.__name__, e)
+                self.motivos_lista.append("{} falhou: {}".format(tentativa.__name__, e))
             time.sleep(0.8)
             if certo():
                 log.info("ROBO | lista: %s escolhido por %s", texto, tentativa.__name__)
                 return
+            self.motivos_lista.append("{}: a lista ficou {!r}".format(tentativa.__name__, self._ler(combo)))
 
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
              anotar: Callable[[str], None] = print) -> str:

@@ -214,6 +214,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   teclado escreveu no campo errado (apagou o PN) e o Esc fechou o Profile Card. Removidos teclado as cegas e Esc.
   Lista agora pela mensagem do Windows (ComboBoxWrapper win32 pelo handle; o Edit 1001 indica ComboBox padrao) e
   depois UIA select. Se nao entrar: ParadaManual, a ficha fica aberta preenchida e o usuario escolhe, OK e check-in.
+  7o teste (2026-12-02): Save As, erro de obrigatorio, PN e Project Code H24 OK; parou com "ECCN (1 de 1)": achou
+  so 1 lista (caiu na regra da ordem, Phase nao reconhecida ou campo sem posicao) e a escolha falhou sem dizer por
+  que no terminal. Agora: o terminal mostra as listas lidas (valor e posicao) e o motivo de cada tentativa; a
+  parada tambem grava robo_falha.txt; lista com valor vazio le o campo de dentro. Proximo: ler esse arquivo.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

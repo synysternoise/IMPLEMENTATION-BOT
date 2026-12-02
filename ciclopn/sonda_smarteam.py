@@ -19,7 +19,7 @@ Cada etapa escreve "etapa: ..." no log antes de comecar: se abrir janela, a ulti
 """
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, List, Optional
 
 from .config import Config
@@ -240,7 +240,8 @@ def arquivos_de_exemplo(escrever) -> List[str]:
             candidatos.append(str(docs.Item(i).FullName))
     except Exception as e:
         escrever("  CATIA nao listou os documentos abertos: {}".format(e))
-    work = str(pasta_work()).lower()
+    # Caminhos do CATIA sao do Windows: compara como Windows (igual no PC; os testes rodam tambem no Linux).
+    work = str(PureWindowsPath(os.environ.get("USERPROFILE", ""), "SmarTeam", "Work")).lower()
     candidatos = [c for c in candidatos if c.lower().startswith(work)]
     if not candidatos and pasta_work().is_dir():
         candidatos = [str(pasta_work() / n) for n in sorted(os.listdir(str(pasta_work())))]
@@ -256,7 +257,7 @@ def arquivos_de_exemplo(escrever) -> List[str]:
 
 def sondar_arquivo(sessao, store, meta, caminho: Path, escrever, estado: Optional[dict] = None) -> bool:
     escrever("=== Arquivo {}".format(caminho))
-    pn = caminho.stem
+    pn = PureWindowsPath(str(caminho)).stem
     objetos = pesquisar_pn(store, pn, escrever, estado)
     if not objetos:
         escrever("  NAO achei documento com o PN {}".format(pn))
