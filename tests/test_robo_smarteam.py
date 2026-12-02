@@ -1,12 +1,17 @@
 """Robo das telas do SmarTeam com uma tela falsa montada a partir do espiao de 2026-12-01 (valores ficticios)."""
 import unittest
+import unittest.mock
 
 from ciclopn.config import Config
-from ciclopn.robo_smarteam import ControleTela, ErroRobo, JanelaTela, Robo, achar_campos, escapar_teclas
+from types import SimpleNamespace
+
+from ciclopn.robo_smarteam import (ControleTela, ErroRobo, JanelaTela, Robo, TelaPywinauto, achar_campos, achar_eccns,
+                                   escapar_teclas)
 
 
 def ficha(pn="P-501", projeto=""):
-    """Campos do Profile Card na ordem da tela, como o espiao viu."""
+    """Campos do Profile Card na ordem do teste de clique (espiao): listas [ECCN Doc, ECCN Prod Matl, ..., Phase,
+    outra]."""
     return [ControleTela("Edit", "TNewMaskEdit", "M1"), ControleTela("Edit", "TNewMaskEdit", ""),
             ControleTela("ComboBox", "SMTLookupCombo", ""), ControleTela("ComboBox", "SMTLookupCombo", ""),
             ControleTela("Edit", "SMTMemo", ""), ControleTela("Edit", "TNewMaskEdit", ""),
@@ -20,7 +25,10 @@ def ficha(pn="P-501", projeto=""):
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False,
-                 usuario_fecha_apos=None):
+                 usuario_fecha_apos=None, botao_aparece_apos=0, splash=0):
+        self.botao_aparece_apos = botao_aparece_apos   # consultas ao botao do check-in antes de ele aparecer
+        self.splash = splash                           # consultas em que a janela do check-in em andamento aparece
+        self.pausas = 0
         self.usuario_fecha_apos = usuario_fecha_apos   # None: usuario nunca fecha a ficha; N: fecha na N-esima consulta
         self.consultas_ficha = 0
         self.nome_so_pelo_teclado = nome_so_pelo_teclado
@@ -47,6 +55,11 @@ class TelaFalsa(object):
             if self.erros:
                 return JanelaTela("SmarTeam", self.erros.pop(0))
             return None
+        if ident == "FrmSplashMovie":
+            if self.splash:
+                self.splash -= 1
+                return JanelaTela("")
+            return None
         return JanelaTela(titulo or titulo_comeca or classe)
 
     def texto(self, janela, ident):
@@ -58,7 +71,13 @@ class TelaFalsa(object):
     def tem(self, janela, nome):
         if janela.titulo == "Save":
             return nome == "OK"
+        if nome == self.botao_check_in and self.botao_aparece_apos > 0:
+            self.botao_aparece_apos -= 1
+            return False
         return nome == self.botao_check_in
+
+    def pausa(self, segundos):
+        self.pausas += 1
 
     def campos_classe(self, janela, classe):
         return [ControleTela("Edit", "SMTEdit", "HB_CONFIG-1"), self.nome_arquivo]
@@ -110,9 +129,11 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(tela.acoes, [
             "menu SmarTeam > Save As...", "clicar OK em Save", "digitar P-519", "clicar Save em TfrmSaveAsDialog",
             "clicar btnOK em SmarTeam",
-            "digitar P-519", "digitar P-5", "digitar EAR99", "clicar OK em Profile Card",
+            "digitar P-519", "digitar P-5", "digitar EAR99", "digitar EAR99", "clicar OK em Profile Card",
             "menu SmarTeam > Life Cycle > Check In", "clicar OK em Check In"])
-        self.assertEqual(tela.campos_ficha[3].valor, "EAR99")      # 2a lista = ECCN
+        self.assertEqual(tela.campos_ficha[3].valor, "EAR99")      # lista logo antes da Phase = ECCN Prod Matl
+        self.assertEqual(tela.campos_ficha[2].valor, "EAR99")      # a anterior = ECCN Doc
+        self.assertEqual(tela.campos_ficha[12].valor, "")          # lista depois da Phase nao e tocada
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")
 
     def test_sem_aviso_e_file_name_ja_certo(self):
@@ -157,9 +178,7 @@ class TesteRobo(unittest.TestCase):
         self.assertIn("ficha deixada aberta para o usuario", tela.falhas[0])
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")      # PN continua preenchido
         texto = "\n".join(anotacoes)
-        self.assertIn("so achei 1 ECCN", texto)                    # sem posicao: diz por que achou so 1
-        self.assertIn("4 lista(s) na ficha", texto)
-        self.assertIn("'Production Release'", texto)
+        self.assertIn("(2 de 2 que achei)", texto)                 # ECCN Prod Matl e ECCN Doc
         self.assertIn("lista ECCN: pelo_windows falhou: EAR99 nao esta na lista", texto)
 
     def test_eccn_que_nao_entrou_espera_o_usuario_e_segue_com_o_check_in(self):
@@ -189,18 +208,31 @@ class TesteRobo(unittest.TestCase):
         with self.assertRaisesRegex(ErroRobo, "clique voce"):
             self.rodar(tela)
 
-    def test_duas_eccn_abaixo_da_phase(self):
+    def test_eccn_sao_as_listas_antes_da_phase_na_ordem_do_teste_de_clique(self):
+        campos = ficha()
+        self.assertEqual(achar_eccns(campos), [campos[3], campos[2]])
+
+    def test_sem_phase_reconhecida_usa_a_mesma_ordem(self):
+        campos = ficha()
+        campos[11].valor = ""                                      # Phase nao lida
+        self.assertEqual(achar_eccns(campos), [campos[3], campos[2]])
+
+    def test_phase_nao_reconhecida_aparece_no_terminal_com_as_listas(self):
         tela = TelaFalsa()
-        campos = tela.campos_ficha
-        posicoes = {2: (400, 200), 3: (100, 560), 11: (100, 500), 12: (100, 530)}   # State, ECCN Doc, Phase, ECCN Prod
-        for c in campos:
-            c.retangulo = (10, 10)
-        for i, r in posicoes.items():
-            campos[i].retangulo = r
-        self.rodar(tela)
-        self.assertEqual((campos[12].valor, campos[3].valor), ("EAR99", "EAR99"))
-        self.assertEqual(campos[2].valor, "")                       # State nao e tocada
-        self.assertEqual(tela.acoes.count("digitar EAR99"), 2)
+        tela.campos_ficha[11].valor = ""
+        anotacoes = []
+        self.rodar(tela, anotacoes=anotacoes)
+        texto = "\n".join(anotacoes)
+        self.assertIn("Phase nao reconhecida pelo valor; ECCN pela ordem das listas: 4 lista(s) na ficha", texto)
+        self.assertEqual((tela.campos_ficha[3].valor, tela.campos_ficha[2].valor), ("EAR99", "EAR99"))
+
+    def test_check_in_espera_o_botao_aparecer_e_o_fim_do_check_in(self):
+        tela = TelaFalsa(botao_aparece_apos=2, splash=3)
+        anotacoes = []
+        self.rodar(tela, anotacoes=anotacoes)
+        self.assertIn("clicar OK em Check In", tela.acoes)
+        self.assertIn("check-in em andamento no SmarTeam; esperando terminar", "\n".join(anotacoes))
+        self.assertEqual(tela.pausas, 2 + 3)                       # 2 esperando o botao, 3 ate a janela sumir
 
     def test_achar_campos_exige_um_part_number(self):
         campos = [c for c in ficha() if c.valor != "P-501"]
@@ -209,6 +241,96 @@ class TesteRobo(unittest.TestCase):
 
     def test_escapar_teclas(self):
         self.assertEqual(escapar_teclas("A-1+(2)"), "A-1{+}{(}2{)}")
+
+
+class ElementoFalso(object):
+    def __init__(self, handle, tipo, valor="", filhos=(), retangulo=(0, 0, 10, 10), pai=None):
+        self.element_info = SimpleNamespace(handle=handle, control_type=tipo)
+        self.valor, self.filhos, self.pai = valor, list(filhos), pai
+        self.r = SimpleNamespace(left=retangulo[0], top=retangulo[1], right=retangulo[2], bottom=retangulo[3])
+        self.cliques = 0
+
+    def children(self):
+        return self.filhos
+
+    def parent(self):
+        return self.pai
+
+    def rectangle(self):
+        return self.r
+
+    def get_value(self):
+        return self.valor
+
+    def select(self, texto):
+        raise RuntimeError("An event was unable to invoke any of the subscribers")
+
+    def click_input(self):
+        self.cliques += 1
+
+
+class TesteListaComoOUsuario(unittest.TestCase):
+    """Escolha da ECCN como no teste de clique: foco no Edit 1001 da lista, escreve, sem Tab. So tecla com o foco
+    conferido nesse campo."""
+
+    def montar(self, foco_depois_do_set_focus, foco_depois_do_clique, campo_visivel=True):
+        quadro = ElementoFalso(1, "Pane", retangulo=(0, 0, 500, 500))
+        retangulo = (100, 100, 200, 120) if campo_visivel else (100, 600, 200, 620)
+        campo = ElementoFalso(1001, "Edit", retangulo=retangulo)
+        combo = ElementoFalso(201658, "ComboBox", filhos=[campo, ElementoFalso(7, "Button")], pai=quadro)
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        tela.motivos_lista = []
+        tela.teclado = []
+        estado = {"foco": 99}
+
+        def set_focus():
+            estado["foco"] = foco_depois_do_set_focus
+
+        def click_input():
+            campo.cliques += 1
+            estado["foco"] = foco_depois_do_clique
+
+        def teclar(teclas):
+            tela.teclado.append(teclas)
+            if estado["foco"] == 1001:
+                combo.valor = "EAR99"
+
+        campo.set_focus, campo.click_input = set_focus, click_input
+        tela._foco_handle = lambda: estado["foco"]
+        tela._teclar = teclar
+        return tela, ControleTela("ComboBox", "SMTLookupCombo", "", combo), campo, combo
+
+    def test_escreve_no_campo_da_lista_com_o_foco_conferido(self):
+        tela, controle, campo, combo = self.montar(foco_depois_do_set_focus=1001, foco_depois_do_clique=1001)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.escolher_na_lista(controle, "EAR99")
+        self.assertEqual(combo.valor, "EAR99")
+        self.assertEqual(tela.teclado, ["{END}+{HOME}{BACKSPACE}EAR99"])   # sem Tab, sem Esc
+        self.assertEqual(campo.cliques, 0)                                  # set_focus bastou: nada de mouse
+
+    def test_clica_no_campo_se_o_set_focus_nao_pegar(self):
+        tela, controle, campo, combo = self.montar(foco_depois_do_set_focus=99, foco_depois_do_clique=1001)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.escolher_na_lista(controle, "EAR99")
+        self.assertEqual(campo.cliques, 1)
+        self.assertEqual(combo.valor, "EAR99")
+
+    def test_sem_o_foco_no_campo_nao_tecla_nada(self):
+        tela, controle, campo, combo = self.montar(foco_depois_do_set_focus=99, foco_depois_do_clique=70610)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.escolher_na_lista(controle, "EAR99")
+        self.assertEqual(tela.teclado, [])                                  # 6o teste: tecla no campo errado
+        self.assertEqual(combo.valor, "")
+        self.assertIn("como_o_usuario falhou: o foco nao ficou no campo da lista: nao teclei nada", tela.motivos_lista)
+
+    def test_campo_fora_da_area_visivel_nao_e_clicado(self):
+        tela, controle, campo, combo = self.montar(foco_depois_do_set_focus=99, foco_depois_do_clique=1001,
+                                                   campo_visivel=False)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.escolher_na_lista(controle, "EAR99")
+        self.assertEqual(campo.cliques, 0)
+        self.assertEqual(tela.teclado, [])
+        self.assertIn("campo da lista fora da area visivel da ficha: nao cliquei", tela.motivos_lista)
 
 
 if __name__ == "__main__":

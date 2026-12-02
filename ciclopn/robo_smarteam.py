@@ -8,7 +8,8 @@ Telas (espiao de 2026-12-01):
   3. "Profile Card" (TfrmObjectAttribute): os campos nao tem nome na tela, so o valor. O robo acha:
        - Part Number: o campo cujo valor e o PN antigo;
        - Project Code: o campo logo depois do que mostra a versao do CATIA ("CATIAV5..."), preenchido so se vazio;
-       - ECCN Product e ECCN Document: as 2 listas abaixo da Phase (sem posicao: a 2a lista da ficha).
+       - ECCN Prod Matl (obrigatoria) e ECCN Doc: as 2 listas antes da Phase na ordem dos campos (teste de clique);
+         o valor e escrito no campo de texto da lista, como o usuario fez.
      Digita, confere lendo de volta e so entao clica "OK". ECCN que nao entrar: a ficha fica aberta, o usuario
      escolhe e clica OK, e o robo espera a ficha fechar e segue (ROBO_ESPERA_USUARIO, padrao 300 s).
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
@@ -65,22 +66,21 @@ FASES = ("PRODUCTION RELEASE", "PRELIMINARY DESIGN", "UNVALIDATED RELEASE")
 
 
 def achar_eccns(campos: List) -> List:
-    """ECCN Product e ECCN Document (5o teste real: as duas sao obrigatorias). Na ficha elas ficam logo abaixo da
-    lista Phase, na mesma coluna: acha a Phase pelo valor e pega as 2 listas seguintes para baixo. Sem posicao na
-    tela (testes antigos), cai na regra da ordem: 2a lista."""
+    """Teste de clique do usuario (espiao de 2026-12-01, com a ficha preenchida a mao): no quadro de campos as listas
+    (SMTLookupCombo) vem na ordem [ECCN Doc, ECCN Prod Matl, ..., Phase ("Production Release"), outra]. O usuario
+    escreveu EAR99 na lista logo antes da Phase (ECCN Prod Matl, a obrigatoria do erro 00042) e o OK passou.
+    Devolve [ECCN Prod Matl, ECCN Doc]: as listas antes da Phase, da mais perto para a mais longe. Sem a Phase
+    reconhecida pelo valor, a mesma ordem pela posicao na lista: [2a, 1a]."""
     listas = [c for c in campos if c.tipo == "ComboBox" and c.classe == "SMTLookupCombo"]
-    fase = [c for c in listas if (c.valor or "").strip().upper() in FASES]
-    if fase and all(getattr(c, "retangulo", None) for c in listas):
-        esq, topo = fase[0].retangulo
-        abaixo = sorted((c for c in listas if c is not fase[0] and abs(c.retangulo[0] - esq) <= 20
-                         and c.retangulo[1] > topo), key=lambda c: c.retangulo[1])
-        if len(abaixo) >= 2:
-            return abaixo[:2]
-        raise ErroRobo("Profile Card: achei {} lista(s) abaixo da Phase (esperava ECCN Product e ECCN Document)".format(
-            len(abaixo)))
+    fase = [i for i, c in enumerate(listas) if (c.valor or "").strip().upper() in FASES]
+    if fase:
+        antes = listas[:fase[0]][::-1]
+        if not antes:
+            raise ErroRobo("Profile Card: nenhuma lista antes da Phase (esperava ECCN Prod Matl e ECCN Doc)")
+        return antes[:2]
     if len(listas) < 2:
         raise ErroRobo("Profile Card: esperava pelo menos 2 listas (ECCN), achei {}".format(len(listas)))
-    return [listas[1]]
+    return [listas[1], listas[0]]
 
 
 def descrever_listas(campos: List) -> str:
@@ -171,9 +171,9 @@ class Robo(object):
                 self.tela.digitar(alvo["projeto"], codigo)
                 self._passo("Project Code vazio: preenchido com {}".format(codigo))
         eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
-        if len(alvo["eccn"]) < 2:
-            self._passo("so achei {} ECCN (Phase nao reconhecida pelo valor ou campo sem posicao): {}".format(
-                len(alvo["eccn"]), descrever_listas(campos)))
+        if not any((c.valor or "").strip().upper() in FASES for c in campos if c.tipo == "ComboBox"):
+            self._passo("Phase nao reconhecida pelo valor; ECCN pela ordem das listas: {}".format(
+                descrever_listas(campos)))
         for lista in alvo["eccn"]:
             if (self.tela.valor(lista) or "").strip().upper() != eccn.upper():
                 antes = len(getattr(self.tela, "motivos_lista", []))
@@ -224,13 +224,29 @@ class Robo(object):
         self._passo("menu SmarTeam > Life Cycle > Check In")
         self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
         janela = self.tela.esperar(titulo_comeca="Check In", segundos=self.espera)
-        for nome in BOTOES_CHECK_IN:
-            if self.tela.tem(janela, nome):
-                self._passo("janela '{}': clicando {}".format(janela.titulo, nome))
-                self.tela.clicar(janela, nome)
-                return
+        # Teste de clique: a janela "Check In: CATIA Product" abre vazia (1 controle) e o conteudo vem depois.
+        for _ in range(max(1, int(self.espera / 2))):
+            for nome in BOTOES_CHECK_IN:
+                if self.tela.tem(janela, nome):
+                    self._passo("janela '{}': clicando {}".format(janela.titulo, nome))
+                    self.tela.clicar(janela, nome)
+                    self._esperar_fim_check_in()
+                    return
+            self.tela.pausa(2)
         raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
+
+    def _esperar_fim_check_in(self) -> None:
+        """Teste de clique: durante o check-in o SmarTeam mostra a janela FrmSplashMovie ("The selected 'Check In'
+        operation has already started ..."). Espera ela sumir antes de conferir o PN novo no banco."""
+        if self.tela.esperar(ident="FrmSplashMovie", segundos=5, obrigatoria=False) is None:
+            return
+        self._passo("check-in em andamento no SmarTeam; esperando terminar")
+        for _ in range(max(1, int(self.espera))):
+            self.tela.pausa(1)
+            if self.tela.esperar(ident="FrmSplashMovie", segundos=0.1, obrigatoria=False) is None:
+                return
+        self._passo("a janela do check-in continua aberta depois de {:.0f} s; sigo para a conferencia".format(self.espera))
 
     def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
         try:
@@ -435,6 +451,9 @@ class TelaPywinauto(object):
         arquivo.write_text("\n".join(linhas), encoding="utf-8")
         return str(arquivo)
 
+    def pausa(self, segundos: float) -> None:
+        time.sleep(segundos)
+
     def aberta(self, janela, segundos: float = 0.5) -> bool:
         """Espera 'segundos' e diz se a janela ainda esta aberta (janela fechada da erro ao consultar: False)."""
         time.sleep(segundos)
@@ -494,11 +513,13 @@ class TelaPywinauto(object):
 
     @staticmethod
     def _ler(el) -> str:
+        # Mesma ordem do espiao, que leu a Phase "Production Release" no teste de clique (o robo nao usava
+        # selected_text e, no 7o teste, nao reconheceu a Phase).
         valor = ""
-        for metodo in ("get_value", "window_text"):
+        for metodo in ("get_value", "selected_text", "window_text"):
             try:
                 v = getattr(el, metodo)()
-                if v is not None:
+                if v is not None and str(v).strip():
                     valor = str(v)
                     break
             except Exception:
@@ -527,16 +548,67 @@ class TelaPywinauto(object):
         alvo.type_keys("^a{BACKSPACE}" + escapar_teclas(texto), with_spaces=True)
         time.sleep(0.5)
 
+    @staticmethod
+    def _foco_handle() -> int:
+        """Handle do controle com o foco do teclado (o mesmo jeito do espiao, que viu o foco no Edit 1001)."""
+        from pywinauto.uia_defines import IUIA  # type: ignore
+        from pywinauto.uia_element_info import UIAElementInfo  # type: ignore
+        return int(UIAElementInfo(IUIA().iuia.GetFocusedElement()).handle or 0)
+
+    @staticmethod
+    def _teclar(teclas: str) -> None:
+        from pywinauto.keyboard import send_keys  # type: ignore
+        send_keys(teclas, with_spaces=True)
+        time.sleep(0.5)
+
+    @staticmethod
+    def _campo_da_lista(combo):
+        for filho in combo.children():
+            if str(filho.element_info.control_type or "") == "Edit":
+                return filho
+        raise ErroRobo("lista sem o campo de texto (Edit 1001)")
+
+    def _pos_foco_no_campo(self, combo, campo, alvo_hwnd: int) -> bool:
+        """Poe o foco no campo de texto da lista: primeiro sem mouse (set_focus); se nao der, clica nele, mas so se
+        o centro do campo estiver dentro da area visivel do quadro de campos (nunca clica fora: OK/Cancel)."""
+        try:
+            campo.set_focus()
+            time.sleep(0.4)
+            if self._foco_handle() == alvo_hwnd:
+                return True
+        except Exception as e:
+            log.info("ROBO | lista: set_focus falhou: %s", e)
+        r, q = campo.rectangle(), combo.parent().rectangle()
+        x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        if not (q.left < x < q.right and q.top < y < q.bottom):
+            self.motivos_lista.append("campo da lista fora da area visivel da ficha: nao cliquei")
+            return False
+        campo.click_input()
+        time.sleep(0.4)
+        return self._foco_handle() == alvo_hwnd
+
     def escolher_na_lista(self, controle, texto: str) -> None:
-        """Lista do SmarTeam (SMTLookupCombo). Por dentro e uma lista comum do Windows (o campo de texto dela tem o
-        id 1001, padrao do ComboBox): escolhe o item pela mensagem do Windows (pywinauto win32), sem mouse e sem
-        teclado; depois tenta a selecao da automacao (UIA). Nunca manda tecla as cegas (6o teste real: apagou o PN)
-        nem Esc (fechou a ficha). Se nada der, deixa como esta: o robo confere e para para o usuario."""
+        """Lista do SmarTeam (SMTLookupCombo). 1o: como o usuario fez no teste de clique (espiao de 2026-12-01):
+        entra no campo de texto da lista (Edit id 1001), escreve o valor e deixa assim (sem Tab; o OK da ficha
+        confirma). So tecla depois de conferir que o foco esta nesse campo (6o teste real: tecla sem conferir o foco
+        apagou o PN). 2o: mensagem do Windows (ComboBox win32). 3o: selecao da automacao (UIA). Nunca Esc (fechou a
+        ficha). Se nada der, deixa como esta: o robo confere e espera o usuario."""
         combo = controle.wrapper
         alvo = texto.strip().upper()
 
         def certo() -> bool:
             return (self._ler(combo) or "").strip().upper() == alvo
+
+        def como_o_usuario():
+            campo = self._campo_da_lista(combo)
+            alvo_hwnd = int(campo.element_info.handle or 0)
+            if not alvo_hwnd:
+                raise ErroRobo("campo de texto da lista sem handle")
+            if not self._pos_foco_no_campo(combo, campo, alvo_hwnd):
+                raise ErroRobo("o foco nao ficou no campo da lista: nao teclei nada")
+            self._teclar("{END}+{HOME}{BACKSPACE}" + escapar_teclas(texto))
+            if self._foco_handle() != alvo_hwnd:
+                log.warning("ROBO | lista: depois de escrever, o foco saiu do campo da lista")
 
         def pelo_windows():
             from pywinauto.controls.win32_controls import ComboBoxWrapper  # type: ignore
@@ -553,7 +625,7 @@ class TelaPywinauto(object):
         def pela_automacao():
             combo.select(texto)
 
-        for tentativa in (pelo_windows, pela_automacao):
+        for tentativa in (como_o_usuario, pelo_windows, pela_automacao):
             try:
                 tentativa()
             except Exception as e:

@@ -222,6 +222,17 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   ficha fica aberta, o usuario escolhe e clica OK, o robo espera a ficha fechar (ROBO_ESPERA_USUARIO, 300 s) e
   segue com o check-in. Proximo: ver a janela "Check In: CATIA Product" (botao) e o conferir do PN novo.
   Caminho limpo em paralelo: pedir ao admin do SmarTeam a permissao de Add pela API (check_in por API ja escrito).
+  **Teste de clique relido em 2026-12-02 (espiao.txt de 2026-12-01, o arquivo se perdeu com o ambiente anterior):**
+  - Listas do Profile Card na ordem UIA do SMTScrollBox: [ECCN Doc, ECCN Prod Matl, ..., Phase "Production Release",
+    outra]. O usuario escreveu EAR99 so na lista logo antes da Phase (ECCN Prod Matl, a do erro 00042); a ECCN Doc
+    ficou vazia e o OK passou. A regra de posicao na tela do 5o teste era palpite: removida.
+  - Como o usuario fez: foco no Edit id 1001 de dentro da lista, escreveu, sem Tab, clicou OK. Nenhuma janela de
+    lista aberta registrada. O robo agora faz igual (set_focus; se nao pegar, clique so dentro da area visivel do
+    quadro) e so tecla com o foco conferido no Edit (handle do foco UIA, como o espiao). Depois tenta win32 e UIA.
+  - O espiao leu a Phase com get_value/selected_text; o robo nao usava selected_text (provavel causa do 7o teste).
+  - Check In: janela "Check In: CATIA Product" (TMDIChildForm) abre vazia e o conteudo vem depois; o check-in mostra
+    FrmSplashMovie ("The selected 'Check In' operation has already started ... NC.00"). O robo espera o botao
+    aparecer e a janela sumir antes de conferir. Nome do botao ainda nao visto (o espiao leu 1 controle).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
