@@ -19,8 +19,10 @@ def ficha(pn="P-501", projeto=""):
 
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
-                 projeto="", eccn_aceita=True):
+                 projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo=""):
         self.acoes = []
+        self.aviso_catia = aviso_catia
+        self.nome_arquivo = ControleTela("Edit", "SMTEdit", nome_arquivo)
         self.erros = list(erros)
         self.botao_check_in = botao_check_in
         self.campos_ficha = ficha(projeto=projeto)
@@ -30,6 +32,11 @@ class TelaFalsa(object):
         self.acoes.append("menu " + " > ".join(caminho))
 
     def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True):
+        if titulo == "Save":
+            if self.aviso_catia:
+                self.aviso_catia = False
+                return JanelaTela("Save")
+            return None
         if ident == "ErrorForm":
             if self.erros:
                 return JanelaTela("SmarTeam", self.erros.pop(0))
@@ -43,7 +50,12 @@ class TelaFalsa(object):
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
 
     def tem(self, janela, nome):
+        if janela.titulo == "Save":
+            return nome == "OK"
         return nome == self.botao_check_in
+
+    def campos_classe(self, janela, classe):
+        return [ControleTela("Edit", "SMTEdit", "HB_CONFIG-1"), self.nome_arquivo]
 
     def campos(self, janela):
         return self.campos_ficha
@@ -67,11 +79,17 @@ class TesteRobo(unittest.TestCase):
         final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
         self.assertEqual(final, "P-519 rev NC.00")
         self.assertEqual(tela.acoes, [
-            "menu SmarTeam > Save As...", "clicar Save em TfrmSaveAsDialog", "clicar btnOK em SmarTeam",
+            "menu SmarTeam > Save As...", "clicar OK em Save", "digitar P-519", "clicar Save em TfrmSaveAsDialog",
+            "clicar btnOK em SmarTeam",
             "digitar P-519", "digitar P-5", "digitar EAR99", "clicar OK em Profile Card",
             "menu SmarTeam > Life Cycle > Check In", "clicar OK em Check In"])
         self.assertEqual(tela.campos_ficha[3].valor, "EAR99")      # 2a lista = ECCN
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")
+
+    def test_sem_aviso_e_file_name_ja_certo(self):
+        tela = TelaFalsa(aviso_catia=False, nome_arquivo="P-519")
+        self.rodar(tela)
+        self.assertEqual(tela.acoes[:2], ["menu SmarTeam > Save As...", "clicar Save em TfrmSaveAsDialog"])
 
     def test_project_code_preenchido_nao_e_trocado(self):
         tela = TelaFalsa(projeto="X12")

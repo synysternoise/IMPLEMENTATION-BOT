@@ -203,6 +203,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   ids = handles que mudam: achar por valor/ordem) -> usuario trocou o PN, digitou Project Code "H24" (3 letras do PN
   novo, campo vazio) e ECCN EAR99 (2a SMTLookupCombo) -> OK; Check In pelo menu Life Cycle -> janela "Check In: CATIA
   Product" (conteudo nao lido). Robo: `ciclo --real --preparar --robo` (ciclopn/robo_smarteam.py).
+  Robo, 2o teste real: antes do Configuration Manager o CATIA abre "Save" (documento somente leitura modificado,
+  OK/Cancel) e o File Name do Configuration Manager pode vir vazio: o robo clica OK e escreve o PN novo no File Name
+  (ultimo SMTEdit). Janelas procuradas tambem por EnumWindows (as do CATIA nao aparecem no desktop UIA).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

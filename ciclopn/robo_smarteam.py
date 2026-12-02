@@ -76,11 +76,34 @@ class Robo(object):
         log.info("ROBO | %s", texto)
         self.anotar("  robo: " + texto)
 
-    def save_as(self) -> None:
+    def save_as(self, pn_novo: str) -> None:
+        """2o teste real: antes do Configuration Manager o CATIA pergunta (janela "Save") se continua com documento
+        modificado em modo somente leitura (a montagem Liberada aberta e alterada pelo --preparar): OK, como o
+        usuario faz. O campo File Name (ultimo SMTEdit da janela) pode vir vazio: recebe o PN novo."""
         self._passo("menu SmarTeam > Save As...")
         self.tela.menu_catia(["SmarTeam", "Save As..."])
-        janela = self.tela.esperar(classe="TfrmSaveAsDialog", segundos=self.espera)
-        self._passo("janela '{}' aberta, clicando Save".format(janela.titulo))
+        janela = None
+        for _ in range(max(1, int(self.espera / 2))):
+            aviso = self.tela.esperar(titulo="Save", segundos=1, obrigatoria=False)
+            if aviso is not None and self.tela.tem(aviso, "OK"):
+                self._passo("aviso do CATIA (documento somente leitura modificado): OK para continuar")
+                self.tela.clicar(aviso, "OK")
+                continue
+            janela = self.tela.esperar(classe="TfrmSaveAsDialog", segundos=1, obrigatoria=False)
+            if janela is not None:
+                break
+        if janela is None:
+            raise ErroRobo("a janela Configuration Manager (Save As) nao abriu")
+        edits = self.tela.campos_classe(janela, "SMTEdit")
+        if not edits:
+            raise ErroRobo("Configuration Manager sem o campo File Name")
+        nome = edits[-1]
+        if (self.tela.valor(nome) or "").strip().upper() != pn_novo.strip().upper():
+            self.tela.digitar(nome, pn_novo)
+        lido = (self.tela.valor(nome) or "").strip()
+        if lido.upper() != pn_novo.strip().upper():
+            raise ErroRobo("File Name ficou {!r} (esperado {}); nao cliquei Save".format(lido, pn_novo))
+        self._passo("janela '{}': File Name = {}, clicando Save".format(janela.titulo, lido))
         self.tela.clicar(janela, "Save")
 
     def tratar_erros(self, aceitar_obrigatorio: bool) -> None:
@@ -130,7 +153,7 @@ class Robo(object):
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
 
     def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
-        self.save_as()
+        self.save_as(pn_novo)
         self.tratar_erros(aceitar_obrigatorio=True)
         self.profile_card(pn_antigo, pn_novo)
         self.tratar_erros(aceitar_obrigatorio=False)
@@ -220,6 +243,9 @@ class TelaPywinauto(object):
                 segundos: float = 60, obrigatoria: bool = True):
         fim = time.monotonic() + segundos
         while time.monotonic() < fim:
+            achada = self._pelo_windows(classe, titulo, titulo_comeca)
+            if achada is not None:
+                return achada
             for w in self.desktop.windows(visible_only=True):
                 info = w.element_info
                 nome = str(info.name or "")
@@ -239,6 +265,36 @@ class TelaPywinauto(object):
             raise ErroRobo("a janela esperada nao abriu em {:.0f} s ({})".format(
                 segundos, classe or titulo or titulo_comeca or ident))
         return None
+
+    def _pelo_windows(self, classe: str, titulo: str, titulo_comeca: str):
+        """Janelas de primeiro nivel pelo Windows (EnumWindows): pega tambem as que pertencem ao CATIA, que o
+        desktop do UIA mostra so como filhas."""
+        if not (classe or titulo or titulo_comeca):
+            return None
+        import win32gui  # type: ignore
+        achadas = []
+
+        def ver(hwnd, _):
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            nome, cls = win32gui.GetWindowText(hwnd), win32gui.GetClassName(hwnd)
+            if (classe and cls == classe) or (titulo and nome == titulo) or (titulo_comeca and nome.startswith(titulo_comeca)):
+                achadas.append((hwnd, nome))
+            return True
+
+        win32gui.EnumWindows(ver, None)
+        if not achadas:
+            return None
+        hwnd, nome = achadas[0]
+        return JanelaTela(nome, self.desktop.window(handle=hwnd).wrapper_object())
+
+    def campos_classe(self, janela, classe: str) -> List[ControleTela]:
+        saida = []
+        for el in janela.wrapper.descendants():
+            info = el.element_info
+            if info.class_name == classe:
+                saida.append(ControleTela(str(info.control_type or ""), classe, self._ler(el), el))
+        return saida
 
     def _por_nome(self, janela, nome: str):
         for el in janela.wrapper.descendants():
