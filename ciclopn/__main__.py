@@ -22,6 +22,9 @@
     python -m ciclopn copiar-pn PN [--catia]        Copy File do 3D e do 2D Liberados para <raiz>\\copia_teste
                                                     (nao grava no banco do SmarTeam)
 
+    python -m ciclopn espiar [--minutos 20]         espiao de telas, so le: grava espiao.txt na raiz enquanto voce
+                                                    faz o Save As, o Profile Card e o check-in a mao
+
 Codigo de saida: 0 = ok, 1 = falhou.
 """
 import argparse
@@ -93,6 +96,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("copiar-pn", help="Copy File do 3D e 2D Liberados para uma pasta de teste")
     p.add_argument("pn")
     p.add_argument("--catia", action="store_true", help="abre o 3D copiado no CATIA, le o Part Number e fecha")
+
+    p = sub.add_parser("espiar", help="espiao de telas (so le): grava as janelas do Save As/Profile Card/check-in")
+    p.add_argument("--minutos", type=float, default=20.0)
 
     args = parser.parse_args(argv)
     config = Config.carregar(args.raiz)
@@ -214,6 +220,12 @@ def _executar(args, config: Config) -> int:
         arquivo = estudar(config, args.pn_antigo, args.pn_novo, crf=args.crf, registro=args.registro,
                           api_completa=args.api)
         print("Estudo gravado em {}. Me mande esse arquivo.".format(arquivo))
+        return 0
+
+    if args.comando == "espiar":
+        from .espiao import executar as espiar
+        arquivo = espiar(config, minutos=args.minutos)
+        print("Espiao terminou. Me mande o arquivo {}".format(arquivo))
         return 0
 
     if args.comando == "copiar-pn":

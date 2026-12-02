@@ -193,6 +193,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   le), nao em linha propria do componente. Paliativo: `--trocar X=Y` (repete). Proximo: ler a description of change.
   Feito no mesmo dia: o leitor le a coluna DESCRIPTION OF CHANGE (CRF_COL_MUDANCA) da linha da montagem; texto
   "Replace X by Y" (pode repetir) vira troca do componente X por Y (Liberado mais recente de Y). --trocar prevalece.
+  **Teste real com a troca pela DESCRIPTION OF CHANGE: OK (usuario, 2026-12-01).** Proximo pedido: automatizar o
+  SmarTeam > Save As da integracao, o Profile Card e o check-in pelas telas (o usuario nao sabe se a TI permite;
+  alternativa limpa = pedir ao admin a permissao de Add pela API). Passo 1: `python -m ciclopn espiar` (ciclopn/
+  espiao.py, pywinauto UIA, so leitura) grava espiao.txt com janelas, controles, foco e campos que mudaram enquanto o
+  usuario faz tudo a mao. Nao grava teclas nem campo de senha.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
