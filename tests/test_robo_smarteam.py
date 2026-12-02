@@ -1,0 +1,109 @@
+"""Robo das telas do SmarTeam com uma tela falsa montada a partir do espiao de 2026-12-01 (valores ficticios)."""
+import unittest
+
+from ciclopn.config import Config
+from ciclopn.robo_smarteam import ControleTela, ErroRobo, JanelaTela, Robo, achar_campos, escapar_teclas
+
+
+def ficha(pn="P-501", projeto=""):
+    """Campos do Profile Card na ordem da tela, como o espiao viu."""
+    return [ControleTela("Edit", "TNewMaskEdit", "M1"), ControleTela("Edit", "TNewMaskEdit", ""),
+            ControleTela("ComboBox", "SMTLookupCombo", ""), ControleTela("ComboBox", "SMTLookupCombo", ""),
+            ControleTela("Edit", "SMTMemo", ""), ControleTela("Edit", "TNewMaskEdit", ""),
+            ControleTela("Edit", "TNewMaskEdit", "CATIAV5-6R2017"), ControleTela("Edit", "TNewMaskEdit", projeto),
+            ControleTela("Edit", "TNewMaskEdit", "SA"), ControleTela("Edit", "TNewMaskEdit", pn),
+            ControleTela("Edit", "TNewMaskEdit", "SUPORTE"),
+            ControleTela("ComboBox", "SMTLookupCombo", "Production Release"),
+            ControleTela("ComboBox", "SMTLookupCombo", "")]
+
+
+class TelaFalsa(object):
+    def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
+                 projeto="", eccn_aceita=True):
+        self.acoes = []
+        self.erros = list(erros)
+        self.botao_check_in = botao_check_in
+        self.campos_ficha = ficha(projeto=projeto)
+        self.eccn_aceita = eccn_aceita
+
+    def menu_catia(self, caminho):
+        self.acoes.append("menu " + " > ".join(caminho))
+
+    def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True):
+        if ident == "ErrorForm":
+            if self.erros:
+                return JanelaTela("SmarTeam", self.erros.pop(0))
+            return None
+        return JanelaTela(titulo or titulo_comeca or classe)
+
+    def texto(self, janela, ident):
+        return janela.wrapper
+
+    def clicar(self, janela, nome):
+        self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
+
+    def tem(self, janela, nome):
+        return nome == self.botao_check_in
+
+    def campos(self, janela):
+        return self.campos_ficha
+
+    def digitar(self, controle, texto, lista=False):
+        if lista and not self.eccn_aceita:
+            return
+        controle.valor = texto
+        self.acoes.append("digitar {}".format(texto))
+
+    def valor(self, controle):
+        return controle.valor
+
+
+class TesteRobo(unittest.TestCase):
+    def rodar(self, tela, conferir=None):
+        return Robo(tela, Config({}), anotar=lambda t: None).executar("P-501", "P-519", conferir)
+
+    def test_caminho_feliz(self):
+        tela = TelaFalsa()
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertEqual(tela.acoes, [
+            "menu SmarTeam > Save As...", "clicar Save em TfrmSaveAsDialog", "clicar btnOK em SmarTeam",
+            "digitar P-519", "digitar P-5", "digitar EAR99", "clicar OK em Profile Card",
+            "menu SmarTeam > Life Cycle > Check In", "clicar OK em Check In"])
+        self.assertEqual(tela.campos_ficha[3].valor, "EAR99")      # 2a lista = ECCN
+        self.assertEqual(tela.campos_ficha[9].valor, "P-519")
+
+    def test_project_code_preenchido_nao_e_trocado(self):
+        tela = TelaFalsa(projeto="X12")
+        self.rodar(tela)
+        self.assertNotIn("digitar P-5", tela.acoes)
+        self.assertEqual(tela.campos_ficha[7].valor, "X12")
+
+    def test_erro_que_nao_e_campo_obrigatorio_para(self):
+        tela = TelaFalsa(erros=("Error No: 00208 Unauthorized operation",))
+        with self.assertRaisesRegex(ErroRobo, "00208"):
+            self.rodar(tela)
+        self.assertNotIn("clicar btnOK em SmarTeam", tela.acoes)
+
+    def test_eccn_que_nao_entrou_nao_clica_ok(self):
+        tela = TelaFalsa(eccn_aceita=False)
+        with self.assertRaisesRegex(ErroRobo, "ECCN"):
+            self.rodar(tela)
+        self.assertNotIn("clicar OK em Profile Card", tela.acoes)
+
+    def test_check_in_sem_botao_conhecido_pede_o_clique(self):
+        tela = TelaFalsa(botao_check_in="Executar")
+        with self.assertRaisesRegex(ErroRobo, "clique voce"):
+            self.rodar(tela)
+
+    def test_achar_campos_exige_um_part_number(self):
+        campos = [c for c in ficha() if c.valor != "P-501"]
+        with self.assertRaisesRegex(ErroRobo, "0 campo"):
+            achar_campos(campos, "P-501", "P-519")
+
+    def test_escapar_teclas(self):
+        self.assertEqual(escapar_teclas("A-1+(2)"), "A-1{+}{(}2{)}")
+
+
+if __name__ == "__main__":
+    unittest.main()

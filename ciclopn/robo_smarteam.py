@@ -1,0 +1,288 @@
+"""Robo das telas do SmarTeam no CATIA: o mesmo caminho que o usuario faz a mao, com o login dele (o SmarTeam nao deixa
+criar documento CATIA pela API: erro 00208). Roda depois do `ciclo --preparar`, com a montagem arrumada e aberta.
+
+Telas (espiao de 2026-12-01):
+  1. CATIA, menu SmarTeam > "Save As..." -> janela "Configuration Manager" (TfrmSaveAsDialog) -> botao "Save".
+  2. Janela de erro do SmarTeam (ErrorForm, texto em txtLastError, botao btnOK): "Attribute ... is mandatory" e
+     esperado (o Profile Card abre em seguida); qualquer outro erro para o robo.
+  3. "Profile Card" (TfrmObjectAttribute): os campos nao tem nome na tela, so o valor. O robo acha:
+       - Part Number: o campo cujo valor e o PN antigo;
+       - Project Code: o campo logo depois do que mostra a versao do CATIA ("CATIAV5..."), preenchido so se vazio;
+       - ECCN: a 2a lista (SMTLookupCombo) da ficha.
+     Digita, confere lendo de volta e so entao clica "OK".
+  4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
+     "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
+Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espera a janela certa (tempo limite)
+e grava log; nada e clicado as cegas.
+"""
+import logging
+import time
+from typing import Callable, List, Optional
+
+from .config import Config
+from .erros import ErroCicloPN
+
+log = logging.getLogger("ciclopn.robo")
+
+BOTOES_CHECK_IN = ("OK", "Check In", "CheckIn", "Run", "Apply")
+
+
+class ErroRobo(ErroCicloPN):
+    pass
+
+
+def escapar_teclas(texto: str) -> str:
+    """type_keys do pywinauto trata + ^ % ~ ( ) { } como comandos."""
+    return "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in texto)
+
+
+def campos_do_profile_card(controles: List) -> List:
+    """Controles editaveis da ficha, na ordem da tela (Edit e ComboBox de primeiro nivel do quadro de campos)."""
+    return [c for c in controles if c.tipo in ("Edit", "ComboBox")]
+
+
+def achar_campos(campos: List, pn_antigo: str, pn_novo: str) -> dict:
+    """{'pn': controle, 'projeto': controle ou None, 'eccn': controle} a partir dos valores e da ordem."""
+    pn = [c for c in campos if c.tipo == "Edit" and (c.valor or "").strip().upper() in
+          (pn_antigo.strip().upper(), pn_novo.strip().upper())]
+    if len(pn) != 1:
+        raise ErroRobo("Profile Card: achei {} campo(s) com o Part Number {} (esperado 1)".format(len(pn), pn_antigo))
+    projeto = None
+    for i, c in enumerate(campos):
+        if c.tipo == "Edit" and (c.valor or "").upper().startswith("CATIAV5"):
+            if i + 1 < len(campos) and campos[i + 1].tipo == "Edit":
+                projeto = campos[i + 1]
+            break
+    listas = [c for c in campos if c.tipo == "ComboBox" and c.classe == "SMTLookupCombo"]
+    if len(listas) < 2:
+        raise ErroRobo("Profile Card: esperava pelo menos 2 listas (ECCN e a 2a), achei {}".format(len(listas)))
+    return {"pn": pn[0], "projeto": projeto, "eccn": listas[1]}
+
+
+def codigo_de_projeto(pn_novo: str, config: Config) -> str:
+    """Project Code quando o campo vem vazio: as N primeiras letras do PN (visto no espiao: H245212-519 -> H24)."""
+    n = int(config.get("ROBO_PROJECT_CODE_LETRAS", "3"))
+    return pn_novo.strip()[:n] if n > 0 else ""
+
+
+class Robo(object):
+    """Passos do robo sobre uma 'tela' (pywinauto de verdade ou falsa nos testes)."""
+
+    def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print):
+        self.tela, self.config, self.anotar = tela, config, anotar
+        self.espera = float(config.get("ROBO_ESPERA_SEGUNDOS", "60"))
+
+    def _passo(self, texto: str) -> None:
+        log.info("ROBO | %s", texto)
+        self.anotar("  robo: " + texto)
+
+    def save_as(self) -> None:
+        self._passo("menu SmarTeam > Save As...")
+        self.tela.menu_catia(["SmarTeam", "Save As..."])
+        janela = self.tela.esperar(classe="TfrmSaveAsDialog", segundos=self.espera)
+        self._passo("janela '{}' aberta, clicando Save".format(janela.titulo))
+        self.tela.clicar(janela, "Save")
+
+    def tratar_erros(self, aceitar_obrigatorio: bool) -> None:
+        """Fecha a janela de erro do SmarTeam se ela aparecer. 'is mandatory' e esperado antes do Profile Card."""
+        erro = self.tela.esperar(ident="ErrorForm", segundos=float(self.config.get("ROBO_ESPERA_ERRO", "8")),
+                                 obrigatoria=False)
+        if erro is None:
+            return
+        texto = self.tela.texto(erro, "txtLastError")
+        self._passo("janela de erro do SmarTeam: {}".format(texto.replace("\r\n", " ")))
+        if aceitar_obrigatorio and "mandatory" in texto.lower():
+            self.tela.clicar(erro, "btnOK")
+            return
+        raise ErroRobo("o SmarTeam mostrou erro (janela deixada aberta para voce ver): {}".format(texto))
+
+    def profile_card(self, pn_antigo: str, pn_novo: str) -> None:
+        janela = self.tela.esperar(titulo="Profile Card", segundos=self.espera)
+        campos = campos_do_profile_card(self.tela.campos(janela))
+        alvo = achar_campos(campos, pn_antigo, pn_novo)
+        self.tela.digitar(alvo["pn"], pn_novo)
+        if alvo["projeto"] is not None and not (alvo["projeto"].valor or "").strip():
+            codigo = codigo_de_projeto(pn_novo, self.config)
+            if codigo:
+                self.tela.digitar(alvo["projeto"], codigo)
+                self._passo("Project Code vazio: preenchido com {}".format(codigo))
+        eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
+        self.tela.digitar(alvo["eccn"], eccn, lista=True)
+        lido = {k: self.tela.valor(c) for k, c in alvo.items() if c is not None}
+        if (lido["pn"] or "").strip().upper() != pn_novo.strip().upper():
+            raise ErroRobo("Profile Card: o Part Number ficou {!r} (esperado {}); nao cliquei OK".format(lido["pn"], pn_novo))
+        if (lido["eccn"] or "").strip().upper() != eccn.upper():
+            raise ErroRobo("Profile Card: o ECCN ficou {!r} (esperado {}); nao cliquei OK".format(lido["eccn"], eccn))
+        self._passo("Profile Card conferido: {}; clicando OK".format(
+            ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
+        self.tela.clicar(janela, "OK")
+
+    def check_in(self) -> None:
+        self._passo("menu SmarTeam > Life Cycle > Check In")
+        self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
+        janela = self.tela.esperar(titulo_comeca="Check In", segundos=self.espera)
+        for nome in BOTOES_CHECK_IN:
+            if self.tela.tem(janela, nome):
+                self._passo("janela '{}': clicando {}".format(janela.titulo, nome))
+                self.tela.clicar(janela, nome)
+                return
+        raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
+                       "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
+
+    def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
+        self.save_as()
+        self.tratar_erros(aceitar_obrigatorio=True)
+        self.profile_card(pn_antigo, pn_novo)
+        self.tratar_erros(aceitar_obrigatorio=False)
+        self.check_in()
+        self.tratar_erros(aceitar_obrigatorio=False)
+        if conferir is not None:
+            return conferir()
+        return ""
+
+
+class ControleTela(object):
+    def __init__(self, tipo, classe, valor, wrapper=None):
+        self.tipo, self.classe, self.valor, self.wrapper = tipo, classe, valor, wrapper
+
+
+class JanelaTela(object):
+    def __init__(self, titulo, wrapper=None):
+        self.titulo, self.wrapper = titulo, wrapper
+
+
+class TelaPywinauto(object):
+    """A tela de verdade (pywinauto, backend UIA). Acha por nome/id/classe; clica no controle achado."""
+
+    def __init__(self):
+        try:
+            from pywinauto import Desktop  # type: ignore
+        except ImportError as e:
+            raise ErroRobo("falta biblioteca: {} (python -m pip install pywinauto)".format(e))
+        self.desktop = Desktop(backend="uia")
+
+    def _catia(self):
+        for w in self.desktop.windows(visible_only=True):
+            if str(w.element_info.name or "").startswith("CATIA V5"):
+                return w
+        raise ErroRobo("janela do CATIA nao encontrada")
+
+    def menu_catia(self, caminho: List[str]) -> None:
+        catia = self._catia()
+        catia.set_focus()
+        atual = None
+        for i, nome in enumerate(caminho):
+            fonte = catia if i == 0 else None
+            item = self._achar_item(fonte, nome, i > 0)
+            if item is None:
+                raise ErroRobo("menu: item '{}' nao encontrado ({})".format(nome, " > ".join(caminho)))
+            item.click_input()
+            atual = item
+            time.sleep(0.8)
+        return atual
+
+    def _achar_item(self, catia, nome: str, em_menu_aberto: bool):
+        alvo = nome.replace("...", "").strip().lower()
+        fontes = [catia] if catia is not None else [w for w in self.desktop.windows(visible_only=True)
+                                                    if w.element_info.class_name == "#32768"]
+        if catia is None:
+            fontes.append(self._catia())
+        for fonte in fontes:
+            try:
+                itens = fonte.descendants(control_type="MenuItem")
+            except Exception:
+                continue
+            for it in itens:
+                texto = str(it.element_info.name or "").replace("&", "").replace("...", "").strip().lower()
+                if texto == alvo or (em_menu_aberto and texto.startswith(alvo)):
+                    return it
+        return None
+
+    def esperar(self, classe: str = "", titulo: str = "", titulo_comeca: str = "", ident: str = "",
+                segundos: float = 60, obrigatoria: bool = True):
+        fim = time.monotonic() + segundos
+        while time.monotonic() < fim:
+            for w in self.desktop.windows(visible_only=True):
+                info = w.element_info
+                nome = str(info.name or "")
+                if ((classe and info.class_name == classe) or (titulo and nome == titulo) or
+                        (titulo_comeca and nome.startswith(titulo_comeca)) or
+                        (ident and str(info.automation_id or "") == ident)):
+                    return JanelaTela(nome, w)
+                if ident:   # janela de erro pode vir como filha de outra janela
+                    try:
+                        for f in w.children():
+                            if str(f.element_info.automation_id or "") == ident:
+                                return JanelaTela(str(f.element_info.name or ""), f)
+                    except Exception:
+                        pass
+            time.sleep(0.5)
+        if obrigatoria:
+            raise ErroRobo("a janela esperada nao abriu em {:.0f} s ({})".format(
+                segundos, classe or titulo or titulo_comeca or ident))
+        return None
+
+    def _por_nome(self, janela, nome: str):
+        for el in janela.wrapper.descendants():
+            info = el.element_info
+            if str(info.name or "").replace("&", "") == nome or str(info.automation_id or "") == nome:
+                return el
+        return None
+
+    def tem(self, janela, nome: str) -> bool:
+        return self._por_nome(janela, nome) is not None
+
+    def clicar(self, janela, nome: str) -> None:
+        el = self._por_nome(janela, nome)
+        if el is None:
+            raise ErroRobo("botao '{}' nao encontrado na janela '{}'".format(nome, janela.titulo))
+        el.click_input()
+        time.sleep(1.0)
+
+    def texto(self, janela, ident: str) -> str:
+        el = self._por_nome(janela, ident)
+        return self._ler(el) if el is not None else ""
+
+    def campos(self, janela) -> List[ControleTela]:
+        caixa = None
+        for el in janela.wrapper.descendants():
+            if el.element_info.class_name == "SMTScrollBox":
+                caixa = el
+                break
+        if caixa is None:
+            raise ErroRobo("Profile Card sem o quadro de campos (SMTScrollBox)")
+        saida = []
+        for el in caixa.children():
+            info = el.element_info
+            saida.append(ControleTela(str(info.control_type or ""), str(info.class_name or ""), self._ler(el), el))
+        return saida
+
+    @staticmethod
+    def _ler(el) -> str:
+        for metodo in ("get_value", "window_text"):
+            try:
+                v = getattr(el, metodo)()
+                if v is not None:
+                    return str(v)
+            except Exception:
+                continue
+        return ""
+
+    def valor(self, controle) -> str:
+        return self._ler(controle.wrapper)
+
+    def digitar(self, controle, texto: str, lista: bool = False) -> None:
+        alvo = controle.wrapper
+        if lista:   # lista do SmarTeam: digita no campo de texto dela e sai com Tab
+            try:
+                alvo = controle.wrapper.children(control_type="Edit")[0]
+            except Exception:
+                pass
+        alvo.click_input()
+        alvo.type_keys("^a{BACKSPACE}" + escapar_teclas(texto) + ("{TAB}" if lista else ""), with_spaces=True)
+        time.sleep(0.5)
+
+
+def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
+             anotar: Callable[[str], None] = print) -> str:
+    return Robo(tela or TelaPywinauto(), config, anotar).executar(pn_antigo, pn_novo, conferir)

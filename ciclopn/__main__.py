@@ -69,6 +69,8 @@ def main(argv=None) -> int:
     p.add_argument("--so-3d", action="store_true", help="so o 3D: o desenho nao e tocado")
     p.add_argument("--trocar", action="append", default=[], metavar="X=Y",
                    help="troca o componente X pelo Y na montagem (pode repetir): o replace da description of change")
+    p.add_argument("--robo", action="store_true",
+                   help="com --preparar: o robo faz nas telas o SmarTeam > Save As, o Profile Card e o check-in")
     p.add_argument("--preparar", action="store_true",
                    help="deixa a montagem aberta no CATIA com PN e componentes trocados, sem salvar nem gravar; "
                         "voce faz SmarTeam > Save As e check-in")
@@ -191,6 +193,14 @@ def _executar(args, config: Config) -> int:
         for passo in resultado.passos:
             print("  " + passo)
         print(resultado.resumo())
+        if resultado.sucesso and args.robo:
+            if not (args.preparar and args.real):
+                print("ERRO: --robo so vale junto com --real --preparar")
+                return 1
+            from .robo_smarteam import executar as robo
+            final = robo(config, pedido.pn_antigo, pedido.pn_novo,
+                         conferir=lambda: _conferir_novo(smarteam, pedido.pn_novo))
+            print("ROBO OK: " + final)
         return 0 if resultado.sucesso else 1
 
     if args.comando == "sonda":
@@ -235,6 +245,18 @@ def _executar(args, config: Config) -> int:
         return 0
 
     return 1
+
+
+def _conferir_novo(smarteam, pn: str) -> str:
+    """Depois do robo: o PN novo tem que existir no SmarTeam, Checked In (STATE 1)."""
+    from .erros import ErroCicloPN
+    from .modelos import TIPO_3D
+    smarteam._cache.pop(pn.strip().upper(), None)
+    try:
+        doc = smarteam.mais_recente(pn, TIPO_3D)
+    except ErroCicloPN:
+        raise ErroCicloPN("o robo terminou, mas {} nao apareceu no SmarTeam".format(pn))
+    return "{} rev {} no SmarTeam (ID {}, {})".format(doc.pn, doc.rev, doc.id, doc.estado)
 
 
 def _sonda(args, config: Config) -> int:

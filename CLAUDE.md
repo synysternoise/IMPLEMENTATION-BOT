@@ -198,6 +198,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   alternativa limpa = pedir ao admin a permissao de Add pela API). Passo 1: `python -m ciclopn espiar` (ciclopn/
   espiao.py, pywinauto UIA, so leitura) grava espiao.txt com janelas, controles, foco e campos que mudaram enquanto o
   usuario faz tudo a mao. Nao grava teclas nem campo de senha.
+  Espiao real (2026-12-01): SmarTeam > "Save As..." -> "Configuration Manager" (TfrmSaveAsDialog, botao Save) -> erro
+  ErrorForm "Attribute 'ECCN Prod Matl' is mandatory" (btnOK) -> "Profile Card" (TfrmObjectAttribute; campos sem nome,
+  ids = handles que mudam: achar por valor/ordem) -> usuario trocou o PN, digitou Project Code "H24" (3 letras do PN
+  novo, campo vazio) e ECCN EAR99 (2a SMTLookupCombo) -> OK; Check In pelo menu Life Cycle -> janela "Check In: CATIA
+  Product" (conteudo nao lido). Robo: `ciclo --real --preparar --robo` (ciclopn/robo_smarteam.py).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
