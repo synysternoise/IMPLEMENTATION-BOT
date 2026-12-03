@@ -22,6 +22,12 @@
     python -m ciclopn copiar-pn PN [--catia]        Copy File do 3D e do 2D Liberados para <raiz>\\copia_teste
                                                     (nao grava no banco do SmarTeam)
 
+    python -m ciclopn modelo-lote [arquivo.xlsx]    cria a planilha modelo do lote (PN afetado, novo, trocas, erro)
+    python -m ciclopn lote <planilha.xlsx> [--ensaio] [--real] [--refazer]
+                                                    varias montagens em sequencia; resultado e erro de cada uma
+                                                    gravados na planilha (--ensaio --real so le; --real grava)
+    python -m ciclopn janela                        janela para escolher a planilha e rodar o lote
+
     python -m ciclopn espiar [--minutos 20]         espiao de telas, so le: grava espiao.txt na raiz enquanto voce
                                                     faz o Save As, o Profile Card e o check-in a mao
 
@@ -98,6 +104,18 @@ def main(argv=None) -> int:
     p = sub.add_parser("copiar-pn", help="Copy File do 3D e 2D Liberados para uma pasta de teste")
     p.add_argument("pn")
     p.add_argument("--catia", action="store_true", help="abre o 3D copiado no CATIA, le o Part Number e fecha")
+
+    p = sub.add_parser("modelo-lote", help="cria a planilha modelo do lote")
+    p.add_argument("destino", nargs="?", default="", help="arquivo .xlsx (padrao lote_ciclopn.xlsx na raiz)")
+
+    p = sub.add_parser("lote", help="roda varias montagens a partir da planilha do lote")
+    p.add_argument("planilha")
+    p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
+    p.add_argument("--real", action="store_true",
+                   help="SmarTeam REAL: com --ensaio so le; sem --ensaio GRAVA (robo: Save As, Profile Card, check-in)")
+    p.add_argument("--refazer", action="store_true", help="roda de novo as montagens que ja estao com STATUS OK")
+
+    sub.add_parser("janela", help="janela (interface) para rodar o lote")
 
     p = sub.add_parser("espiar", help="espiao de telas (so le): grava as janelas do Save As/Profile Card/check-in")
     p.add_argument("--minutos", type=float, default=20.0)
@@ -199,7 +217,7 @@ def _executar(args, config: Config) -> int:
                 return 1
             from .robo_smarteam import executar as robo
             final = robo(config, pedido.pn_antigo, pedido.pn_novo,
-                         conferir=lambda: _conferir_novo(smarteam, pedido.pn_novo))
+                         conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados))
             if final.startswith("parcial"):
                 print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
             else:
@@ -235,6 +253,22 @@ def _executar(args, config: Config) -> int:
         print("Estudo gravado em {}. Me mande esse arquivo.".format(arquivo))
         return 0
 
+    if args.comando == "modelo-lote":
+        from .lote import criar_modelo
+        destino = criar_modelo(args.destino or Path(str(config.raiz)) / "lote_ciclopn.xlsx")
+        print("Planilha modelo criada: {}".format(destino))
+        return 0
+
+    if args.comando == "lote":
+        from .lote import ERRO, ENSAIO_ERRO, PARCIAL, executar as lote
+        contagem = lote(config, args.planilha, real=args.real, ensaio=args.ensaio, refazer=args.refazer)
+        return 1 if any(contagem.get(k) for k in (ERRO, ENSAIO_ERRO, PARCIAL, "parado")) else 0
+
+    if args.comando == "janela":
+        from .janela import abrir
+        abrir(config)
+        return 0
+
     if args.comando == "espiar":
         from .espiao import executar as espiar
         arquivo = espiar(config, minutos=args.minutos)
@@ -248,18 +282,6 @@ def _executar(args, config: Config) -> int:
         return 0
 
     return 1
-
-
-def _conferir_novo(smarteam, pn: str) -> str:
-    """Depois do robo: o PN novo tem que existir no SmarTeam, Checked In (STATE 1)."""
-    from .erros import ErroCicloPN
-    from .modelos import TIPO_3D
-    smarteam._cache.pop(pn.strip().upper(), None)
-    try:
-        doc = smarteam.mais_recente(pn, TIPO_3D)
-    except ErroCicloPN:
-        raise ErroCicloPN("o robo terminou, mas {} nao apareceu no SmarTeam".format(pn))
-    return "{} rev {} no SmarTeam (ID {}, {})".format(doc.pn, doc.rev, doc.id, doc.estado)
 
 
 def _sonda(args, config: Config) -> int:

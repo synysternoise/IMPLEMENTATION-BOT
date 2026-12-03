@@ -43,6 +43,8 @@ class ResultadoCiclo:
     novo3d: Optional[Documento] = None
     novo2d: Optional[Documento] = None
     montagens_fora_da_crf: List[Documento] = field(default_factory=list)   # usam o PN, nao foram tocadas
+    componentes_esperados: Optional[List[str]] = None   # --preparar: PNs que a montagem nova deve ter no SmarTeam
+    documento_aberto: Any = None                         # --preparar: montagem deixada aberta no CATIA
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -296,6 +298,16 @@ class Ciclo:
         if pedido.tipo == REIDENTIFICACAO:
             self.catia.definir_part_number(documento, pedido.pn_novo)
             self._passo("Part Number no CATIA: {} -> {} (nao salvo)".format(pedido.pn_antigo, pedido.pn_novo))
+        # Componentes que a montagem nova tem que ter no SmarTeam depois do Save As e do check-in: os da afetada com
+        # as trocas feitas. A conferencia no banco usa isto (teste de 2026-12-03: o Save As tentou recriar o trocado).
+        trocados = {a.pn.strip().upper(): n.pn.strip() for a, n in plano.get("trocas") or []}
+        esperados = []
+        for comp in self.st.componentes(doc3d):
+            pn = trocados.get(comp.pn.strip().upper(), comp.pn.strip())
+            if pn.upper() not in {e.upper() for e in esperados}:
+                esperados.append(pn)
+        self._resultado.componentes_esperados = esperados
+        self._resultado.documento_aberto = documento
         sugerido = getattr(self.st, "profile_card_sugerido", None)
         if sugerido is not None and pedido.tipo == REIDENTIFICACAO:
             for campo, valor in sugerido(doc3d, pedido.pn_novo):

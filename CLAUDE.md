@@ -240,6 +240,18 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   o OK fica fora da tela e click_input (mouse de verdade) cai no vazio. Agora: ficha movida para a area util do monitor,
   foco no Part Number antes do OK (a lista ECCN em edicao confirma) e clique por mensagem do Windows no handle do botao
   (HwndWrapper.click, nao depende de tela nem de mouse; bom para rotina), alternando com o de mouse. Check-in idem.
+  Teste 10 (2026-12-03, montagem com componente trocado): no meio da gravacao ("SmarTeam Save 1/5") veio a caixa
+  "Error: This part number already exists: <PN do componente que entrou na troca>": o Save As do SmarTeam tentou criar
+  de novo o componente trocado como documento novo (o ciclo so pede o Save As da montagem). Causa a confirmar: o
+  robo agora grava no log os controles do Configuration Manager antes do Save, e `consultar-pn` mostra os CAD_REF_*
+  (pasta/arquivo de referencia do CATIA) do 3D mais recente e dos componentes, para comparar com o Work. O robo
+  espera a gravacao acabar, anota e fecha com OK a caixa "Error" e a conferencia final compara os componentes da
+  montagem nova no banco (DOCUMEN_TREE) com os esperados (os da afetada com as trocas): se nao baterem, e erro.
+  **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: PN AFETADO,
+  PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
+  [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de
+  novo. So para o lote inteiro se ficar janela do ciclo aberta. A planilha manda: so as trocas escritas nela
+  (crf_itens=None). Interface: `python -m ciclopn janela` ou CicloPN.bat (tkinter, roda o lote em processo separado).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
@@ -291,6 +303,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/ordem_crf.py` | Ordem de implementacao da CRF (`ordem-crf`): pecas primeiro, montagens por nivel, so leitura |
 | `ciclopn/smarteam_regras.py` | Regras sobre as linhas da pesquisa por PN (liberado, iteracao, desenho principal), sem COM |
 | `ciclopn/profile_card.py` | Campos do Profile Card do documento novo na reidentificacao (copia do afetado, PN novo, aprovacao apagada, EAR99) |
+| `ciclopn/lote.py` | Lote pela planilha modelo: le as montagens, roda o ciclo + robo, grava STATUS/ERRO e pinta a linha |
+| `ciclopn/janela.py` | Janela (tkinter) do lote: escolher planilha, conferir ou executar, acompanhar; CicloPN.bat abre |
 | `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
 | `tests/` | Testes `unittest`, rodam sem CATIA |

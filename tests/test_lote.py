@@ -1,0 +1,231 @@
+"""Lote pela planilha modelo (pedido do usuario em 2026-12-03) e janela. PNs ficticios."""
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+from ciclopn.catia.falso import CatiaFalso
+from ciclopn.config import Config
+from ciclopn.erros import ErroCicloPN, ErroSmarTeam
+from ciclopn.janela import ENSAIO, REAL, montar_comando, python_de_console
+from ciclopn.lote import (CABECALHO, ERRO, OK, PARCIAL, Planilha, RodarNoCiclo, Tarefa, achar_colunas,
+                          criar_modelo, executar_lote)
+from ciclopn.smarteam_real import SmarTeamReal
+
+from .test_smarteam_real import real
+from .test_smarteam_real_gravacao import StoreFalso
+
+
+class BasePlanilha(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.arquivo = criar_modelo(self.tmp / "lote.xlsx")
+
+    def tearDown(self):
+        shutil.rmtree(str(self.tmp), ignore_errors=True)
+
+    def preencher(self, linhas):
+        livro = load_workbook(str(self.arquivo))
+        for linha in linhas:
+            livro["LOTE"].append(list(linha))
+        livro.save(str(self.arquivo))
+
+    def ler(self, linha, coluna):
+        return load_workbook(str(self.arquivo))["LOTE"].cell(row=linha, column=coluna)
+
+
+class TesteModeloEPlanilha(BasePlanilha):
+    def test_modelo_tem_cabecalho_e_instrucoes_e_nao_sobrescreve(self):
+        livro = load_workbook(str(self.arquivo))
+        self.assertEqual([c.value for c in livro["LOTE"][1]], list(CABECALHO))
+        self.assertIn("COMO PREENCHER", livro.sheetnames)
+        with self.assertRaisesRegex(ErroCicloPN, "ja existe"):
+            criar_modelo(self.arquivo)
+
+    def test_colunas_pelo_nome_em_qualquer_ordem(self):
+        colunas = achar_colunas(["Status", "Trocar para (PN depois)", "PN Novo", "pn afetado", "Trocar de (PN antes)"])
+        self.assertEqual(colunas, {"status": 1, "para": 2, "novo": 3, "afetado": 4, "de": 5})
+
+    def test_trocas_da_mesma_montagem_viram_uma_tarefa(self):
+        self.preencher([
+            ("M-1", "M-2", "P-1", "P-2"),
+            ("M-1", "M-2", "S-1", "S-2"),
+            (None, None, "T-1", "T-2"),          # continua a montagem de cima
+            ("M-3", "M-4", None, None),           # so reidentifica
+            (None, None, None, None),             # linha vazia: ignorada
+            ("M-5", None, None, None),            # falta PN novo
+            ("M-6", "M-7", "P-1", None),          # troca incompleta
+        ])
+        tarefas = Planilha(self.arquivo).tarefas()
+        self.assertEqual([(t.pn_afetado, t.pn_novo, t.linhas) for t in tarefas],
+                         [("M-1", "M-2", [2, 3, 4]), ("M-3", "M-4", [5]), ("M-5", "", [7]), ("M-6", "M-7", [8])])
+        self.assertEqual(dict(tarefas[0].trocas), {"P-1": "P-2", "S-1": "S-2", "T-1": "T-2"})
+        self.assertEqual(tarefas[0].erro, "")
+        self.assertEqual(dict(tarefas[1].trocas), {})
+        self.assertIn("falta PN NOVO", tarefas[2].erro)
+        self.assertIn("troca incompleta", tarefas[3].erro)
+
+    def test_planilha_que_nao_e_do_lote_para_com_explicacao(self):
+        outra = self.tmp / "outra.xlsx"
+        from openpyxl import Workbook
+        livro = Workbook()
+        livro.active.append(["A", "B"])
+        livro.save(str(outra))
+        with self.assertRaisesRegex(ErroCicloPN, "cabecalho do lote"):
+            Planilha(outra)
+        with self.assertRaisesRegex(ErroCicloPN, "xlsx"):
+            Planilha(self.tmp / "crf.xlsb")
+
+
+class TesteExecucaoDoLote(BasePlanilha):
+    def test_erro_pula_para_a_proxima_e_fica_marcado_na_planilha(self):
+        self.preencher([("M-1", "M-2", "P-1", "P-2"), ("M-3", "M-4"), ("M-5", None), ("M-7", "M-8")])
+        rodadas = []
+
+        def rodar(tarefa):
+            rodadas.append(tarefa.pn_afetado)
+            if tarefa.pn_afetado == "M-3":
+                raise ErroCicloPN("PN novo M-4 (3D) ja existe no SmarTeam")
+            return OK, "{} rev NC.00 no SmarTeam".format(tarefa.pn_novo), True
+
+        saida = []
+        contagem = executar_lote(Planilha(self.arquivo), rodar, anotar=saida.append)
+        self.assertEqual(rodadas, ["M-1", "M-3", "M-7"])        # M-5 nem roda (preenchimento)
+        self.assertEqual(contagem, {OK: 2, ERRO: 2})
+        self.assertEqual(self.ler(2, 5).value, OK)
+        self.assertEqual(self.ler(3, 5).value, ERRO)
+        self.assertEqual(self.ler(3, 6).value, "PN novo M-4 (3D) ja existe no SmarTeam")
+        self.assertEqual(self.ler(3, 1).fill.fgColor.rgb[-6:], "FFC7CE")   # linha pintada de vermelho
+        self.assertEqual(self.ler(2, 1).fill.fgColor.rgb[-6:], "C6EFCE")   # verde
+        self.assertIn("preenchimento: falta PN NOVO", self.ler(4, 6).value)
+        self.assertTrue(self.ler(5, 7).value)                              # data
+        self.assertIn("Lote terminado", saida[-1])
+
+        # Rodando de novo: o que ja esta OK nao roda; o resto roda
+        rodadas.clear()
+        contagem = executar_lote(Planilha(self.arquivo), rodar, anotar=saida.append)
+        self.assertEqual(rodadas, ["M-3"])
+        self.assertEqual(contagem["pulada"], 2)
+
+    def test_parada_com_janela_aberta_interrompe_o_lote(self):
+        self.preencher([("M-1", "M-2"), ("M-3", "M-4")])
+        rodadas = []
+
+        def rodar(tarefa):
+            rodadas.append(tarefa.pn_afetado)
+            return PARCIAL, "Profile Card aberto: falta voce", False
+
+        contagem = executar_lote(Planilha(self.arquivo), rodar, anotar=lambda t: None)
+        self.assertEqual(rodadas, ["M-1"])
+        self.assertEqual(contagem, {PARCIAL: 1, "parado": 1})
+        self.assertEqual(self.ler(2, 5).value, PARCIAL)
+        self.assertIsNone(self.ler(3, 5).value)
+
+    def test_planilha_aberta_no_excel_grava_em_outro_arquivo(self):
+        planilha = Planilha(self.arquivo)
+        original = planilha.livro.save
+        chamadas = []
+
+        def salvar(caminho):
+            chamadas.append(caminho)
+            if caminho == str(self.arquivo):
+                raise PermissionError("aberto no Excel")
+            original(caminho)
+
+        planilha.livro.save = salvar
+        planilha.gravar()
+        self.assertEqual(planilha.salvar_em.name, "lote_resultado.xlsx")
+        self.assertTrue(planilha.salvar_em.exists())
+
+
+class TesteRodarNoCiclo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.work = self.tmp / "Work"
+        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(str(self.tmp), ignore_errors=True)
+
+    def rodador(self, robo, pendentes=lambda: [], catia=None):
+        banco = StoreFalso(self.work).banco
+        return RodarNoCiclo(self.config, real=True, ensaio=False, anotar=lambda t: None, catia=catia or CatiaFalso(),
+                            criar_smarteam=lambda: SmarTeamReal(self.config, consulta=banco), robo=robo,
+                            pendentes=pendentes)
+
+    def test_real_prepara_chama_o_robo_com_os_componentes_esperados_e_fecha_a_montagem(self):
+        chamadas = []
+        catia = CatiaFalso()
+        rodar = self.rodador(lambda a, n, conferir: chamadas.append((a, n)) or "M-2 rev NC.00", catia=catia)
+        status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2], {"P-1": "P-2"}))
+        self.assertEqual((status, seguir), (OK, True), texto)
+        self.assertEqual(chamadas, [("M-1", "M-2")])
+        self.assertTrue(texto.startswith("M-2 rev NC.00"))
+        self.assertEqual(catia.abertos, [])                 # montagem fechada no CATIA depois do OK
+
+    def test_troca_que_nao_e_componente_vira_erro_e_segue(self):
+        rodar = self.rodador(lambda a, n, conferir: self.fail("o robo nao pode rodar"))
+        status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2], {"P-9": "P-2"}))
+        self.assertEqual((status, seguir), (ERRO, True))
+        self.assertIn("P-9 nao e componente direto de M-1", texto)
+
+    def test_janela_aberta_antes_de_comecar_para_o_lote(self):
+        rodar = self.rodador(lambda a, n, conferir: "", pendentes=lambda: ["Profile Card"])
+        status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2]))
+        self.assertEqual((status, seguir), (ERRO, False))
+        self.assertIn("Profile Card", texto)
+
+    def test_falha_do_robo_com_janela_aberta_para_o_lote(self):
+        estado = {"abertas": []}
+
+        def robo(a, n, conferir):
+            estado["abertas"] = ["Error"]
+            raise ErroCicloPN("o SmarTeam mostrou erro")
+
+        rodar = self.rodador(robo, pendentes=lambda: estado["abertas"])
+        status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2]))
+        self.assertEqual((status, seguir), (ERRO, False))
+        self.assertIn("lote parado: janela aberta", texto)
+
+    def test_ensaio_no_smarteam_real_so_le(self):
+        st, _ = real()
+        rodar = RodarNoCiclo(Config({}), real=True, ensaio=True, anotar=lambda t: None, criar_smarteam=lambda: st,
+                             robo=lambda *a: self.fail("ensaio nao chama o robo"), pendentes=lambda: [])
+        self.assertEqual(rodar(Tarefa("M-1", "M-9", [2]))[0], "ENSAIO OK")
+        self.assertEqual(rodar(Tarefa("M-1", "M-3", [3]))[0], "ENSAIO ERRO")   # M-3 ja existe
+
+
+class TesteConferencia(unittest.TestCase):
+    def test_componentes_da_montagem_nova_conferem(self):
+        st, _ = real()
+        self.assertIn("componentes conferidos: P-1 rev B", st.conferir_novo("M-1", ["P-1"]))
+        with self.assertRaisesRegex(ErroSmarTeam, "faltam: P-2; sobram: P-1"):
+            st.conferir_novo("M-1", ["P-2"])
+        with self.assertRaisesRegex(ErroSmarTeam, "nao apareceu"):
+            st.conferir_novo("X-9", [])
+
+
+class TesteJanela(unittest.TestCase):
+    def test_comando_do_lote_pelo_modo(self):
+        self.assertEqual(montar_comando("C:\\l.xlsx", ENSAIO, python="py", raiz="C:\\CicloPN"),
+                         ["py", "-u", "-m", "ciclopn", "--raiz", "C:\\CicloPN", "lote", "C:\\l.xlsx", "--real",
+                          "--ensaio"])
+        self.assertEqual(montar_comando("l.xlsx", REAL, refazer=True, python="py"),
+                         ["py", "-u", "-m", "ciclopn", "lote", "l.xlsx", "--real", "--refazer"])
+        with self.assertRaises(ValueError):
+            montar_comando("l.xlsx", "outro", python="py")
+
+    def test_python_de_console(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            (tmp / "python.exe").write_text("")
+            self.assertEqual(python_de_console(str(tmp / "pythonw.exe")), str(tmp / "python.exe"))
+            self.assertEqual(python_de_console("C:\\x\\python.exe"), "C:\\x\\python.exe")
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

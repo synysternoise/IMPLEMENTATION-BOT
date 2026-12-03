@@ -12,6 +12,9 @@ Telas (espiao de 2026-12-01):
          o valor e escrito no campo de texto da lista, como o usuario fez.
      Digita, confere lendo de volta e so entao clica "OK". ECCN que nao entrar: a ficha fica aberta, o usuario
      escolhe e clica OK, e o robo espera a ficha fechar e segue (ROBO_ESPERA_USUARIO, padrao 300 s).
+  3b. Depois do OK da ficha o SmarTeam grava a arvore (janela "SmarTeam Save", n/5). Teste de 2026-12-03: no meio dela
+     veio a caixa "Error" com "This part number already exists: <PN do componente trocado>". O robo anota o texto,
+     clica OK (so tem OK) e espera a gravacao acabar; a conferencia no banco diz se a montagem ficou certa.
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
      "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
 Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espera a janela certa (tempo limite)
@@ -27,6 +30,7 @@ from .erros import ErroCicloPN
 log = logging.getLogger("ciclopn.robo")
 
 BOTOES_CHECK_IN = ("OK", "Check In", "CheckIn", "Run", "Apply")
+JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "SmarTeam Save")
 
 
 class ErroRobo(ErroCicloPN):
@@ -105,6 +109,7 @@ class Robo(object):
         self.tela, self.config, self.anotar = tela, config, anotar
         self.espera = float(config.get("ROBO_ESPERA_SEGUNDOS", "60"))
         self.arquivo_tela = ""   # robo_falha.txt ja gravado nesta execucao (nao grava de novo)
+        self.avisos: List[str] = []   # textos das caixas de erro fechadas durante a gravacao
 
     def _passo(self, texto: str) -> None:
         log.info("ROBO | %s", texto)
@@ -144,8 +149,58 @@ class Robo(object):
         lido = (self.tela.valor(nome) or "").strip()
         if lido.upper() != pn_novo.strip().upper():
             raise ErroRobo("File Name ficou {!r} (esperado {}); nao cliquei Save".format(lido, pn_novo))
+        self._registrar_janela(janela, "Configuration Manager antes do Save")
         self._passo("janela '{}': File Name = {}, clicando Save".format(janela.titulo, lido))
         self.tela.clicar(janela, "Save")
+
+    def _registrar_janela(self, janela, motivo: str) -> None:
+        """Grava no log todos os controles da janela (tipo, nome, classe, valor), sem clicar em nada. Teste de
+        2026-12-03: o Save As tentou criar o componente trocado como documento novo; o que o Configuration Manager
+        mostra para cada documento da arvore sai daqui."""
+        descrever = getattr(self.tela, "descrever", None)
+        if descrever is None:
+            return
+        try:
+            linhas = descrever(janela)
+        except Exception as e:   # so registro: nunca atrapalha o robo
+            log.info("ROBO | %s: nao li os controles (%s)", motivo, e)
+            return
+        log.info("ROBO | %s: %d controle(s)", motivo, len(linhas))
+        for linha in linhas:
+            log.info("ROBO |     %s", linha)
+
+    def esperar_gravacao(self) -> None:
+        """Depois do OK do Profile Card: espera a janela "SmarTeam Save" acabar. Caixa "Error" que aparecer no meio
+        (ex.: "This part number already exists: X", o SmarTeam tentando criar de novo um componente que ja existe)
+        tem o texto anotado em self.avisos e e fechada com OK, para nao travar. Nao decide nada: quem diz se a
+        montagem ficou certa e a conferencia no banco (componentes da montagem nova)."""
+        limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "600"))
+        quieto, viu_gravacao = 0, False
+        for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
+            caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
+            if caixa is not None:
+                texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
+                self.avisos.append(texto)
+                self._passo("caixa de erro durante a gravacao: {} | clicando OK".format(texto))
+                if self.tela.tem(caixa, "OK"):
+                    self.tela.clicar(caixa, "OK", por_mensagem=True)
+                    if self.tela.aberta(caixa, 1):
+                        self.tela.clicar(caixa, "OK")
+                else:
+                    raise ErroRobo("caixa de erro sem botao OK durante a gravacao: {}".format(texto))
+                quieto = 0
+                continue
+            if self.tela.esperar(titulo="SmarTeam Save", segundos=0.5, obrigatoria=False) is not None:
+                if not viu_gravacao:
+                    self._passo("SmarTeam gravando (janela SmarTeam Save); esperando terminar")
+                viu_gravacao, quieto = True, 0
+                self.tela.pausa(1)
+                continue
+            quieto += 1
+            if quieto >= 3 and (viu_gravacao or volta >= 5):
+                return
+            self.tela.pausa(1)
+        raise ErroRobo("a gravacao do SmarTeam (janela SmarTeam Save) nao terminou em {:.0f} s".format(limite))
 
     def tratar_erros(self, aceitar_obrigatorio: bool) -> None:
         """Fecha a janela de erro do SmarTeam se ela aparecer. 'is mandatory' e esperado antes do Profile Card."""
@@ -311,12 +366,14 @@ class Robo(object):
         self.save_as(pn_novo)
         self.tratar_erros(aceitar_obrigatorio=True)
         self.profile_card(pn_antigo, pn_novo)
+        self.esperar_gravacao()
         self.tratar_erros(aceitar_obrigatorio=False)
         self.check_in()
         self.tratar_erros(aceitar_obrigatorio=False)
-        if conferir is not None:
-            return conferir()
-        return ""
+        final = conferir() if conferir is not None else ""
+        if self.avisos:
+            final += " | avisos do SmarTeam na gravacao: " + "; ".join(self.avisos)
+        return final
 
 
 class ControleTela(object):
@@ -582,6 +639,48 @@ class TelaPywinauto(object):
         el = self._por_nome(janela, ident)
         return self._ler(el) if el is not None else ""
 
+    def textos(self, janela) -> List[str]:
+        """Textos fixos da janela (caixa de mensagem: o texto do erro), sem o dos botoes."""
+        saida = []
+        for el in janela.wrapper.descendants():
+            info = el.element_info
+            if str(info.control_type or "") in ("Text", "Edit", "Document"):
+                texto = (self._ler(el) or str(info.name or "")).strip()
+                if texto and texto not in saida:
+                    saida.append(texto)
+        return saida
+
+    def descrever(self, janela, limite: int = 400) -> List[str]:
+        """Controles da janela para o log: tipo, nome, id, classe, valor e posicao."""
+        saida = []
+        for el in janela.wrapper.descendants()[:limite]:
+            info = el.element_info
+            try:
+                r = el.rectangle()
+                pos = "({}, {})-({}, {})".format(r.left, r.top, r.right, r.bottom)
+            except Exception:
+                pos = "?"
+            saida.append("{} {!r} id={} classe={} valor={!r} {}".format(
+                info.control_type, info.name, info.automation_id, info.class_name, self._ler(el), pos))
+        return saida
+
+    def janelas_pendentes(self) -> List[str]:
+        """Janelas do ciclo ainda abertas (Save As, Profile Card, erro, check-in, gravacao): com alguma delas o lote
+        nao pode seguir para a proxima linha."""
+        import win32gui  # type: ignore
+        achadas = []
+
+        def ver(hwnd, _):
+            if win32gui.IsWindowVisible(hwnd):
+                titulo, cls = win32gui.GetWindowText(hwnd), win32gui.GetClassName(hwnd)
+                if (titulo in JANELAS_DO_CICLO or titulo.startswith("Check In") or
+                        cls in ("TfrmSaveAsDialog", "TfrmObjectAttribute")):
+                    achadas.append(titulo or cls)
+            return True
+
+        win32gui.EnumWindows(ver, None)
+        return achadas
+
     def campos(self, janela) -> List[ControleTela]:
         caixa = None
         for el in janela.wrapper.descendants():
@@ -731,3 +830,8 @@ class TelaPywinauto(object):
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
              anotar: Callable[[str], None] = print) -> str:
     return Robo(tela or TelaPywinauto(), config, anotar).executar(pn_antigo, pn_novo, conferir)
+
+
+def janelas_pendentes(tela=None) -> List[str]:
+    """Titulos das janelas do ciclo ainda abertas na tela (vazio = tela limpa para a proxima linha do lote)."""
+    return (tela or TelaPywinauto()).janelas_pendentes()

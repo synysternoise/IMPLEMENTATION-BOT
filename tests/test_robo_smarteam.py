@@ -25,7 +25,11 @@ def ficha(pn="P-501", projeto=""):
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False,
-                 usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0):
+                 usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
+                 gravando=0):
+        self.caixas_erro = list(caixas_erro)           # caixas "Error" durante a gravacao (teste de 2026-12-03)
+        self.gravando = gravando                       # consultas em que a janela "SmarTeam Save" aparece
+        self.descritas = []
         self.oks_ignorados = oks_ignorados             # cliques no OK da ficha que nao fecham (teste 8 real)
         self.ficha_fechada = False
         self.modos = []
@@ -65,6 +69,15 @@ class TelaFalsa(object):
             if self.erros:
                 return JanelaTela("SmarTeam", self.erros.pop(0))
             return None
+        if titulo == "Error":
+            if self.caixas_erro:
+                return JanelaTela("Error", self.caixas_erro.pop(0))
+            return None
+        if titulo == "SmarTeam Save":
+            if self.gravando:
+                self.gravando -= 1
+                return JanelaTela("SmarTeam Save")
+            return None
         if ident == "FrmSplashMovie":
             if self.splash:
                 self.splash -= 1
@@ -74,6 +87,13 @@ class TelaFalsa(object):
 
     def texto(self, janela, ident):
         return janela.wrapper
+
+    def textos(self, janela):
+        return [janela.wrapper]
+
+    def descrever(self, janela):
+        self.descritas.append(janela.titulo)
+        return ["Edit '' classe=SMTEdit"]
 
     def clicar(self, janela, nome, por_mensagem=False):
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
@@ -85,6 +105,8 @@ class TelaFalsa(object):
                 self.ficha_fechada = True
 
     def tem(self, janela, nome):
+        if janela.titulo == "Error":
+            return nome == "OK"
         if janela.titulo == "Save":
             return nome == "OK"
         if nome == self.botao_check_in and self.botao_aparece_apos > 0:
@@ -122,6 +144,8 @@ class TelaFalsa(object):
         return controle.valor
 
     def aberta(self, janela, segundos=0.5):
+        if janela.titulo == "Error":
+            return False
         if self.ficha_fechada:
             return False
         self.consultas_ficha += 1
@@ -252,7 +276,22 @@ class TesteRobo(unittest.TestCase):
         self.rodar(tela, anotacoes=anotacoes)
         self.assertIn("clicar OK em Check In", tela.acoes)
         self.assertIn("check-in em andamento no SmarTeam; esperando terminar", "\n".join(anotacoes))
-        self.assertEqual(tela.pausas, 2 + 3)                       # 2 esperando o botao, 3 ate a janela sumir
+        # 5 da espera da gravacao (sem janela SmarTeam Save), 2 esperando o botao, 3 ate a janela sumir
+        self.assertEqual(tela.pausas, 5 + 2 + 3)
+
+    def test_caixa_de_erro_na_gravacao_e_fechada_e_vira_aviso(self):
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",))
+        anotacoes = []
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes)
+        self.assertEqual(final, "P-519 rev NC.00 | avisos do SmarTeam na gravacao: This part number already exists: P-11")
+        self.assertIn("clicar OK em Error", tela.acoes)
+        self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
+        self.assertIn("SmarTeam gravando", " ".join(anotacoes))
+
+    def test_configuration_manager_vai_para_o_log_antes_do_save(self):
+        tela = TelaFalsa()
+        self.rodar(tela)
+        self.assertEqual(tela.descritas, ["TfrmSaveAsDialog"])
 
     def test_ok_que_nao_fecha_a_ficha_e_clicado_de_novo(self):
         tela = TelaFalsa(oks_ignorados=1)

@@ -249,6 +249,27 @@ class SmarTeamReal(SmarTeam):
             raise ErroSmarTeam("PN {} ({}) nao existe no SmarTeam".format(pn, tipo))
         return self._documento(achado)
 
+    def conferir_novo(self, pn: str, componentes_esperados: Optional[List[str]] = None) -> str:
+        """Depois do robo: o PN novo tem que existir (3D) e, na montagem, os componentes gravados no SmarTeam
+        (DOCUMEN_TREE) tem que ser os esperados (os da afetada com as trocas). Le de novo do banco, sem cache."""
+        self._cache.pop(pn.strip().upper(), None)
+        try:
+            doc = self.mais_recente(pn, TIPO_3D)
+        except ErroSmarTeam:
+            raise ErroSmarTeam("o robo terminou, mas {} nao apareceu no SmarTeam".format(pn))
+        texto = "{} rev {} no SmarTeam (ID {}, {})".format(doc.pn, doc.rev, doc.id, doc.estado)
+        if componentes_esperados is None:
+            return texto
+        achados = {c.pn.strip().upper(): c for c in self.componentes(doc)}
+        esperados = {p.strip().upper() for p in componentes_esperados}
+        faltam, sobram = sorted(esperados - set(achados)), sorted(set(achados) - esperados)
+        if faltam or sobram:
+            raise ErroSmarTeam("{} gravado, mas os componentes no SmarTeam nao conferem{}{}".format(
+                texto, "; faltam: " + ", ".join(faltam) if faltam else "",
+                "; sobram: " + ", ".join(sobram) if sobram else ""))
+        return "{}; componentes conferidos: {}".format(texto, ", ".join(
+            "{} rev {}".format(achados[k].pn, achados[k].rev) for k in sorted(achados)))
+
     def relatorio(self, pn: str) -> List[str]:
         """O que o ciclo enxerga de um PN, so lendo: 3D e desenho liberados, revisoes em andamento e
         montagens que usam o PN. Cada parte que falha aparece no texto e o resto segue."""
@@ -268,11 +289,35 @@ class SmarTeamReal(SmarTeam):
             andamento = regras.em_andamento(linhas, tipo, self.state_liberado, pn=pn)
             saida.append("  {} em andamento: {}".format(
                 tipo, ", ".join("rev {} (ID {})".format(l.rev, l.id) for l in andamento) or "nada"))
+        saida.extend(self._relatorio_arquivos(pn))
         if doc3d is not None:
             montagens = self.onde_usado(doc3d)
             saida.append("  montagens que usam o PN (revisao liberada mais recente): {}".format(len(montagens)))
             for m in montagens:
                 saida.append("    {} rev {} (ID {})".format(m.pn, m.rev, m.id))
+        return saida
+
+    def _relatorio_arquivos(self, pn: str) -> List[str]:
+        """3D mais recente do PN e seus componentes com o arquivo de referencia do CATIA (CAD_REF_*: pasta e nome com
+        que o documento foi gravado pela integracao). Teste de 2026-12-03: o Save As tentou criar de novo o
+        componente trocado; aqui se compara a referencia dele com a pasta Work deste PC."""
+        saida = ["  pasta Work deste PC: {}".format(self.pasta_work())]
+        try:
+            doc = self.mais_recente(pn, TIPO_3D)
+            alvo = [doc] + self.componentes(doc)
+            registros = {}
+            for lote in _lotes([d.id for d in alvo]):
+                for r in self.sql.select_tudo("SELECT * FROM {} WHERE OBJECT_ID IN ({})".format(
+                        TABELA_DOCUMENTOS, ", ".join(str(int(i)) for i in lote))):
+                    registros[_inteiro(r.get("OBJECT_ID"))] = r
+            for i, d in enumerate(alvo):
+                r = registros.get(d.id, {})
+                ref = ", ".join("{}={}".format(k, v) for k, v in sorted(r.items()) if k.startswith("CAD_REF") and v)
+                saida.append("  {}{} rev {} (ID {}, {}): {}".format(
+                    "3D mais recente " if i == 0 else "    componente ", d.pn, d.rev, d.id, d.estado,
+                    ref or "sem CAD_REF"))
+        except Exception as e:   # relatorio: a parte que falha aparece e o resto segue
+            saida.append("  arquivos de referencia (CAD_REF): nao li ({})".format(e))
         return saida
 
     # ------------------------------------------------------------ operacoes que gravam (3D, reidentificacao)
