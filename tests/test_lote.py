@@ -50,13 +50,13 @@ class TesteModeloEPlanilha(BasePlanilha):
 
     def test_trocas_da_mesma_montagem_viram_uma_tarefa(self):
         self.preencher([
-            ("M-1", "M-2", "P-1", "P-2"),
-            ("M-1", "M-2", "S-1", "S-2"),
-            (None, None, "T-1", "T-2"),          # continua a montagem de cima
-            ("M-3", "M-4", None, None),           # so reidentifica
-            (None, None, None, None),             # linha vazia: ignorada
-            ("M-5", None, None, None),            # falta PN novo
-            ("M-6", "M-7", "P-1", None),          # troca incompleta
+            (1, "M-1", "M-2", "P-1", "P-2"),
+            (1, "M-1", "M-2", "S-1", "S-2"),
+            (None, None, None, "T-1", "T-2"),     # continua a montagem de cima
+            (1, "M-3", "M-4", None, None),        # so reidentifica
+            (None, None, None, None, None),       # linha vazia: ignorada
+            (1, "M-5", None, None, None),         # falta PN novo
+            (1, "M-6", "M-7", "P-1", None),       # troca incompleta
         ])
         tarefas = Planilha(self.arquivo).tarefas()
         self.assertEqual([(t.pn_afetado, t.pn_novo, t.linhas) for t in tarefas],
@@ -81,7 +81,7 @@ class TesteModeloEPlanilha(BasePlanilha):
 
 class TesteExecucaoDoLote(BasePlanilha):
     def test_erro_pula_para_a_proxima_e_fica_marcado_na_planilha(self):
-        self.preencher([("M-1", "M-2", "P-1", "P-2"), ("M-3", "M-4"), ("M-5", None), ("M-7", "M-8")])
+        self.preencher([(1, "M-1", "M-2", "P-1", "P-2"), (1, "M-3", "M-4"), (1, "M-5", None), (1, "M-7", "M-8")])
         rodadas = []
 
         def rodar(tarefa):
@@ -94,13 +94,13 @@ class TesteExecucaoDoLote(BasePlanilha):
         contagem = executar_lote(Planilha(self.arquivo), rodar, anotar=saida.append)
         self.assertEqual(rodadas, ["M-1", "M-3", "M-7"])        # M-5 nem roda (preenchimento)
         self.assertEqual(contagem, {OK: 2, ERRO: 2})
-        self.assertEqual(self.ler(2, 5).value, OK)
-        self.assertEqual(self.ler(3, 5).value, ERRO)
-        self.assertEqual(self.ler(3, 6).value, "PN novo M-4 (3D) ja existe no SmarTeam")
+        self.assertEqual(self.ler(2, 6).value, OK)
+        self.assertEqual(self.ler(3, 6).value, ERRO)
+        self.assertEqual(self.ler(3, 7).value, "PN novo M-4 (3D) ja existe no SmarTeam")
         self.assertEqual(self.ler(3, 1).fill.fgColor.rgb[-6:], "FFC7CE")   # linha pintada de vermelho
         self.assertEqual(self.ler(2, 1).fill.fgColor.rgb[-6:], "C6EFCE")   # verde
-        self.assertIn("preenchimento: falta PN NOVO", self.ler(4, 6).value)
-        self.assertTrue(self.ler(5, 7).value)                              # data
+        self.assertIn("preenchimento: falta PN NOVO", self.ler(4, 7).value)
+        self.assertTrue(self.ler(5, 8).value)                              # data
         self.assertIn("Lote terminado", saida[-1])
 
         # Rodando de novo: o que ja esta OK nao roda; o resto roda
@@ -110,7 +110,7 @@ class TesteExecucaoDoLote(BasePlanilha):
         self.assertEqual(contagem["pulada"], 2)
 
     def test_parada_com_janela_aberta_interrompe_o_lote(self):
-        self.preencher([("M-1", "M-2"), ("M-3", "M-4")])
+        self.preencher([(1, "M-1", "M-2"), (1, "M-3", "M-4")])
         rodadas = []
 
         def rodar(tarefa):
@@ -120,8 +120,8 @@ class TesteExecucaoDoLote(BasePlanilha):
         contagem = executar_lote(Planilha(self.arquivo), rodar, anotar=lambda t: None)
         self.assertEqual(rodadas, ["M-1"])
         self.assertEqual(contagem, {PARCIAL: 1, "parado": 1})
-        self.assertEqual(self.ler(2, 5).value, PARCIAL)
-        self.assertIsNone(self.ler(3, 5).value)
+        self.assertEqual(self.ler(2, 6).value, PARCIAL)
+        self.assertIsNone(self.ler(3, 6).value)
 
     def test_planilha_aberta_no_excel_grava_em_outro_arquivo(self):
         planilha = Planilha(self.arquivo)
@@ -138,6 +138,87 @@ class TesteExecucaoDoLote(BasePlanilha):
         planilha.gravar()
         self.assertEqual(planilha.salvar_em.name, "lote_resultado.xlsx")
         self.assertTrue(planilha.salvar_em.exists())
+
+
+class TesteNivel(BasePlanilha):
+    def test_roda_nivel_1_depois_2_e_3_na_ordem_da_planilha_dentro_do_nivel(self):
+        self.preencher([
+            (3, "M-50", "M-60", "M-30", "M-40"),
+            (1, "M-1", "M-2", "P-1", "P-2"),
+            (2, "M-30", "M-40", "M-1", "M-2"),
+            (1, "M-5", "M-6"),
+            ("2", "M-70", "M-80", "M-5", "M-6"),
+        ])
+        rodadas = []
+        saida = []
+        executar_lote(Planilha(self.arquivo), lambda t: rodadas.append(t.pn_afetado) or (OK, "ok", True),
+                      anotar=saida.append)
+        self.assertEqual(rodadas, ["M-1", "M-5", "M-30", "M-70", "M-50"])
+        self.assertIn("--- NIVEL 1 ---", saida)
+        self.assertIn("--- NIVEL 3 ---", saida)
+
+    def test_erro_embaixo_impede_a_montagem_de_cima_que_depende_dela(self):
+        self.preencher([
+            (1, "M-1", "M-2"),
+            (1, "M-5", "M-6"),
+            (2, "M-30", "M-40", "M-1", "M-2"),      # depende de M-2 (deu erro)
+            (2, "M-70", "M-80", "M-5", "M-6"),      # depende de M-6 (OK)
+            (3, "M-50", "M-60", "M-30", "M-40"),    # depende de M-40 (nao rodou)
+        ])
+        rodadas = []
+
+        def rodar(tarefa):
+            rodadas.append(tarefa.pn_afetado)
+            if tarefa.pn_afetado == "M-1":
+                return ERRO, "PN novo M-2 (3D) ja existe", True
+            return OK, "ok", True
+
+        contagem = executar_lote(Planilha(self.arquivo), rodar, anotar=lambda t: None)
+        self.assertEqual(rodadas, ["M-1", "M-5", "M-70"])
+        self.assertEqual(contagem, {OK: 2, ERRO: 3})
+        self.assertIn("depende de M-2 (montagem da linha 2: ERRO)", self.ler(4, 7).value)
+        self.assertIn("depende de M-40 (montagem da linha 4: ERRO)", self.ler(6, 7).value)
+
+    def test_dependencia_ja_ok_de_rodada_anterior_libera_a_de_cima(self):
+        self.preencher([(1, "M-1", "M-2", None, None, OK), (2, "M-30", "M-40", "M-1", "M-2")])
+        rodadas = []
+        executar_lote(Planilha(self.arquivo), lambda t: rodadas.append(t.pn_afetado) or (OK, "ok", True),
+                      anotar=lambda t: None)
+        self.assertEqual(rodadas, ["M-30"])
+
+    def test_nivel_conferido_no_preenchimento(self):
+        self.preencher([
+            (2, "M-1", "M-2"),
+            (2, "M-30", "M-40", "M-1", "M-2"),   # recebe M-2 do mesmo nivel: errado
+            (None, "M-5", "M-6"),                # falta nivel
+            ("x", "M-7", "M-8"),                 # nivel invalido
+            (1, "M-9", "M-10", "P-1", "P-2"),
+            (2, None, None, "S-1", "S-2"),       # continuacao com nivel diferente
+        ])
+        tarefas = {t.pn_afetado: t for t in Planilha(self.arquivo).tarefas()}
+        self.assertEqual(tarefas["M-1"].erro, "")
+        self.assertIn("NIVEL 2 errado: recebe M-2, criado pela montagem da linha 2 (nivel 2)", tarefas["M-30"].erro)
+        self.assertEqual(tarefas["M-30"].criados_no_lote, {"M-2": 2})
+        self.assertIn("falta NIVEL na linha 4", tarefas["M-5"].erro)
+        self.assertIn("NIVEL invalido na linha 5", tarefas["M-7"].erro)
+        self.assertIn("NIVEL 2 diferente do NIVEL 1", tarefas["M-9"].erro)
+
+    def test_planilha_sem_coluna_nivel_roda_na_ordem_das_linhas(self):
+        from openpyxl import Workbook
+        antiga = self.tmp / "antiga.xlsx"
+        livro = Workbook()
+        livro.active.append(["PN AFETADO", "PN NOVO", "TROCAR DE", "TROCAR PARA"])
+        livro.active.append(["M-30", "M-40", "M-1", "M-2"])
+        livro.active.append(["M-1", "M-2"])
+        livro.save(str(antiga))
+        livro.active.append(["M-5", "M-6"])
+        livro.save(str(antiga))
+        rodadas = []
+        executar_lote(Planilha(antiga), lambda t: rodadas.append(t.pn_afetado) or (OK, "ok", True),
+                      anotar=lambda t: None)
+        self.assertEqual(rodadas, ["M-1", "M-5"])   # na ordem das linhas; M-30 veio antes de quem cria M-2
+        aba = load_workbook(str(antiga)).active
+        self.assertIn("depende de M-2 (montagem da linha 3: nao rodou)", aba.cell(row=2, column=6).value)
 
 
 class TesteRodarNoCiclo(unittest.TestCase):
@@ -195,6 +276,20 @@ class TesteRodarNoCiclo(unittest.TestCase):
                              robo=lambda *a: self.fail("ensaio nao chama o robo"), pendentes=lambda: [])
         self.assertEqual(rodar(Tarefa("M-1", "M-9", [2]))[0], "ENSAIO OK")
         self.assertEqual(rodar(Tarefa("M-1", "M-3", [3]))[0], "ENSAIO ERRO")   # M-3 ja existe
+
+    def test_ensaio_aceita_troca_para_pn_que_o_nivel_de_baixo_vai_criar(self):
+        st, _ = real()
+        rodar = RodarNoCiclo(Config({}), real=True, ensaio=True, anotar=lambda t: None, criar_smarteam=lambda: st,
+                             robo=lambda *a: self.fail("ensaio nao chama o robo"), pendentes=lambda: [])
+        sem_lote = rodar(Tarefa("M-1", "M-9", [2], {"P-1": "Q-NOVO"}))
+        self.assertEqual(sem_lote[0], "ENSAIO ERRO")
+        self.assertIn("Q-NOVO nao existe", sem_lote[1])
+        status, texto, _ = rodar(Tarefa("M-1", "M-9", [3], {"P-1": "Q-NOVO"}, criados_no_lote={"Q-NOVO": 2}))
+        self.assertEqual(status, "ENSAIO OK", texto)
+        self.assertIn("Q-NOVO ainda nao existe", texto)
+        errado = rodar(Tarefa("M-1", "M-9", [3], {"P-7": "Q-NOVO"}, criados_no_lote={"Q-NOVO": 2}))
+        self.assertEqual(errado[0], "ENSAIO ERRO")   # componente que sai continua conferido
+        self.assertIn("P-7 nao e componente direto", errado[1])
 
 
 class TesteConferencia(unittest.TestCase):

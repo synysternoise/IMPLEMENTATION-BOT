@@ -247,11 +247,15 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (pasta/arquivo de referencia do CATIA) do 3D mais recente e dos componentes, para comparar com o Work. O robo
   espera a gravacao acabar, anota e fecha com OK a caixa "Error" e a conferencia final compara os componentes da
   montagem nova no banco (DOCUMEN_TREE) com os esperados (os da afetada com as trocas): se nao baterem, e erro.
-  **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: PN AFETADO,
+  **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de
   novo. So para o lote inteiro se ficar janela do ciclo aberta. A planilha manda: so as trocas escritas nela
   (crf_itens=None). Interface: `python -m ciclopn janela` ou CicloPN.bat (tkinter, roda o lote em processo separado).
+  **Coluna NIVEL** (usuario, mesmo dia: "a montagem acima depende dos niveis de baixo"): 1 = montagem mais de baixo; o
+  lote roda o nivel 1 inteiro, depois o 2... (ordem da planilha dentro do nivel). Montagem que recebe o PN NOVO de outra
+  do lote tem que ter nivel maior (senao erro de preenchimento); se a de baixo deu erro, a de cima nao roda ("depende
+  de"). No ensaio, troca para PN que o nivel de baixo vai criar e conferida sem a existencia (componente que sai sim).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

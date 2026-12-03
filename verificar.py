@@ -55,7 +55,7 @@ MANIFESTO = {
     "ciclopn/copiar_pn.py": (95, 'fc3ab542518d3182'),
     "ciclopn/profile_card.py": (56, '443d862172b71dc7'),
     "ciclopn/robo_smarteam.py": (837, '6bf10f742d301399'),
-    "ciclopn/lote.py": (377, '1074b27612241cbb'),
+    "ciclopn/lote.py": (460, 'b2735d65eb54c108'),
     "ciclopn/janela.py": (222, '5b25be96c5ffb667'),
     "ciclopn/espiao.py": (257, '28405b77a67b7bbb'),
     "ciclopn/estudo_save_as.py": (531, 'aaff0a5c1eb080f6'),

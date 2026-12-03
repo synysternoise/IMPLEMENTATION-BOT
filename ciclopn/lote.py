@@ -2,11 +2,15 @@
 direto nao da certo; uma planilha modelo com PN afetado, PN novo, PN antes e depois da troca e uma coluna de erro).
 
 Planilha (aba LOTE, cabecalho na linha 1; as colunas sao achadas pelo nome, em qualquer ordem):
-    PN AFETADO | PN NOVO | TROCAR DE (PN ANTES) | TROCAR PARA (PN DEPOIS) | STATUS | ERRO / OBSERVACAO | DATA
+    NIVEL | PN AFETADO | PN NOVO | TROCAR DE (PN ANTES) | TROCAR PARA (PN DEPOIS) | STATUS | ERRO / OBSERVACAO | DATA
+- NIVEL (pedido do usuario em 2026-12-03): 1 = a montagem mais de baixo. O lote roda o nivel 1 inteiro, depois o 2 e
+  assim por diante (dentro do nivel, na ordem da planilha), porque a montagem de cima recebe o PN novo das de baixo.
+  Se a montagem de baixo der erro, a de cima que depende dela (TROCAR PARA = PN NOVO dela) nao roda: erro anotado.
+  Planilha sem a coluna NIVEL roda na ordem das linhas.
 - Uma montagem com varias trocas: uma linha por troca, repetindo PN AFETADO e PN NOVO (ou deixando os dois vazios
   nas linhas seguintes). Montagem sem troca: so PN AFETADO e PN NOVO.
 - A planilha manda: so as trocas escritas nela sao feitas (nada e trocado por conta propria).
-- As linhas rodam na ordem da planilha. O PN que entra na troca (PN DEPOIS) ja tem que existir no SmarTeam.
+- O PN que entra na troca (PN DEPOIS) ja tem que existir no SmarTeam ou ser o PN NOVO de um nivel abaixo no lote.
 - O resultado vai para a propria planilha a cada montagem: STATUS (OK, ERRO, PARCIAL, ENSAIO OK, ENSAIO ERRO), o
   motivo em ERRO / OBSERVACAO, a data e a linha pintada (verde, vermelho, amarelo). Montagem com erro: o lote pula
   para a proxima. Linha com STATUS OK nao roda de novo (--refazer roda).
@@ -28,10 +32,11 @@ from .erros import ErroCicloPN
 log = logging.getLogger("ciclopn.lote")
 
 ABA = "LOTE"
-CABECALHO = ("PN AFETADO", "PN NOVO", "TROCAR DE (PN ANTES)", "TROCAR PARA (PN DEPOIS)", "STATUS",
+CABECALHO = ("NIVEL", "PN AFETADO", "PN NOVO", "TROCAR DE (PN ANTES)", "TROCAR PARA (PN DEPOIS)", "STATUS",
              "ERRO / OBSERVACAO", "DATA")
 # Nomes aceitos para cada coluna (comparados sem acento, pontuacao e caixa); o primeiro que casar vale.
 ROTULOS = OrderedDict([
+    ("nivel", ("NIVEL", "LEVEL")),
     ("afetado", ("PN AFETADO", "AFFECTED PN", "PN ANTIGO")),
     ("novo", ("PN NOVO", "NEW PN", "NOVO PN")),
     ("de", ("TROCAR DE", "PN ANTES", "PRE TROCA", "ANTES DA TROCA", "REPLACE")),
@@ -47,17 +52,22 @@ INSTRUCOES = [
     "COMO PREENCHER A ABA LOTE",
     "",
     "Uma linha por troca de componente. Cada montagem e reidentificada (Save As + Profile Card + check-in).",
+    "NIVEL: 1 = a montagem mais de baixo; a montagem que usa uma de nivel 1 e nivel 2, e assim por diante.",
+    "  O programa roda todo o nivel 1, depois o 2, depois o 3... (dentro do nivel, na ordem da planilha).",
+    "  Se uma montagem de baixo der erro, a de cima que recebe o PN novo dela nao roda (erro anotado na linha).",
     "PN AFETADO: a montagem Liberada de hoje.",
     "PN NOVO: o PN que a montagem passa a ter.",
     "TROCAR DE (PN ANTES): componente da montagem que sai (o X do 'Replace X by Y').",
-    "TROCAR PARA (PN DEPOIS): componente que entra no lugar (o Y). Ele ja tem que existir no SmarTeam.",
-    "Montagem com varias trocas: repita PN AFETADO e PN NOVO em cada linha (ou deixe os dois vazios nas seguintes).",
+    "TROCAR PARA (PN DEPOIS): componente que entra no lugar (o Y). Ele ja tem que existir no SmarTeam, ou ser o",
+    "  PN NOVO de uma montagem de nivel mais baixo nesta mesma planilha.",
+    "Montagem com varias trocas: repita NIVEL, PN AFETADO e PN NOVO em cada linha (ou deixe vazios nas seguintes).",
     "Montagem sem troca: preencha so PN AFETADO e PN NOVO.",
     "",
     "Exemplo (PNs ficticios):",
-    "  PN-0100 | PN-0200 | PN-0011 | PN-0012     -> a montagem PN-0100 vira PN-0200 e troca PN-0011 por PN-0012",
-    "  PN-0100 | PN-0200 | PN-0021 | PN-0022     -> a mesma montagem, segunda troca",
-    "  PN-0300 | PN-0400 |         |             -> so reidentifica a montagem PN-0300",
+    "  1 | PN-0100 | PN-0200 | PN-0011 | PN-0012   -> a montagem PN-0100 vira PN-0200 e troca PN-0011 por PN-0012",
+    "  1 | PN-0100 | PN-0200 | PN-0021 | PN-0022   -> a mesma montagem, segunda troca",
+    "  1 | PN-0300 | PN-0400 |         |           -> so reidentifica a montagem PN-0300",
+    "  2 | PN-0500 | PN-0600 | PN-0100 | PN-0200   -> montagem de cima: recebe a PN-0200 criada no nivel 1",
     "",
     "STATUS, ERRO / OBSERVACAO e DATA sao preenchidos pelo programa. Linha com STATUS OK nao roda de novo.",
     "Verde = OK, vermelho = erro (o motivo fica na coluna ERRO), amarelo = parou para voce terminar na tela.",
@@ -74,10 +84,14 @@ class Tarefa:
     trocas: Dict[str, str] = field(default_factory=OrderedDict)
     erro: str = ""          # erro de preenchimento: a montagem nem roda
     status: str = ""        # STATUS ja escrito na planilha (primeira linha)
+    nivel: Optional[int] = None
+    # PNs que entram nas trocas e sao criados por outra montagem deste lote (nivel mais baixo): PN -> linha dela
+    criados_no_lote: Dict[str, int] = field(default_factory=dict)
 
     def descricao(self) -> str:
         trocas = ", ".join("{} -> {}".format(a, b) for a, b in self.trocas.items())
-        return "{} -> {}{} (linha{} {})".format(self.pn_afetado or "?", self.pn_novo or "?",
+        return "{}{} -> {}{} (linha{} {})".format("nivel {}: ".format(self.nivel) if self.nivel is not None else "",
+                                                 self.pn_afetado or "?", self.pn_novo or "?",
                                                " | trocas: " + trocas if trocas else "",
                                                "s" if len(self.linhas) > 1 else "",
                                                ", ".join(str(n) for n in self.linhas))
@@ -126,7 +140,7 @@ def criar_modelo(destino) -> Path:
     aba = livro.active
     aba.title = ABA
     aba.append(list(CABECALHO))
-    for i, largura in enumerate((18, 18, 24, 24, 12, 70, 18), 1):
+    for i, largura in enumerate((8, 18, 18, 24, 24, 12, 70, 18), 1):
         celula = aba.cell(row=1, column=i)
         celula.font = Font(bold=True)
         celula.fill = PatternFill("solid", fgColor="D9D9D9")
@@ -205,6 +219,8 @@ class Planilha(object):
                         tarefa.erro = "PN NOVO igual ao PN AFETADO na linha {}".format(n)
             tarefa.linhas.append(n)
             ultima = tarefa
+            if "nivel" in self.colunas:
+                self._ler_nivel(tarefa, n, primeira=len(tarefa.linhas) == 1)
             if de or para:
                 if not de or not para:
                     tarefa.erro = tarefa.erro or "troca incompleta na linha {}: falta {}".format(
@@ -215,7 +231,48 @@ class Planilha(object):
                     tarefa.erro = tarefa.erro or "linha {}: {} ja tem outra troca nesta montagem".format(n, de)
                 else:
                     tarefa.trocas[de] = para
+        self._conferir_niveis(tarefas)
         return tarefas
+
+    def _ler_nivel(self, tarefa: Tarefa, n: int, primeira: bool) -> None:
+        texto = self._valor(n, "nivel")
+        if not texto:
+            if primeira:
+                tarefa.erro = tarefa.erro or "falta NIVEL na linha {}".format(n)
+            return
+        try:
+            nivel = int(float(texto.replace(",", ".")))
+            if nivel < 1 or float(texto.replace(",", ".")) != nivel:
+                raise ValueError(texto)
+        except ValueError:
+            tarefa.erro = tarefa.erro or "NIVEL invalido na linha {}: '{}' (use 1, 2, 3...)".format(n, texto)
+            return
+        if tarefa.nivel is None:
+            tarefa.nivel = nivel
+        elif tarefa.nivel != nivel:
+            tarefa.erro = tarefa.erro or "linha {}: NIVEL {} diferente do NIVEL {} da mesma montagem".format(
+                n, nivel, tarefa.nivel)
+
+    @staticmethod
+    def _conferir_niveis(tarefas: List[Tarefa]) -> None:
+        """A montagem que recebe o PN NOVO de outra do lote tem que estar num nivel acima dela."""
+        criadoras = {t.pn_novo.upper(): t for t in tarefas if t.pn_novo}
+        for tarefa in tarefas:
+            for para in tarefa.trocas.values():
+                criadora = criadoras.get(para.upper())
+                if criadora is None or criadora is tarefa:
+                    continue
+                tarefa.criados_no_lote[para] = criadora.linhas[0]
+                if tarefa.nivel is not None and criadora.nivel is not None and criadora.nivel >= tarefa.nivel:
+                    tarefa.erro = tarefa.erro or (
+                        "NIVEL {} errado: recebe {}, criado pela montagem da linha {} (nivel {}); esta montagem tem "
+                        "que ter nivel maior".format(tarefa.nivel, para, criadora.linhas[0], criadora.nivel))
+
+    def tarefas_em_ordem(self) -> List[Tarefa]:
+        """Nivel 1 primeiro, depois 2, 3...; dentro do nivel, a ordem da planilha. Sem nivel: no fim."""
+        tarefas = self.tarefas()
+        return [t for _, t in sorted(enumerate(tarefas), key=lambda par: (
+            par[1].nivel if par[1].nivel is not None else 10 ** 9, par[0]))]
 
     def marcar(self, tarefa: Tarefa, status: str, texto: str) -> None:
         """Escreve STATUS, ERRO / OBSERVACAO e DATA em todas as linhas da montagem, pinta e grava a planilha."""
@@ -252,19 +309,32 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
                   refazer: bool = False) -> Dict[str, int]:
     """Roda as montagens na ordem, grava o resultado de cada uma na planilha e pula as que dao erro.
     Devolve a contagem por status (mais 'pulada' = ja OK antes)."""
-    tarefas = planilha.tarefas()
+    tarefas = planilha.tarefas_em_ordem()
     contagem: Dict[str, int] = {}
+    resultado: Dict[str, str] = {}   # PN NOVO -> status desta rodada (para as montagens de cima que dependem dele)
+    nivel_atual = object()
     anotar("Lote: {} montagem(ns) em {} (aba {})".format(len(tarefas), planilha.caminho, planilha.aba.title))
     for i, tarefa in enumerate(tarefas, 1):
+        if tarefa.nivel != nivel_atual and "nivel" in planilha.colunas:
+            nivel_atual = tarefa.nivel
+            anotar("--- NIVEL {} ---".format(nivel_atual if nivel_atual is not None else "nao preenchido"))
         cabeca = "[{}/{}] {}".format(i, len(tarefas), tarefa.descricao())
         if tarefa.status == OK and not refazer:
             anotar(cabeca + " | ja OK, pulando")
             contagem["pulada"] = contagem.get("pulada", 0) + 1
+            resultado[tarefa.pn_novo.upper()] = OK
             continue
         anotar(cabeca)
         seguir = True
+        dependencias = [(pn, linha, resultado.get(pn.upper(), "nao rodou"))
+                        for pn, linha in tarefa.criados_no_lote.items()]
+        falhas = [d for d in dependencias if d[2] not in (OK, ENSAIO_OK)]
         if tarefa.erro:
             status, texto = ERRO, "preenchimento: " + tarefa.erro
+        elif falhas:
+            status = ENSAIO_ERRO if any(d[2].startswith("ENSAIO") for d in falhas) else ERRO
+            texto = "nao rodou: depende de " + "; ".join(
+                "{} (montagem da linha {}: {})".format(pn, linha, st) for pn, linha, st in falhas)
         else:
             try:
                 status, texto, seguir = rodar(tarefa)
@@ -275,6 +345,8 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
         anotar("    {}: {}".format(status, texto))
         planilha.marcar(tarefa, status, texto)
         contagem[status] = contagem.get(status, 0) + 1
+        if tarefa.pn_novo:
+            resultado[tarefa.pn_novo.upper()] = status
         if not seguir:
             anotar("LOTE PARADO na montagem {}/{}: {}".format(i, len(tarefas), texto))
             contagem["parado"] = 1
@@ -343,6 +415,17 @@ class RodarNoCiclo(object):
         for passo in resultado.passos:
             self.anotar("    " + passo)
         aviso = ""
+        if self.ensaio and not resultado.sucesso and tarefa.criados_no_lote:
+            # No ensaio o nivel de baixo nao cria nada: o PN novo dele ainda nao existe. Os componentes que saem ja
+            # foram conferidos (o ciclo confere todos antes da existencia); confere o resto sem essas trocas.
+            pendentes = [pn for pn in tarefa.criados_no_lote
+                         if "{} nao existe".format(pn).upper() in (resultado.erro or "").upper()]
+            if pendentes:
+                resto = OrderedDict((de, para) for de, para in tarefa.trocas.items() if para not in tarefa.criados_no_lote)
+                ciclo = Ciclo(self.config, self.smarteam(), None, crf_itens=None, so_3d=True, trocas_manuais=resto)
+                resultado = ciclo.executar(pedido, ensaio=True, preparar=False)
+                aviso = " | {} ainda nao existe (criado no nivel de baixo deste lote): troca conferida na execucao".format(
+                    ", ".join(tarefa.criados_no_lote))
         if resultado.montagens_fora_da_crf:
             aviso = " | aviso: {} montagem(ns) fora do lote usam {}".format(len(resultado.montagens_fora_da_crf),
                                                                              tarefa.pn_afetado)
