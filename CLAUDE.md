@@ -233,6 +233,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   - Check In: janela "Check In: CATIA Product" (TMDIChildForm) abre vazia e o conteudo vem depois; o check-in mostra
     FrmSplashMovie ("The selected 'Check In' operation has already started ... NC.00"). O robo espera o botao
     aparecer e a janela sumir antes de conferir. Nome do botao ainda nao visto (o espiao leu 1 controle).
+  **Teste 8 real (2026-12-03): deu certo ate o Profile Card** (Save As, File Name, PN, Project Code, as duas ECCN EAR99).
+  O OK clicado nao fechou a ficha e o menu Life Cycle nao abriu por causa dela. Agora o robo confere se a ficha fechou,
+  clica OK de novo (ate 3) e, se nao fechar, espera o usuario clicar OK e segue com o check-in.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

@@ -25,7 +25,9 @@ def ficha(pn="P-501", projeto=""):
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False,
-                 usuario_fecha_apos=None, botao_aparece_apos=0, splash=0):
+                 usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0):
+        self.oks_ignorados = oks_ignorados             # cliques no OK da ficha que nao fecham (teste 8 real)
+        self.ficha_fechada = False
         self.botao_aparece_apos = botao_aparece_apos   # consultas ao botao do check-in antes de ele aparecer
         self.splash = splash                           # consultas em que a janela do check-in em andamento aparece
         self.pausas = 0
@@ -67,6 +69,11 @@ class TelaFalsa(object):
 
     def clicar(self, janela, nome):
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
+        if janela.titulo == "Profile Card" and nome == "OK":
+            if self.oks_ignorados > 0:
+                self.oks_ignorados -= 1
+            else:
+                self.ficha_fechada = True
 
     def tem(self, janela, nome):
         if janela.titulo == "Save":
@@ -106,6 +113,8 @@ class TelaFalsa(object):
         return controle.valor
 
     def aberta(self, janela, segundos=0.5):
+        if self.ficha_fechada:
+            return False
         self.consultas_ficha += 1
         if self.usuario_fecha_apos is not None and self.consultas_ficha >= self.usuario_fecha_apos:
             for c in self.campos_ficha:
@@ -233,6 +242,19 @@ class TesteRobo(unittest.TestCase):
         self.assertIn("clicar OK em Check In", tela.acoes)
         self.assertIn("check-in em andamento no SmarTeam; esperando terminar", "\n".join(anotacoes))
         self.assertEqual(tela.pausas, 2 + 3)                       # 2 esperando o botao, 3 ate a janela sumir
+
+    def test_ok_que_nao_fecha_a_ficha_e_clicado_de_novo(self):
+        tela = TelaFalsa(oks_ignorados=1)
+        self.rodar(tela)
+        self.assertEqual(tela.acoes.count("clicar OK em Profile Card"), 2)
+        self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_ok_que_nunca_fecha_espera_o_usuario(self):
+        tela = TelaFalsa(oks_ignorados=99, usuario_fecha_apos=4)
+        self.rodar(tela)
+        self.assertEqual(tela.acoes.count("clicar OK em Profile Card"), 3)
+        self.assertIn("usuario fechou a ficha", tela.acoes)
+        self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
 
     def test_achar_campos_exige_um_part_number(self):
         campos = [c for c in ficha() if c.valor != "P-501"]

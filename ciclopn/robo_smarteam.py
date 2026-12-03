@@ -194,7 +194,25 @@ class Robo(object):
             return
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
-        self.tela.clicar(janela, "OK")
+        self._clicar_ok_ate_fechar(janela)
+
+    def _clicar_ok_ate_fechar(self, janela) -> None:
+        """Teste 8 (2026-12-03): o robo clicou OK, a ficha continuou aberta (o 1o clique so tirou o foco da lista)
+        e o menu Life Cycle nao abriu por causa dela. Agora confere se a ficha fechou; se nao, clica OK de novo
+        (ate 3 vezes) e, se continuar aberta, espera o usuario clicar OK (ROBO_ESPERA_USUARIO)."""
+        for tentativa in range(1, 4):
+            self.tela.clicar(janela, "OK")
+            if not self.tela.aberta(janela, 3):
+                return
+            self._passo("Profile Card continua aberto depois do OK (tentativa {}); clicando OK de novo".format(tentativa))
+        limite = float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
+        self._passo("FALTA VOCE: clique OK no Profile Card. Eu espero ate {:.0f} s e sigo com o check-in.".format(limite))
+        for _ in range(max(1, int(limite / 0.5))):
+            if not self.tela.aberta(janela, 0.5):
+                self._passo("Profile Card fechado; seguindo para o check-in")
+                return
+        raise ParadaManual("o Profile Card nao fechou com OK em {:.0f} s; clique OK e faca o check-in (SmarTeam > "
+                           "Life Cycle > Check In)".format(limite))
 
     def _esperar_usuario(self, janela, listas: List, eccn: str, faltam: int, pn_novo: str) -> None:
         """Pedido do usuario em 2026-12-02 ("preciso finalizar esse ciclo"): a ECCN que o robo nao conseguiu escolher
