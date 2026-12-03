@@ -162,6 +162,8 @@ class Robo(object):
 
     def profile_card(self, pn_antigo: str, pn_novo: str) -> None:
         janela = self.tela.esperar(titulo="Profile Card", segundos=self.espera)
+        # Teste 9 (2026-12-03): a ficha abriu atravessando os dois monitores, com o OK fora da tela.
+        self._passo("Profile Card: " + (self.tela.trazer_para_tela(janela) or "posicao nao mudada"))
         campos = campos_do_profile_card(self.tela.campos(janela))
         alvo = achar_campos(campos, pn_antigo, pn_novo)
         self.tela.digitar(alvo["pn"], pn_novo)
@@ -194,17 +196,26 @@ class Robo(object):
             return
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
-        self._clicar_ok_ate_fechar(janela)
+        self._clicar_ok_ate_fechar(janela, alvo["pn"])
 
-    def _clicar_ok_ate_fechar(self, janela) -> None:
-        """Teste 8 (2026-12-03): o robo clicou OK, a ficha continuou aberta (o 1o clique so tirou o foco da lista)
-        e o menu Life Cycle nao abriu por causa dela. Agora confere se a ficha fechou; se nao, clica OK de novo
-        (ate 3 vezes) e, se continuar aberta, espera o usuario clicar OK (ROBO_ESPERA_USUARIO)."""
-        for tentativa in range(1, 4):
-            self.tela.clicar(janela, "OK")
+    def _clicar_ok_ate_fechar(self, janela, campo_pn=None) -> None:
+        """Testes 8 e 9 (2026-12-03): tres cliques no OK e a ficha continuou aberta. Causa nas fotos: a ficha
+        atravessava os dois monitores e passava da borda de baixo; o OK ficava fora da tela e o clique de mouse
+        (click_input, que move o mouse de verdade) caia no vazio. Agora: foco no Part Number (a lista ECCN que estava
+        em edicao confirma o valor), clique por mensagem do Windows direto no botao (nao depende de o botao estar
+        visivel nem de mouse), depois clique de mouse, depois mensagem de novo. Se a ficha nao fechar, espera o
+        usuario clicar OK (ROBO_ESPERA_USUARIO) e segue."""
+        if campo_pn is not None:
+            try:
+                self.tela.focar(campo_pn)
+            except Exception as e:   # so ajuda a lista a confirmar; nao impede o OK
+                log.info("ROBO | foco no Part Number falhou: %s", e)
+        for tentativa, por_mensagem in enumerate((True, False, True), 1):
+            self.tela.clicar(janela, "OK", por_mensagem=por_mensagem)
             if not self.tela.aberta(janela, 3):
                 return
-            self._passo("Profile Card continua aberto depois do OK (tentativa {}); clicando OK de novo".format(tentativa))
+            self._passo("Profile Card continua aberto depois do OK ({}, tentativa {}); tentando de novo".format(
+                "clique pelo Windows" if por_mensagem else "clique de mouse", tentativa))
         limite = float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
         self._passo("FALTA VOCE: clique OK no Profile Card. Eu espero ate {:.0f} s e sigo com o check-in.".format(limite))
         for _ in range(max(1, int(limite / 0.5))):
@@ -246,25 +257,31 @@ class Robo(object):
         for _ in range(max(1, int(self.espera / 2))):
             for nome in BOTOES_CHECK_IN:
                 if self.tela.tem(janela, nome):
-                    self._passo("janela '{}': clicando {}".format(janela.titulo, nome))
-                    self.tela.clicar(janela, nome)
-                    self._esperar_fim_check_in()
+                    # A janela do check-in fica dentro do SmarTeam, que pode estar atras do CATIA: clique pelo
+                    # Windows primeiro; se a operacao nao comecar e a janela continuar aberta, clique de mouse.
+                    self._passo("janela '{}': clicando {} (pelo Windows)".format(janela.titulo, nome))
+                    self.tela.clicar(janela, nome, por_mensagem=True)
+                    if not self._esperar_fim_check_in() and self.tela.aberta(janela, 1) and self.tela.tem(janela, nome):
+                        self._passo("check-in nao comecou; clicando {} com o mouse".format(nome))
+                        self.tela.clicar(janela, nome)
+                        self._esperar_fim_check_in()
                     return
             self.tela.pausa(2)
         raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
 
-    def _esperar_fim_check_in(self) -> None:
+    def _esperar_fim_check_in(self) -> bool:
         """Teste de clique: durante o check-in o SmarTeam mostra a janela FrmSplashMovie ("The selected 'Check In'
         operation has already started ..."). Espera ela sumir antes de conferir o PN novo no banco."""
         if self.tela.esperar(ident="FrmSplashMovie", segundos=5, obrigatoria=False) is None:
-            return
+            return False
         self._passo("check-in em andamento no SmarTeam; esperando terminar")
         for _ in range(max(1, int(self.espera))):
             self.tela.pausa(1)
             if self.tela.esperar(ident="FrmSplashMovie", segundos=0.1, obrigatoria=False) is None:
-                return
+                return True
         self._passo("a janela do check-in continua aberta depois de {:.0f} s; sigo para a conferencia".format(self.espera))
+        return True
 
     def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
         try:
@@ -498,12 +515,68 @@ class TelaPywinauto(object):
     def tem(self, janela, nome: str) -> bool:
         return self._por_nome(janela, nome) is not None
 
-    def clicar(self, janela, nome: str) -> None:
+    def clicar(self, janela, nome: str, por_mensagem: bool = False) -> None:
         el = self._por_nome(janela, nome)
         if el is None:
             raise ErroRobo("botao '{}' nao encontrado na janela '{}'".format(nome, janela.titulo))
+        if por_mensagem:
+            try:
+                self._clicar_por_mensagem(el)
+                time.sleep(1.0)
+                return
+            except Exception as e:
+                log.info("ROBO | clique pelo Windows em %s falhou (%s); clique de mouse", nome, e)
         el.click_input()
         time.sleep(1.0)
+
+    @staticmethod
+    def _clicar_por_mensagem(el) -> None:
+        """Clique mandado ao botao pelo Windows (WM_LBUTTONDOWN/UP no handle dele, pywinauto win32 click()): nao move
+        o mouse e funciona com o botao fora da tela ou atras de outra janela. Os botoes do SmarTeam (TAdvGlowButton)
+        tem handle proprio (o espiao mostra o id = handle)."""
+        from pywinauto.controls.hwndwrapper import HwndWrapper  # type: ignore
+        hwnd = int(el.element_info.handle or 0)
+        if not hwnd:
+            raise ErroRobo("botao sem handle do Windows")
+        botao = HwndWrapper(hwnd)
+        r = botao.client_rect()
+        try:
+            tela = el.rectangle()
+            log.info("ROBO | clique pelo Windows: botao em (%s, %s)-(%s, %s) na tela", tela.left, tela.top,
+                     tela.right, tela.bottom)
+        except Exception:
+            pass
+        botao.click(coords=(max(1, r.width() // 2), max(1, r.height() // 2)))
+
+    def focar(self, controle) -> None:
+        controle.wrapper.set_focus()
+        time.sleep(0.5)
+
+    def trazer_para_tela(self, janela) -> str:
+        """Poe a janela inteira dentro da area util do monitor onde ela esta (ou do principal), sem mudar o tamanho.
+        Devolve o que fez, para o log."""
+        import win32api  # type: ignore
+        import win32con  # type: ignore
+        import win32gui  # type: ignore
+        hwnd = int(janela.wrapper.element_info.handle or 0)
+        if not hwnd:
+            return "sem handle"
+        esq, topo, dir_, baixo = win32gui.GetWindowRect(hwnd)
+        monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTOPRIMARY)
+        a_esq, a_topo, a_dir, a_baixo = win32api.GetMonitorInfo(monitor)["Work"]
+        dentro = esq >= a_esq and topo >= a_topo and dir_ <= a_dir and baixo <= a_baixo
+        if dentro:
+            return "ja dentro da tela ({}, {})-({}, {})".format(esq, topo, dir_, baixo)
+        largura, altura = dir_ - esq, baixo - topo
+        novo_esq = min(max(esq, a_esq), max(a_esq, a_dir - largura))
+        novo_topo = a_topo if altura >= a_baixo - a_topo else min(max(topo, a_topo), a_baixo - altura)
+        win32gui.SetWindowPos(hwnd, 0, novo_esq, novo_topo, 0, 0,
+                              win32con.SWP_NOSIZE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
+        time.sleep(0.5)
+        aviso = " (mais alta que a tela: o OK pode continuar fora, o clique pelo Windows cobre)" \
+            if altura > a_baixo - a_topo else ""
+        return "movida de ({}, {}) para ({}, {}), tamanho {}x{}, area util ({}, {})-({}, {}){}".format(
+            esq, topo, novo_esq, novo_topo, largura, altura, a_esq, a_topo, a_dir, a_baixo, aviso)
 
     def texto(self, janela, ident: str) -> str:
         el = self._por_nome(janela, ident)

@@ -28,6 +28,7 @@ class TelaFalsa(object):
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0):
         self.oks_ignorados = oks_ignorados             # cliques no OK da ficha que nao fecham (teste 8 real)
         self.ficha_fechada = False
+        self.modos = []
         self.botao_aparece_apos = botao_aparece_apos   # consultas ao botao do check-in antes de ele aparecer
         self.splash = splash                           # consultas em que a janela do check-in em andamento aparece
         self.pausas = 0
@@ -43,6 +44,13 @@ class TelaFalsa(object):
         self.campos_ficha = ficha(projeto=projeto)
         self.eccn_aceita = eccn_aceita
         self.motivos_lista = []
+
+    def trazer_para_tela(self, janela):
+        self.acoes.append("trazer {} para a tela".format(janela.titulo))
+        return "movida"
+
+    def focar(self, controle):
+        self.acoes.append("foco em {}".format(controle.valor))
 
     def menu_catia(self, caminho):
         self.acoes.append("menu " + " > ".join(caminho))
@@ -67,8 +75,9 @@ class TelaFalsa(object):
     def texto(self, janela, ident):
         return janela.wrapper
 
-    def clicar(self, janela, nome):
+    def clicar(self, janela, nome, por_mensagem=False):
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
+        self.modos.append((nome, "mensagem" if por_mensagem else "mouse"))
         if janela.titulo == "Profile Card" and nome == "OK":
             if self.oks_ignorados > 0:
                 self.oks_ignorados -= 1
@@ -137,9 +146,11 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(final, "P-519 rev NC.00")
         self.assertEqual(tela.acoes, [
             "menu SmarTeam > Save As...", "clicar OK em Save", "digitar P-519", "clicar Save em TfrmSaveAsDialog",
-            "clicar btnOK em SmarTeam",
-            "digitar P-519", "digitar P-5", "digitar EAR99", "digitar EAR99", "clicar OK em Profile Card",
+            "clicar btnOK em SmarTeam", "trazer Profile Card para a tela",
+            "digitar P-519", "digitar P-5", "digitar EAR99", "digitar EAR99", "foco em P-519",
+            "clicar OK em Profile Card",
             "menu SmarTeam > Life Cycle > Check In", "clicar OK em Check In"])
+        self.assertEqual(tela.modos[-2:], [("OK", "mensagem"), ("OK", "mensagem")])   # OK da ficha e do check-in
         self.assertEqual(tela.campos_ficha[3].valor, "EAR99")      # lista logo antes da Phase = ECCN Prod Matl
         self.assertEqual(tela.campos_ficha[2].valor, "EAR99")      # a anterior = ECCN Doc
         self.assertEqual(tela.campos_ficha[12].valor, "")          # lista depois da Phase nao e tocada
@@ -248,6 +259,12 @@ class TesteRobo(unittest.TestCase):
         self.rodar(tela)
         self.assertEqual(tela.acoes.count("clicar OK em Profile Card"), 2)
         self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_ok_alterna_clique_pelo_windows_e_de_mouse(self):
+        tela = TelaFalsa(oks_ignorados=2)
+        self.rodar(tela)
+        oks = [m for n, m in tela.modos if n == "OK"][1:4]   # o 1o OK e o do aviso do CATIA
+        self.assertEqual(oks, ["mensagem", "mouse", "mensagem"])
 
     def test_ok_que_nunca_fecha_espera_o_usuario(self):
         tela = TelaFalsa(oks_ignorados=99, usuario_fecha_apos=4)

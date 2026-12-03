@@ -236,6 +236,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   **Teste 8 real (2026-12-03): deu certo ate o Profile Card** (Save As, File Name, PN, Project Code, as duas ECCN EAR99).
   O OK clicado nao fechou a ficha e o menu Life Cycle nao abriu por causa dela. Agora o robo confere se a ficha fechou,
   clica OK de novo (ate 3) e, se nao fechar, espera o usuario clicar OK e segue com o check-in.
+  Teste 9: 3 OKs e a ficha nao fechou. Causa (fotos): a ficha atravessa os dois monitores e passa da borda de baixo;
+  o OK fica fora da tela e click_input (mouse de verdade) cai no vazio. Agora: ficha movida para a area util do monitor,
+  foco no Part Number antes do OK (a lista ECCN em edicao confirma) e clique por mensagem do Windows no handle do botao
+  (HwndWrapper.click, nao depende de tela nem de mouse; bom para rotina), alternando com o de mouse. Check-in idem.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
