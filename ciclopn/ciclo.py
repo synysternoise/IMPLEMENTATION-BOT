@@ -21,6 +21,7 @@ Modo ensaio: so valida e mostra o plano, nao cria nada.
 """
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .catia.base import Catia
@@ -242,7 +243,7 @@ class Ciclo:
             # 3. Esta linha e de uma montagem: troca, no 3D novo, os componentes que a CRF muda
             documento = self._abrir(self.st.caminho(novo3d))
             for antigo, novo in plano["trocas"]:
-                trocas = self.catia.substituir_componente(documento, antigo.pn, self.st.caminho(novo), tolerancia)
+                trocas = self.catia.substituir_componente(documento, antigo.pn, self._arquivo_da_troca(novo), tolerancia)
                 if not trocas:
                     raise ErroCicloPN("{} nao foi achado no arquivo da montagem {}".format(antigo.pn, novo3d.pn))
                 for t in trocas:
@@ -286,12 +287,17 @@ class Ciclo:
         self._resultado.novo3d = novo3d
         self._resultado.novo2d = novo2d
 
+    def _arquivo_da_troca(self, novo: Documento) -> Path:
+        """SmarTeam real: o arquivo do Work conferido com a revisao do vault (caminho_troca). Simulador: caminho."""
+        conferido = getattr(self.st, "caminho_troca", None)
+        return conferido(novo) if conferido is not None else self.st.caminho(novo)
+
     def _preparar(self, pedido: PedidoMudanca, plano: dict) -> None:
         doc3d: Documento = plano["doc3d"]
         documento = self._abrir(self.st.caminho(doc3d))
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
         for antigo, novo in plano.get("trocas") or []:
-            for t in self.catia.substituir_componente(documento, antigo.pn, self.st.caminho(novo), tolerancia):
+            for t in self.catia.substituir_componente(documento, antigo.pn, self._arquivo_da_troca(novo), tolerancia):
                 self._passo("{}: {} trocado por {} rev {}, posicao {} (diferenca {:.6f})".format(
                     doc3d.pn, t.instancia, novo.pn, novo.rev, "restaurada" if t.restaurada else "mantida",
                     t.posicao_antes.diferenca(t.posicao_depois)))

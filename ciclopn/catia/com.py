@@ -131,6 +131,7 @@ class CatiaCOM(Catia):
                                 "nova versao (ainda nao suportado)".format(pn_antigo, ", ".join(em_sub)))
             raise ErroCatia("{} nao e componente de {}".format(pn_antigo, raiz.PartNumber))
 
+        self._conferir_sessao(Path(caminho_novo))
         resultados: List[ResultadoSubstituicao] = []
         for filho in diretos:   # a lista foi montada antes: trocar nao atrapalha a iteracao
             nome = str(filho.Name)
@@ -290,6 +291,27 @@ class CatiaCOM(Catia):
             raise ErroCatia("macro {} ({}) falhou: {}".format(programa, funcao, e))
 
     # ------------------------------------------------------------ apoio
+
+    def _conferir_sessao(self, caminho: Path) -> None:
+        """ReplaceComponent usa o documento que ja estiver carregado no CATIA com o mesmo nome, nao o arquivo
+        pedido. O usuario trabalha com centenas de documentos na sessao (e acabou de mexer no PN que entra): se ele
+        estiver aberto de outra pasta ou modificado, a montagem levaria essa versao. Para com o que fazer."""
+        nome = caminho.name.lower()
+        for i in range(1, self.app.Documents.Count + 1):
+            try:
+                doc = self.app.Documents.Item(i)
+                if str(doc.Name).lower() != nome:
+                    continue
+                cheio = str(doc.FullName)
+                salvo = bool(doc.Saved)
+            except Exception:
+                continue
+            if cheio.lower() != str(caminho).lower():
+                raise ErroCatia("{} ja esta aberto no CATIA a partir de outra pasta ({}): feche-o no CATIA e rode de "
+                                "novo (senao a troca usa essa versao e nao a do SmarTeam)".format(caminho.name, cheio))
+            if not salvo:
+                raise ErroCatia("{} esta aberto e modificado no CATIA: salve pelo SmarTeam ou feche sem salvar e rode "
+                                "de novo".format(caminho.name))
 
     def _ja_aberto(self, caminho: Path) -> Any:
         alvo = str(caminho).lower()

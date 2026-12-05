@@ -87,3 +87,33 @@ class TesteArquivoDoComponente(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DocsCOM(object):
+    def __init__(self, docs):
+        self.docs = docs
+        self.Count = len(docs)
+
+    def Item(self, i):
+        return self.docs[i - 1]
+
+
+class TesteSessao(unittest.TestCase):
+    def doc(self, caminho, salvo=True):
+        d = DocumentoCOM(caminho)
+        d.Name = Path(caminho).name
+        d.Saved = salvo
+        return d
+
+    def catia(self, docs):
+        app = AppCOM()
+        app.Documents = DocsCOM(docs)
+        return CatiaCOM(app=app)
+
+    def test_componente_da_troca_aberto_de_outra_pasta_ou_modificado_para(self):
+        alvo = Path("C:/Work/P-2.CATPart")
+        with self.assertRaisesRegex(ErroCatia, "outra pasta"):
+            self.catia([self.doc("C:/Outra/P-2.CATPart")])._conferir_sessao(alvo)
+        with self.assertRaisesRegex(ErroCatia, "modificado"):
+            self.catia([self.doc(str(alvo), salvo=False)])._conferir_sessao(alvo)
+        self.catia([self.doc(str(alvo)), self.doc("C:/Outra/X.CATPart")])._conferir_sessao(alvo)   # ok

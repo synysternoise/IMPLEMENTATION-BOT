@@ -9,6 +9,7 @@ Por que SQL e nao a API de objetos: no SmarTeam da empresa ler campos de um obje
 RetrieveAttributes, GetSmLookUp, StatesForClass) abre janelas de erro em serie (ORA-00904 "VALUE_ORDER").
 O SELECT em modo direto (RunQueryMode=1) devolve erro como excecao, sem janela.
 """
+import filecmp
 import logging
 import os
 import shutil
@@ -438,6 +439,35 @@ class SmarTeamReal(SmarTeam):
         if extensao.lower() == ".catproduct":
             self._garantir_arvore(doc.id)
         return arquivo
+
+    def caminho_troca(self, doc) -> Path:
+        """Arquivo do componente que entra na troca: tem que ser exatamente a revisao `doc` do SmarTeam (a mais
+        recente, ex.: NC.01 em trabalho). O usuario troca sempre para PN ainda nao liberado (2026-12-05), e o Work pode
+        ter uma copia velha (NC.00, ou de outra rodada): com ela o Save As do SmarTeam acha que o componente e novo e
+        tenta cria-lo de novo ("part number already exists", teste 10). Copia do vault e compara; se o Work tiver
+        outra versao, ela e guardada como backup (nada se perde) e entra a do SmarTeam."""
+        extensao = Path(doc.arquivo).suffix
+        if not extensao:
+            raise ErroSmarTeam("documento {} sem extensao no FILE_NAME ({})".format(doc.id, doc.arquivo))
+        nome = doc.pn.strip() + extensao
+        destino = self.pasta_work() / nome
+        do_vault = self._copiar_do_vault(self._classe(doc.id), doc.id, nome)
+        if destino.exists():
+            if filecmp.cmp(str(destino), str(do_vault), shallow=False):
+                self._passo("troca: {} no Work e igual a rev {} do SmarTeam".format(nome, doc.rev))
+                return destino
+            backup = destino.with_name("{}_antes_ciclo_{}{}".format(destino.stem, datetime.now().strftime(
+                "%Y%m%d_%H%M%S"), destino.suffix))
+            try:
+                destino.rename(backup)
+            except OSError as e:
+                raise ErroSmarTeam("o {} do Work nao e a rev {} do SmarTeam e nao consegui troca-lo ({}): feche-o no "
+                                   "CATIA e rode de novo".format(nome, doc.rev, e))
+            self._passo("troca: {} do Work era outra versao (guardada em {}); entrou a rev {} do SmarTeam".format(
+                nome, backup.name, doc.rev))
+        self.pasta_work().mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(do_vault), str(destino))
+        return destino
 
     def save_as(self, doc, novo_pn):
         if doc.tipo != TIPO_3D:

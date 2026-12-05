@@ -12,7 +12,7 @@ from ciclopn.ciclo import Ciclo
 from ciclopn.config import Config
 from ciclopn.crf import ItemCRF
 from ciclopn.erros import ErroSmarTeam
-from ciclopn.modelos import REIDENTIFICACAO, PedidoMudanca
+from ciclopn.modelos import TIPO_3D, REIDENTIFICACAO, PedidoMudanca
 from ciclopn.smarteam_real import SmarTeamReal, chamar_por_nome
 
 POS = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 20.0, 30.0]
@@ -208,6 +208,21 @@ class TesteProductDePontaAPonta(unittest.TestCase):
     def rodar(self, catia=None):
         ciclo = Ciclo(self.config, self.st, catia or CatiaFalso(), crf_itens=itens_da_crf(), so_3d=True)
         return ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO))
+
+    def test_componente_da_troca_vem_da_revisao_do_smarteam_e_copia_velha_do_work_vira_backup(self):
+        doc = self.st.mais_recente("P-2", TIPO_3D)
+        self.work.mkdir(parents=True)
+        velho = self.work / "P-2.CATPart"
+        velho.write_text("versao velha (NC.00)", encoding="utf-8")
+        caminho = self.st.caminho_troca(doc)
+        self.assertEqual(caminho, velho)
+        self.assertEqual(falso.ler(caminho)["part_number"], "P-2")            # agora e a do vault
+        backups = list(self.work.glob("P-2_antes_ciclo_*.CATPart"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(encoding="utf-8"), "versao velha (NC.00)")
+        # rodando de novo, o Work ja e igual ao vault: nao mexe
+        self.assertEqual(self.st.caminho_troca(doc), velho)
+        self.assertEqual(len(list(self.work.glob("P-2_antes_ciclo_*.CATPart"))), 1)
 
     def test_reidentifica_a_montagem_troca_o_componente_e_faz_check_in(self):
         r = self.rodar()

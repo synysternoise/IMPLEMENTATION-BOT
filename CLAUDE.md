@@ -255,6 +255,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   em 20 s (ou sem botao conhecido), o robo pede o clique ao usuario e confere no banco (`check_in_feito`: 3D mais
   recente com STATE 1) e segue; sem check-in em ROBO_ESPERA_USUARIO vira PARCIAL. A confirmar: se o check-in passa
   com a caixa de erro (o componente trocado no banco) e o nome/posicao do botao (espiao durante o clique).
+  **Usuario (2026-12-05):** a troca e sempre para PN **ainda nao liberado** (o pacote e liberado depois); ele troca pelo
+  Replace Component do CATIA. O PN trocado do teste estava em NC.01 (Checked In) no SmarTeam. Suspeita da caixa "part
+  number already exists": o Work tinha copia velha do componente (o `_no_work` reaproveitava qualquer arquivo do Work)
+  ou o CATIA ja tinha o PN carregado de outra pasta. Agora `caminho_troca` copia a revisao mais recente do vault,
+  compara com o Work e, se diferente, guarda o do Work como `<PN>_antes_ciclo_<data>` e poe o do vault; o CatiaCOM
+  para se o PN estiver aberto no CATIA de outra pasta ou modificado (ReplaceComponent usaria esse).
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de
