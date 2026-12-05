@@ -20,6 +20,8 @@ Planilha (aba LOTE, cabecalho na linha 1; as colunas sao achadas pelo nome, em q
   para a proxima. Linha com STATUS OK nao roda de novo (--refazer roda).
 - O lote so para inteiro se uma janela do ciclo ficar aberta na tela (Profile Card, erro, check-in): a proxima
   montagem nao pode comecar por cima dela.
+- Relatorio JSON (pedido do usuario em 2026-12-05): ao fim de cada montagem executada (nao no Conferir), a pasta
+  "resultados" ao lado da planilha recebe resultado_<PN NOVO>.json (ciclopn/relatorio.py).
 """
 import logging
 import re
@@ -28,7 +30,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .config import Config
 from .erros import ErroCicloPN
@@ -323,9 +325,10 @@ Rodar = Callable[[Tarefa], Tuple[str, str, bool]]
 
 
 def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None] = print,
-                  refazer: bool = False) -> Dict[str, int]:
+                  refazer: bool = False, relatorios: Optional[Path] = None) -> Dict[str, int]:
     """Roda as montagens na ordem, grava o resultado de cada uma na planilha e pula as que dao erro.
-    Devolve a contagem por status (mais 'pulada' = ja OK antes)."""
+    Com 'relatorios': grava tambem resultado_<PN NOVO>.json de cada montagem nessa pasta (etapas = linhas que o
+    anotar guardou, se ele guarda: relatorio.Registro). Devolve a contagem por status (mais 'pulada' = ja OK antes)."""
     tarefas = planilha.tarefas_em_ordem()
     contagem: Dict[str, int] = {}
     resultado: Dict[str, str] = {}   # PN NOVO -> status desta rodada (para as montagens de cima que dependem dele)
@@ -342,6 +345,7 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
             resultado[tarefa.pn_novo.upper()] = OK
             continue
         anotar(cabeca)
+        inicio = len(getattr(anotar, "linhas", []))
         seguir = True
         dependencias = [(pn, linha, resultado.get(pn.upper(), "nao rodou"))
                         for pn, linha in tarefa.criados_no_lote.items()]
@@ -359,8 +363,11 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
                 log.exception("LOTE | erro inesperado em %s", tarefa.descricao())
                 status, texto = ERRO, str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
         log.info("LOTE | %s | %s | %s", tarefa.descricao(), status, texto)
+        etapas = list(getattr(anotar, "linhas", [])[inicio:])
         anotar("    {}: {}".format(status, texto))
         planilha.marcar(tarefa, status, texto)
+        if relatorios is not None:
+            _gravar_relatorio(relatorios, rodar, tarefa, status, texto, etapas, anotar)
         contagem[status] = contagem.get(status, 0) + 1
         if tarefa.pn_novo:
             resultado[tarefa.pn_novo.upper()] = status
@@ -369,8 +376,27 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
             contagem["parado"] = 1
             break
     anotar("Lote terminado: " + ", ".join("{} {}".format(v, k) for k, v in sorted(contagem.items())) +
-           (" | resultado gravado em {}".format(planilha.salvar_em)))
+           (" | resultado gravado em {}".format(planilha.salvar_em)) +
+           (" | relatorios em {}".format(relatorios) if relatorios is not None else ""))
     return contagem
+
+
+def _gravar_relatorio(pasta: Path, rodar, tarefa: Tarefa, status: str, texto: str, etapas: List[str],
+                      anotar: Callable[[str], None]) -> None:
+    """resultado_<PN NOVO>.json da montagem. Falha ao montar ou gravar o relatorio nao para o lote (vai para a tela)."""
+    from . import relatorio
+    dados: Dict[str, Any] = {}
+    ler = getattr(rodar, "dados_do_relatorio", None)
+    if ler is not None:
+        try:
+            dados = ler(tarefa, status)
+        except Exception as e:
+            dados = {"leitura_do_smarteam": "nao li ({}: {})".format(type(e).__name__, e)}
+    try:
+        anotar("    relatorio: {}".format(relatorio.gravar(pasta, tarefa, status, texto, etapas, dados)))
+    except Exception as e:
+        log.exception("LOTE | relatorio de %s nao gravado", tarefa.descricao())
+        anotar("    relatorio NAO gravado ({}: {})".format(type(e).__name__, e))
 
 
 def foto_do_liberado(smarteam, pn: str):
@@ -404,6 +430,7 @@ class RodarNoCiclo(object):
         self._robo = robo
         self._pendentes = pendentes
         self._foto = None   # arvore do liberado da montagem em execucao (o robo vigia)
+        self._dados: Dict[str, Any] = {}   # o que a montagem em execucao ja sabe, para o relatorio JSON
 
     def catia(self):
         if self.ensaio:
@@ -462,6 +489,7 @@ class RodarNoCiclo(object):
     def __call__(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         """Execucao real: foto da arvore do liberado antes e depois da montagem. Se o liberado mudou, ERRO e o lote
         para (2026-12-05: um Save As de teste tirou um componente da arvore de uma montagem liberada)."""
+        self._dados = {}
         if not (self.real and not self.ensaio):
             return self._rodar(tarefa)
         try:
@@ -474,6 +502,7 @@ class RodarNoCiclo(object):
         finally:
             self._foto = None
         if antes is None:
+            self._dados["arvore_do_liberado"] = "nao conferida (SmarTeam sem a foto da arvore)"
             return status, texto, continuar
         try:
             mudou = liberado_mudou(self.smarteam(), tarefa.pn_afetado, antes)
@@ -481,8 +510,26 @@ class RodarNoCiclo(object):
             mudou = "nao consegui conferir a arvore do liberado {} depois da montagem ({}): lote parado".format(
                 tarefa.pn_afetado, e)
         if mudou:
+            self._dados["arvore_do_liberado"] = mudou
             return ERRO, mudou + " | " + texto, False
+        self._dados["arvore_do_liberado"] = "igual antes e depois (ID {}, {} vinculo(s))".format(antes[0], len(antes[1]))
         return status, texto, continuar
+
+    def dados_do_relatorio(self, tarefa: Tarefa, status: str) -> Dict[str, Any]:
+        """O que vai para o resultado_<PN NOVO>.json alem da planilha: lido de novo do banco depois da montagem
+        (revisao liberada do afetado; revisao, ID, estado e componentes do novo se deu OK). So leitura."""
+        from .modelos import TIPO_3D
+        dados = dict(self._dados)
+        try:
+            st = self.smarteam()
+            dados["revisao_liberada"] = st.pesquisar(tarefa.pn_afetado, TIPO_3D).rev
+            if status == OK and tarefa.pn_novo:
+                novo = st.mais_recente(tarefa.pn_novo, TIPO_3D)
+                dados.update(revisao_nova=novo.rev, id_smarteam=novo.id, estado=novo.estado)
+                dados["componentes_no_smarteam"] = ["{} rev {}".format(c.pn, c.rev) for c in st.componentes(novo)]
+        except Exception as e:
+            dados["leitura_do_smarteam"] = "nao li ({}: {})".format(type(e).__name__, e)
+        return dados
 
     def _rodar(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         from .ciclo import Ciclo
@@ -495,6 +542,9 @@ class RodarNoCiclo(object):
         pedido = PedidoMudanca(tarefa.pn_afetado, tarefa.pn_novo, REIDENTIFICACAO, origem="lote")
         smarteam = self.smarteam()
         drawing_afetado, falta_drawing, texto_drawing = self.drawing_code(smarteam, tarefa)
+        self._dados["drawing_code"] = tarefa.drawing_code or drawing_afetado or ""
+        if robo:
+            self._dados["eccn"] = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
         if falta_drawing and robo:
             return ERRO, "nao comecei: " + falta_drawing, True
         ciclo = Ciclo(self.config, smarteam, self.catia(), crf_itens=None, so_3d=True, trocas_manuais=tarefa.trocas,
@@ -554,6 +604,10 @@ class RodarNoCiclo(object):
 
 def executar(config: Config, caminho, real: bool = False, ensaio: bool = False, refazer: bool = False,
              anotar: Callable[[str], None] = print) -> Dict[str, int]:
+    from .relatorio import PASTA, Registro
     planilha = Planilha(caminho)
     planilha.gravar()   # falha ja no comeco se a planilha estiver aberta no Excel (vai para _resultado.xlsx)
-    return executar_lote(planilha, RodarNoCiclo(config, real, ensaio, anotar), anotar=anotar, refazer=refazer)
+    registro = Registro(anotar)   # guarda as linhas de cada montagem para as etapas do relatorio JSON
+    relatorios = None if ensaio else Path(str(planilha.caminho)).parent / PASTA   # o ensaio nao substitui relatorio
+    return executar_lote(planilha, RodarNoCiclo(config, real, ensaio, registro), anotar=registro, refazer=refazer,
+                         relatorios=relatorios)

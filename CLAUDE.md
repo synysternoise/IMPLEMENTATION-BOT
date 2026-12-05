@@ -331,6 +331,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   para cima no lugar de Ctrl+Home, linha ja selecionada lida sem teclar.
   **Primeiro ciclo completo no real (usuario, 2026-12-05):** Save As, Profile Card, troca e check-in deram certo; o
   usuario so clicou nos 2 pontos acima (antes da correcao). Meta: rodar sozinho, sem nenhum FALTA VOCE.
+  **Ciclo completo sem nenhum clique do usuario (usuario, 2026-12-05).** Pedido seguinte: relatorio JSON por montagem
+  (formato parecido com o de outra ferramenta da empresa: data, PNs, etapas, erro, sucesso) -> `ciclopn/relatorio.py`.
   2o ciclo (mesmo dia, foto): a busca certa ainda foi fechada 2 vezes (achou depois descendo a lista) e na linha o
   robo ia e voltava: Show Profile Card abre a ficha numa janela do SmarTeam ("<ID>: Documents"), nao num Profile Card.
   Agora: busca decidida so com o titulo completo (espera ate ROBO_ESPERA_TITULO=15 s, sem diferenca de espaco/maiuscula);
@@ -388,6 +390,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/smarteam_regras.py` | Regras sobre as linhas da pesquisa por PN (liberado, iteracao, desenho principal), sem COM |
 | `ciclopn/profile_card.py` | Campos do Profile Card do documento novo na reidentificacao (copia do afetado, PN novo, aprovacao apagada, EAR99) |
 | `ciclopn/lote.py` | Lote pela planilha modelo: le as montagens, roda o ciclo + robo, grava STATUS/ERRO e pinta a linha |
+| `ciclopn/relatorio.py` | Relatorio JSON de cada montagem do lote: `resultados\resultado_<PN NOVO>.json` ao lado da planilha |
 | `ciclopn/janela.py` | Janela (tkinter) do lote: escolher planilha, conferir ou executar, acompanhar; CicloPN.bat abre |
 | `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
 | `ciclopn/__main__.py` | Linha de comando (`python -m ciclopn ...`) |
