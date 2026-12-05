@@ -394,11 +394,12 @@ class RodarNoCiclo(object):
         from .robo_smarteam import janelas_pendentes
         return janelas_pendentes()
 
-    def robo(self, pn_antigo: str, pn_novo: str, conferir) -> str:
+    def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None) -> str:
         if self._robo is not None:
             return self._robo(pn_antigo, pn_novo, conferir)
         from .robo_smarteam import executar
-        return executar(self.config, pn_antigo, pn_novo, conferir=conferir, anotar=self.anotar)
+        return executar(self.config, pn_antigo, pn_novo, conferir=conferir, anotar=self.anotar,
+                        checkin_feito=checkin_feito)
 
     def __call__(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         from .ciclo import Ciclo
@@ -439,7 +440,9 @@ class RodarNoCiclo(object):
             return OK, resultado.resumo(), True
         try:
             final = self.robo(tarefa.pn_afetado, tarefa.pn_novo,
-                              lambda: smarteam.conferir_novo(tarefa.pn_novo, resultado.componentes_esperados))
+                              lambda: smarteam.conferir_novo(tarefa.pn_novo, resultado.componentes_esperados),
+                              checkin_feito=getattr(smarteam, "check_in_feito", None) and
+                              (lambda: smarteam.check_in_feito(tarefa.pn_novo)))
         except Exception as e:
             texto = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
             abertas = self.pendentes()

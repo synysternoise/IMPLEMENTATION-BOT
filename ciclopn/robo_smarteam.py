@@ -105,8 +105,13 @@ def codigo_de_projeto(pn_novo: str, config: Config) -> str:
 class Robo(object):
     """Passos do robo sobre uma 'tela' (pywinauto de verdade ou falsa nos testes)."""
 
-    def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print):
+    def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print,
+                 checkin_feito: Optional[Callable[[], bool]] = None):
         self.tela, self.config, self.anotar = tela, config, anotar
+        # Pergunta ao banco se o documento novo ja esta Checked In (STATE 1). Teste 11 real (2026-12-05): a janela do
+        # check-in abre DENTRO do SmarTeam (filha da area de trabalho, sem titulo para o UIA), o robo nao a acha;
+        # o usuario clica e o robo segue quando o banco mostrar o check-in feito.
+        self.checkin_feito = checkin_feito
         self.espera = float(config.get("ROBO_ESPERA_SEGUNDOS", "60"))
         self.arquivo_tela = ""   # robo_falha.txt ja gravado nesta execucao (nao grava de novo)
         self.avisos: List[str] = []   # textos das caixas de erro fechadas durante a gravacao
@@ -307,7 +312,12 @@ class Robo(object):
     def check_in(self) -> None:
         self._passo("menu SmarTeam > Life Cycle > Check In")
         self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
-        janela = self.tela.esperar(titulo_comeca="Check In", segundos=self.espera)
+        espera = self.espera if self.checkin_feito is None else min(self.espera, 20.0)
+        janela = self.tela.esperar(titulo_comeca="Check In", segundos=espera, obrigatoria=self.checkin_feito is None)
+        if janela is None:
+            self._check_in_pelo_usuario("a janela do Check In abriu dentro do SmarTeam e o robo nao consegue achar "
+                                        "o botao dela")
+            return
         # Teste de clique: a janela "Check In: CATIA Product" abre vazia (1 controle) e o conteudo vem depois.
         for _ in range(max(1, int(self.espera / 2))):
             for nome in BOTOES_CHECK_IN:
@@ -322,8 +332,28 @@ class Robo(object):
                         self._esperar_fim_check_in()
                     return
             self.tela.pausa(2)
+        if self.checkin_feito is not None:
+            self._check_in_pelo_usuario("a janela '{}' abriu, mas nao achei o botao ({})".format(
+                janela.titulo, "/".join(BOTOES_CHECK_IN)))
+            return
         raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
+
+    def _check_in_pelo_usuario(self, motivo: str) -> None:
+        """O usuario clica no botao do check-in; o robo confere no banco (STATE Checked In) e segue sozinho."""
+        if self.checkin_feito():
+            self._passo("check-in ja feito (Checked In no banco)")
+            return
+        limite = float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
+        self._passo("FALTA VOCE: {}. Clique voce no botao do check-in na janela do SmarTeam; eu confiro no banco e "
+                    "sigo sozinho (espero ate {:.0f} s).".format(motivo, limite))
+        for _ in range(max(1, int(limite / 3))):
+            self.tela.pausa(3)
+            if self.checkin_feito():
+                self._passo("check-in feito (Checked In no banco); seguindo")
+                return
+        raise ParadaManual("o check-in nao foi feito em {:.0f} s: faca SmarTeam > Life Cycle > Check In e clique o "
+                           "botao do check-in".format(limite))
 
     def _esperar_fim_check_in(self) -> bool:
         """Teste de clique: durante o check-in o SmarTeam mostra a janela FrmSplashMovie ("The selected 'Check In'
@@ -828,8 +858,9 @@ class TelaPywinauto(object):
             self.motivos_lista.append("{}: a lista ficou {!r}".format(tentativa.__name__, self._ler(combo)))
 
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
-             anotar: Callable[[str], None] = print) -> str:
-    return Robo(tela or TelaPywinauto(), config, anotar).executar(pn_antigo, pn_novo, conferir)
+             anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None) -> str:
+    return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito).executar(
+        pn_antigo, pn_novo, conferir)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

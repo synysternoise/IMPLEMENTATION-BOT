@@ -26,7 +26,8 @@ class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False,
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
-                 gravando=0):
+                 gravando=0, janela_check_in=True):
+        self.janela_check_in = janela_check_in         # False: abre dentro do SmarTeam e o robo nao acha (teste 11)
         self.caixas_erro = list(caixas_erro)           # caixas "Error" durante a gravacao (teste de 2026-12-03)
         self.gravando = gravando                       # consultas em que a janela "SmarTeam Save" aparece
         self.descritas = []
@@ -82,6 +83,10 @@ class TelaFalsa(object):
             if self.splash:
                 self.splash -= 1
                 return JanelaTela("")
+            return None
+        if titulo_comeca == "Check In" and not self.janela_check_in:
+            if obrigatoria:
+                raise ErroRobo("a janela esperada nao abriu em 60 s (Check In)")
             return None
         return JanelaTela(titulo or titulo_comeca or classe)
 
@@ -159,10 +164,32 @@ class TelaFalsa(object):
 
 
 class TesteRobo(unittest.TestCase):
-    def rodar(self, tela, conferir=None, anotacoes=None, config=None):
+    def rodar(self, tela, conferir=None, anotacoes=None, config=None, checkin_feito=None):
         anotar = anotacoes.append if anotacoes is not None else (lambda t: None)
-        return Robo(tela, config or Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotar).executar("P-501", "P-519",
-                                                                                                    conferir)
+        return Robo(tela, config or Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotar,
+                    checkin_feito=checkin_feito).executar("P-501", "P-519", conferir)
+
+    def test_check_in_dentro_do_smarteam_espera_o_usuario_e_confere_no_banco(self):
+        tela = TelaFalsa(janela_check_in=False)
+        respostas = [False, False, False, True]
+        anotacoes = []
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes,
+                           config=Config({"ROBO_ESPERA_USUARIO": "30"}), checkin_feito=lambda: respostas.pop(0))
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertTrue(any("FALTA VOCE" in a and "dentro do SmarTeam" in a for a in anotacoes), anotacoes)
+        self.assertTrue(any("check-in feito" in a for a in anotacoes))
+        self.assertEqual(tela.falhas, [])
+
+    def test_check_in_que_o_usuario_nao_faz_vira_parada_e_nao_erro(self):
+        tela = TelaFalsa(janela_check_in=False)
+        final = self.rodar(tela, conferir=lambda: self.fail("nao confere sem check-in"),
+                           config=Config({"ROBO_ESPERA_USUARIO": "9"}), checkin_feito=lambda: False)
+        self.assertTrue(final.startswith("parcial - o check-in nao foi feito"), final)
+
+    def test_botao_do_check_in_desconhecido_tambem_espera_o_usuario(self):
+        tela = TelaFalsa(botao_check_in="Botao Estranho")
+        final = self.rodar(tela, conferir=lambda: "ok", checkin_feito=lambda: True)
+        self.assertEqual(final, "ok")
 
     def test_caminho_feliz(self):
         tela = TelaFalsa()

@@ -301,6 +301,12 @@ class TesteConferencia(unittest.TestCase):
         with self.assertRaisesRegex(ErroSmarTeam, "nao apareceu"):
             st.conferir_novo("X-9", [])
 
+    def test_check_in_feito_pelo_state_do_3d_mais_recente(self):
+        st, _ = real()
+        self.assertTrue(st.check_in_feito("M-3"))     # NC.00 com STATE 1 (Checked In)
+        self.assertFalse(st.check_in_feito("M-1"))    # mais recente Liberado (STATE 3), nao e check-in novo
+        self.assertFalse(st.check_in_feito("X-9"))    # nao existe
+
 
 class TesteJanela(unittest.TestCase):
     def test_comando_do_lote_pelo_modo(self):

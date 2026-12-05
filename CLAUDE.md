@@ -247,6 +247,14 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (pasta/arquivo de referencia do CATIA) do 3D mais recente e dos componentes, para comparar com o Work. O robo
   espera a gravacao acabar, anota e fecha com OK a caixa "Error" e a conferencia final compara os componentes da
   montagem nova no banco (DOCUMEN_TREE) com os esperados (os da afetada com as trocas): se nao baterem, e erro.
+  **Teste 11 real (2026-12-05, robo_falha.txt por foto):** mesmo com a caixa "part number already exists", o Save As
+  criou a montagem nova (NC.00, State **New** no Profile Card do SmarTeam; titulo do CATIA ja com o ID SJ_CATPRD-...).
+  Parou no check-in: "janela esperada nao abriu em 60 s (Check In)". O SmarTeam veio para a frente e a area de trabalho
+  dele tinha uma filha (THostMDIChild/TMDIChildForm **sem titulo no UIA**) com a ficha do novo e um TTDMGrid: provavel
+  janela do Check In, dentro do SmarTeam (nao e janela de topo; botoes TAdvGlowButton sem nome). Agora: sem a janela
+  em 20 s (ou sem botao conhecido), o robo pede o clique ao usuario e confere no banco (`check_in_feito`: 3D mais
+  recente com STATE 1) e segue; sem check-in em ROBO_ESPERA_USUARIO vira PARCIAL. A confirmar: se o check-in passa
+  com a caixa de erro (o componente trocado no banco) e o nome/posicao do botao (espiao durante o clique).
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de

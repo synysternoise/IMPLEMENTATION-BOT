@@ -249,6 +249,14 @@ class SmarTeamReal(SmarTeam):
             raise ErroSmarTeam("PN {} ({}) nao existe no SmarTeam".format(pn, tipo))
         return self._documento(achado)
 
+    def check_in_feito(self, pn: str) -> bool:
+        """O 3D mais recente do PN esta Checked In (STATE 1)? Depois do Save As ele fica New (STATE 0) ate o
+        check-in (teste 11 real, 2026-12-05). Le do banco, sem cache."""
+        self._cache.pop(pn.strip().upper(), None)
+        linha = regras.mais_recente(self.linhas_do_pn(pn), TIPO_3D)
+        return linha is not None and linha.state == self.config.get("SMARTEAM_STATE_CHECKED_IN",
+                                                                     regras.STATE_CHECKED_IN_PADRAO)
+
     def conferir_novo(self, pn: str, componentes_esperados: Optional[List[str]] = None) -> str:
         """Depois do robo: o PN novo tem que existir (3D) e, na montagem, os componentes gravados no SmarTeam
         (DOCUMEN_TREE) tem que ser os esperados (os da afetada com as trocas). Le de novo do banco, sem cache."""

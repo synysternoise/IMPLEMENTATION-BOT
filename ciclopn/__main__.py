@@ -217,7 +217,8 @@ def _executar(args, config: Config) -> int:
                 return 1
             from .robo_smarteam import executar as robo
             final = robo(config, pedido.pn_antigo, pedido.pn_novo,
-                         conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados))
+                         conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados),
+                         checkin_feito=lambda: smarteam.check_in_feito(pedido.pn_novo))
             if final.startswith("parcial"):
                 print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
             else:
