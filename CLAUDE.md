@@ -283,6 +283,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   em 01/12, nada criado); nenhuma chamada apaga ou altera vinculo de documento existente. Agora componentes() nao
   descarta vinculo em silencio (vinculos_ignorados) e `python -m ciclopn arvore-pn <PNs>` (so leitura, grava
   arvore_pn.txt) mostra cada documento do PN e cada vinculo da DOCUMEN_TREE com data/usuario. Aguardando o resultado.
+  Foto do usuario (mesmo dia, aba Revision): a revisao liberada NC esta com "Modified by" = o usuario e "Last mod" de
+  hoje. O programa (CopyFileFromVault do liberado em todo `--real` que abre o 3D) e o robo (telas do CATIA/SmarTeam)
+  usam o login dele: o nome nao separa ferramenta de acao manual. O `arvore-pn` agora tambem le as tabelas de
+  historico do banco (HIST/AUDIT/LOG com OBJECT_ID) e resume os logs do dia (hora de cada Copy File e passo do robo)
+  para cruzar com a hora da alteracao.
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de

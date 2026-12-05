@@ -242,9 +242,13 @@ def _executar(args, config: Config) -> int:
     if args.comando == "arvore-pn":
         from .smarteam_real import SmarTeamReal
         st = SmarTeamReal(config)
+        from datetime import datetime
+        from .log import resumo_dos_logs
         linhas = []
         for pn in args.pns:
             linhas.extend(st.arvore_no_banco(pn, args.pns))
+        linhas.extend(st.historico_no_banco([l.id for pn in args.pns for l in st.linhas_do_pn(pn)]))
+        linhas.extend(resumo_dos_logs(config.raiz / "logs", datetime.now()))
         for texto in linhas:
             print(texto)
         arquivo = config.raiz / "arvore_pn.txt"

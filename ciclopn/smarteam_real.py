@@ -39,6 +39,11 @@ MAX_ITENS_IN = 500                         # Oracle aceita ate 1000 itens num IN
 CLASSE_ARVORE = 8                          # Documents Tree (vinculo montagem -> componente)
 TABELAS_DAS_CLASSES = {687: "TN_CATIA_PART", 688: "TN_CATIA_PRODUCT", 684: "TN_CATIA_DRAWING"}
 EXTENSOES_CATIA = (".catpart", ".catproduct", ".cgr", ".model")
+PALAVRAS_RASTRO = ("DATE", "USER", "_BY", "UPD", "MODIF", "CREAT")   # colunas de data/usuario (arvore-pn)
+PALAVRAS_HISTORICO = ("HIST", "AUDIT", "LOG")                       # tabelas de historico (arvore-pn)
+IGNORAR_HISTORICO = ("CONFLICT",)                                   # TDM_CONFLICT_LOG: XML enorme (estudo 01/12)
+MAX_TABELAS_HISTORICO = 20
+MAX_LINHAS_HISTORICO = 60
 
 
 def conectar_smarteam(config: Config) -> Tuple[object, str, List[str]]:
@@ -88,9 +93,10 @@ def _lotes(valores: List, tamanho: int = MAX_ITENS_IN) -> Iterable[List]:
 
 
 def _rastro(registro: Dict[str, str]) -> str:
-    """Colunas de data e usuario de um registro (TDM_*DATE*, TDM_*USER*, TDM_*_BY), so as preenchidas."""
+    """Colunas de data e usuario de um registro (TDM_* com DATE, USER, _BY, UPD, MODIF ou CREAT no nome: o "Modified
+    by" e o "Last modification" da aba Revision), so as preenchidas."""
     campos = ["{}={}".format(k, v) for k, v in sorted(registro.items())
-              if v and k.upper().startswith("TDM_") and any(x in k.upper() for x in ("DATE", "USER", "_BY"))]
+              if v and k.upper().startswith("TDM_") and any(x in k.upper() for x in PALAVRAS_RASTRO)]
     return " | " + ", ".join(campos) if campos else ""
 
 
@@ -321,6 +327,36 @@ class SmarTeamReal(SmarTeam):
                 len(pais), "; entre os PNs pedidos:" if dos_pedidos else ""))
             for v in dos_pedidos:
                 saida.append("      " + _vinculo(v, "PAR_OBJECT_ID", "CLASS_ID1", outros))
+        return saida
+
+    def historico_no_banco(self, ids: Iterable[int]) -> List[str]:
+        """So leitura: linhas destes documentos nas tabelas do banco com HIST, AUDIT ou LOG no nome e coluna OBJECT_ID
+        (o historico de operacoes do SmarTeam, se existir: quem fez o que e quando). Tabela que falha aparece e o
+        resto segue."""
+        lista = sorted({int(i) for i in ids if i is not None})
+        if not lista:
+            return ["historico no banco: nenhum documento"]
+        filtro = " OR ".join("TABLE_NAME LIKE '%{}%'".format(p) for p in PALAVRAS_HISTORICO)
+        try:
+            tabelas = self.sql.select("SELECT DISTINCT TABLE_NAME FROM ALL_TAB_COLUMNS WHERE COLUMN_NAME = 'OBJECT_ID' "
+                                      "AND ({})".format(filtro), ("TABLE_NAME",))
+        except ErroSmarTeam as e:
+            return ["historico no banco: nao li a lista de tabelas ({})".format(e)]
+        nomes = sorted({(t.get("TABLE_NAME") or "").strip() for t in tabelas} - {""})
+        nomes = [n for n in nomes if not any(x in n.upper() for x in IGNORAR_HISTORICO)]
+        saida = ["historico no banco (tabelas com HIST/AUDIT/LOG e OBJECT_ID): {}".format(", ".join(nomes) or "nenhuma")]
+        for tabela in nomes[:MAX_TABELAS_HISTORICO]:
+            for lote in _lotes(lista):
+                try:
+                    linhas = self.sql.select_tudo("SELECT * FROM {} WHERE OBJECT_ID IN ({}) AND ROWNUM <= {}".format(
+                        tabela, ", ".join(str(i) for i in lote), MAX_LINHAS_HISTORICO))
+                except ErroSmarTeam as e:
+                    saida.append("  {}: nao li ({})".format(tabela, e))
+                    continue
+                if linhas:
+                    saida.append("  {}: {} linha(s)".format(tabela, len(linhas)))
+                    saida.extend("    " + " | ".join("{}={}".format(k, str(v)[:80]) for k, v in sorted(l.items()) if v)
+                                 for l in linhas)
         return saida
 
     def _registros(self, ids: List[Optional[int]]) -> Dict[int, Dict[str, str]]:

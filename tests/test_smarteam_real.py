@@ -277,5 +277,61 @@ class TesteArvoreNoBanco(unittest.TestCase):
         self.assertTrue(all(s.upper().startswith("SELECT") for s in banco.sql))   # so leitura
 
 
+class BancoHistorico(BancoFalso):
+    """Duas tabelas de historico com OBJECT_ID (uma falha ao ler) e a TDM_CONFLICT_LOG, que e ignorada."""
+
+    def select(self, sql, colunas):
+        if "FROM ALL_TAB_COLUMNS" in sql:
+            self.sql.append(sql)
+            return [{"TABLE_NAME": t} for t in ("TDM_HISTORY", "TDM_CONFLICT_LOG", "TDM_AUDIT_X", "TDM_HISTORY")]
+        return BancoFalso.select(self, sql, colunas)
+
+    def select_tudo(self, sql):
+        self.sql.append(sql)
+        if "FROM TDM_AUDIT_X" in sql:
+            raise ErroSmarTeam("ORA-00942")
+        if "FROM TDM_HISTORY WHERE OBJECT_ID IN (30, 31)" in sql:
+            return [{"OBJECT_ID": "31", "OPERATION": "UPDATE", "USER_NAME": "fulano", "VAZIO": ""}]
+        raise AssertionError("SELECT * inesperado: " + sql)
+
+
+class TesteHistoricoELogs(unittest.TestCase):
+    def test_historico_le_as_tabelas_com_object_id_e_segue_se_uma_falha(self):
+        banco = BancoHistorico()
+        st = SmarTeamReal(Config({}), consulta=banco)
+        texto = "\n".join(st.historico_no_banco([l.id for l in st.linhas_do_pn("M-1")]))
+        self.assertIn("(tabelas com HIST/AUDIT/LOG e OBJECT_ID): TDM_AUDIT_X, TDM_HISTORY", texto)
+        self.assertIn("TDM_AUDIT_X: nao li (ORA-00942)", texto)
+        self.assertIn("TDM_HISTORY: 1 linha(s)", texto)
+        self.assertIn("OBJECT_ID=31 | OPERATION=UPDATE | USER_NAME=fulano", texto)
+        self.assertNotIn("CONFLICT_LOG:", texto)
+        self.assertTrue(all(s.upper().startswith("SELECT") for s in banco.sql))   # so leitura
+
+    def test_resumo_dos_logs_do_dia(self):
+        import shutil
+        import tempfile
+        from datetime import datetime
+        from pathlib import Path
+        from ciclopn.log import resumo_dos_logs
+        pasta = Path(tempfile.mkdtemp(prefix="ciclopn_logs_"))
+        try:
+            (pasta / "CicloPN_20261205_101500.log").write_text(
+                "10:15:00 | INFO  | INICIO | lote\n10:15:02 | INFO  | so lendo\n"
+                "10:15:09 | INFO  | SMARTEAM REAL | etapa: RetrieveObject(688, 31) e CopyFileFromVault(M-1.CATProduct)\n"
+                "10:16:00 | INFO  | ROBO | Save As: clicando Save\n10:17:30 | INFO  | fim\n", encoding="utf-8")
+            (pasta / "CicloPN_20261204_090000.log").write_text("09:00:00 | INFO  | INICIO | outro dia\n",
+                                                              encoding="utf-8")
+            texto = "\n".join(resumo_dos_logs(pasta, datetime(2026, 12, 5)))
+        finally:
+            shutil.rmtree(str(pasta), ignore_errors=True)
+        self.assertIn("execucoes do ciclo em 05/12/2026", texto)
+        self.assertIn(": 1", texto.splitlines()[0])
+        self.assertIn("CicloPN_20261205_101500.log (ate 10:17:30, 5 linha(s)):", texto)
+        self.assertIn("10:15:09 | INFO  | SMARTEAM REAL | etapa: RetrieveObject(688, 31) e CopyFileFromVault", texto)
+        self.assertIn("ROBO | Save As: clicando Save", texto)
+        self.assertNotIn("so lendo", texto)
+        self.assertNotIn("outro dia", texto)
+
+
 if __name__ == "__main__":
     unittest.main()
