@@ -132,8 +132,12 @@ class Robo(object):
     """Passos do robo sobre uma 'tela' (pywinauto de verdade ou falsa nos testes)."""
 
     def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print,
-                 checkin_feito: Optional[Callable[[], bool]] = None):
+                 checkin_feito: Optional[Callable[[], bool]] = None,
+                 depois_do_save_as: Optional[Callable[[], str]] = None, vigiar: Optional[Callable[[], str]] = None):
         self.tela, self.config, self.anotar = tela, config, anotar
+        # depois_do_save_as: confere que o documento ativo e o novo e poe PN e ECCN nele (ciclo). vigiar: texto do
+        # alerta se a arvore do liberado mudou desde a foto de antes (lote), vazio se esta igual.
+        self.depois_do_save_as, self.vigiar = depois_do_save_as, vigiar
         # Pergunta ao banco se o documento novo ja esta Checked In (STATE 1). Teste 11 real (2026-12-05): a janela do
         # check-in abre DENTRO do SmarTeam (filha da area de trabalho, sem titulo para o UIA), o robo nao a acha;
         # o usuario clica e o robo segue quando o banco mostrar o check-in feito.
@@ -335,18 +339,21 @@ class Robo(object):
     # ------------------------------------------------------------ 1. Save As
 
     def save_as(self, pn_novo: str) -> None:
-        """2o teste real: antes do Configuration Manager o CATIA pergunta (janela "Save") se continua com documento
-        modificado em modo somente leitura (a montagem Liberada aberta e alterada pelo --preparar): OK, como o
-        usuario faz. O campo File Name (ultimo SMTEdit da janela) pode vir vazio: recebe o PN novo."""
+        """Save As antes de qualquer mudanca. Se o CATIA perguntar (janela "Save") se continua com documento modificado
+        em modo somente leitura, o liberado foi alterado na sessao: Cancel e para. O campo File Name (ultimo SMTEdit
+        da janela) pode vir vazio: recebe o PN novo."""
         self._passo("menu SmarTeam > Save As...")
         self.tela.menu_catia(["SmarTeam", "Save As..."])
         janela = None
         for _ in range(max(1, int(self.espera / 2))):
             aviso = self.tela.esperar(titulo="Save", segundos=1, obrigatoria=False)
-            if aviso is not None and self.tela.tem(aviso, "OK"):
-                self._passo("aviso do CATIA (documento somente leitura modificado): OK para continuar")
-                self.tela.clicar(aviso, "OK")
-                continue
+            if aviso is not None:
+                # 2026-12-05: com o Save As primeiro nada foi alterado; esse aviso ("modified but in read-only mode")
+                # quer dizer que o liberado esta modificado na sessao. Foi com ele que o liberado perdeu um componente.
+                if self.tela.tem(aviso, "Cancel"):
+                    self.tela.clicar(aviso, "Cancel")
+                raise ErroRobo("o CATIA avisou que o documento liberado esta modificado na sessao: cliquei Cancel e "
+                               "parei sem Save As (nada gravado)")
             janela = self.tela.esperar(classe="TfrmSaveAsDialog", segundos=1, obrigatoria=False)
             if janela is not None:
                 break
@@ -553,25 +560,6 @@ class Robo(object):
         raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
 
-    def gravacao_pelo_usuario(self, pn_novo: str) -> None:
-        """O usuario faz SmarTeam > Save As, o Profile Card e o check-in, como faz no dia a dia; o robo diz os valores,
-        confere no banco (3D do PN novo Checked In) e segue sozinho. Tempo limite: ROBO_ESPERA_GRAVACAO (30 min)."""
-        if self.checkin_feito is None:
-            raise ParadaManual("faca voce o SmarTeam > Save As de {}, o Profile Card e o check-in".format(pn_novo))
-        codigo = codigo_de_projeto(pn_novo, self.config)
-        eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
-        limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "1800"))
-        self._passo("FALTA VOCE: no CATIA, SmarTeam > Save As (File Name {pn}); no Profile Card: Part Number {pn}, "
-                    "Project Code {cod}, ECCN {eccn} nas duas listas, OK; depois SmarTeam > Life Cycle > Check In. "
-                    "Eu confiro no banco e sigo sozinho (espero ate {min:.0f} min).".format(
-                        pn=pn_novo, cod=codigo or "(o do afetado)", eccn=eccn, min=limite / 60))
-        for _ in range(max(1, int(limite / 5))):
-            if self.checkin_feito():
-                self._passo("{} Checked In no banco; seguindo".format(pn_novo))
-                return
-            self.tela.pausa(5)
-        raise ParadaManual("{} nao ficou Checked In em {:.0f} min".format(pn_novo, limite / 60))
-
     def _check_in_pelo_usuario(self, motivo: str) -> None:
         """O usuario clica no botao do check-in; o robo confere no banco (STATE Checked In) e segue sozinho."""
         if self.checkin_feito():
@@ -628,24 +616,37 @@ class Robo(object):
 
     def _executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None,
                   trocas: Optional[List[TrocaRobo]] = None) -> str:
-        self.trocar_componentes(trocas or [])
-        if not self.config.get_bool("ROBO_FAZ_SAVE_AS", False):
-            # 2026-12-05: num teste o Save As feito pelo robo (componente trocado por arquivo) tirou o componente da
-            # arvore da montagem LIBERADA. Decisao: o Save As, o Profile Card e o check-in ficam com o usuario.
-            self.gravacao_pelo_usuario(pn_novo)
-            final = conferir() if conferir is not None else ""
-            return final
+        """Ordem do usuario (2026-12-05), para rodar de noite: o Save As vem ANTES de qualquer mudanca (o documento
+        novo nasce igual ao liberado); PN, ECCN e trocas so no documento novo, conferido; o check-in salva e sobe.
+        A arvore do liberado e vigiada depois do Save As e depois do check-in."""
         self.save_as(pn_novo)
         self.tratar_erros(aceitar_obrigatorio=True)
         self.profile_card(pn_antigo, pn_novo)
         self.esperar_gravacao()
         self.tratar_erros(aceitar_obrigatorio=False)
+        self._vigiar("depois do Save As")
+        if self.depois_do_save_as is not None:
+            try:
+                self._passo(self.depois_do_save_as())
+            except Exception as e:
+                raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
+        self.trocar_componentes(trocas or [])
         self.check_in()
         self.tratar_erros(aceitar_obrigatorio=False)
+        self._vigiar("depois do check-in")
         final = conferir() if conferir is not None else ""
         if self.avisos:
             final += " | avisos do SmarTeam na gravacao: " + "; ".join(self.avisos)
         return final
+
+    def _vigiar(self, momento: str) -> None:
+        """Arvore do liberado igual a foto de antes? Se mudou, para na hora (ErroRobo)."""
+        if self.vigiar is None:
+            return
+        alerta = self.vigiar()
+        if alerta:
+            raise ErroRobo("{}: {}".format(momento, alerta))
+        self._passo("{}: arvore do liberado igual a de antes".format(momento))
 
 
 class ControleTela(object):
@@ -1153,9 +1154,10 @@ class TelaPywinauto(object):
 
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
              anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None,
-             trocas: Optional[List[TrocaRobo]] = None) -> str:
-    return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito).executar(
-        pn_antigo, pn_novo, conferir, trocas)
+             trocas: Optional[List[TrocaRobo]] = None, depois_do_save_as: Optional[Callable[[], str]] = None,
+             vigiar: Optional[Callable[[], str]] = None) -> str:
+    return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito,
+                depois_do_save_as=depois_do_save_as, vigiar=vigiar).executar(pn_antigo, pn_novo, conferir, trocas)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

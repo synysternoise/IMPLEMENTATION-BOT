@@ -53,6 +53,11 @@ class Catia(ABC):
                        parametros: Sequence[Any]) -> Any:
         """Roda uma macro existente (CATScript, catvba ou catvbs)."""
 
+    def documento_novo_ativo(self, pn_novo: str, arquivo_liberado: Any) -> Any:
+        """Depois do SmarTeam > Save As: o documento ativo, so se for o novo (gravavel, com o PN novo no nome do arquivo
+        ou no Part Number, e nao o arquivo do liberado). Senao ErroCatia: nada pode ser alterado."""
+        raise ErroCatia("documento_novo_ativo nao existe neste CATIA")
+
     def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
         """Troca os parametros do documento com 'filtro' no nome para 'valor'; devolve o que fez (uma linha por
         parametro, inclusive o que nao deu). Padrao: nada (CATIA falso sem parametros)."""

@@ -386,6 +386,7 @@ class RodarNoCiclo(object):
         self._criar_smarteam = criar_smarteam
         self._robo = robo
         self._pendentes = pendentes
+        self._foto = None   # arvore do liberado da montagem em execucao (o robo vigia)
 
     def catia(self):
         if self.ensaio:
@@ -410,12 +411,14 @@ class RodarNoCiclo(object):
         from .robo_smarteam import janelas_pendentes
         return janelas_pendentes()
 
-    def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None, trocas=None) -> str:
+    def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None, trocas=None, depois_do_save_as=None,
+             vigiar=None) -> str:
         if self._robo is not None:
             return self._robo(pn_antigo, pn_novo, conferir, trocas or [])
         from .robo_smarteam import executar
         return executar(self.config, pn_antigo, pn_novo, conferir=conferir, anotar=self.anotar,
-                        checkin_feito=checkin_feito, trocas=trocas or [])
+                        checkin_feito=checkin_feito, trocas=trocas or [], depois_do_save_as=depois_do_save_as,
+                        vigiar=vigiar)
 
     def __call__(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         """Execucao real: foto da arvore do liberado antes e depois da montagem. Se o liberado mudou, ERRO e o lote
@@ -426,7 +429,11 @@ class RodarNoCiclo(object):
             antes = foto_do_liberado(self.smarteam(), tarefa.pn_afetado)
         except Exception as e:
             return ERRO, "nao comecei: nao li a arvore do liberado {} ({})".format(tarefa.pn_afetado, e), True
-        status, texto, continuar = self._rodar(tarefa)
+        self._foto = antes
+        try:
+            status, texto, continuar = self._rodar(tarefa)
+        finally:
+            self._foto = None
         if antes is None:
             return status, texto, continuar
         try:
@@ -481,7 +488,9 @@ class RodarNoCiclo(object):
                               lambda: smarteam.conferir_novo(tarefa.pn_novo, resultado.componentes_esperados),
                               checkin_feito=getattr(smarteam, "check_in_feito", None) and
                               (lambda: smarteam.check_in_feito(tarefa.pn_novo)),
-                              trocas=resultado.trocas_robo)
+                              trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,
+                              vigiar=(lambda: liberado_mudou(smarteam, tarefa.pn_afetado, self._foto))
+                              if self._foto is not None else None)
         except Exception as e:
             texto = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
             abertas = self.pendentes()

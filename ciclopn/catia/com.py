@@ -11,6 +11,7 @@ Decisoes de robustez:
   - A troca de componente so atua nos filhos diretos da montagem. Se o PN estiver dentro de
     uma submontagem, para com erro: a submontagem tambem precisaria de nova versao.
 """
+import os
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple
 
@@ -155,6 +156,29 @@ class CatiaCOM(Catia):
         except Exception as e:
             raise ErroCatia("montagem nao atualizou depois da troca: {}".format(e))
         return resultados
+
+    def documento_novo_ativo(self, pn_novo: str, arquivo_liberado: Any) -> Any:
+        """Depois do SmarTeam > Save As (2026-12-05): so devolve o documento ativo se ele for o novo. O liberado
+        abre somente leitura e no arquivo copiado do vault; o novo e gravavel e tem o PN novo no nome do arquivo (File
+        Name do Configuration Manager) ou no Part Number. Qualquer duvida: ErroCatia e nada e alterado."""
+        try:
+            doc = self.app.ActiveDocument
+            nome = str(doc.FullName)
+            somente_leitura = bool(getattr(doc, "ReadOnly", False))
+        except Exception as e:
+            raise ErroCatia("nao li o documento ativo depois do Save As: {}".format(e))
+        if somente_leitura:
+            raise ErroCatia("o documento ativo ({}) continua somente leitura: e o liberado, nada alterado".format(nome))
+        if os.path.normcase(os.path.abspath(nome)) == os.path.normcase(os.path.abspath(str(arquivo_liberado))):
+            raise ErroCatia("o documento ativo ainda e o arquivo do liberado ({}): nada alterado".format(nome))
+        try:
+            pn = str(doc.Product.PartNumber).strip()
+        except Exception:
+            pn = ""
+        alvo = pn_novo.strip().upper()
+        if alvo not in Path(nome).name.upper() and pn.upper() != alvo:
+            raise ErroCatia("o documento ativo ({}, Part Number {}) nao e o {}: nada alterado".format(nome, pn, pn_novo))
+        return doc
 
     def preparar_troca_pelo_smarteam(self, montagem: Any, pn_antigo: str) -> List[Tuple[str, Posicao]]:
         """Troca feita pelo robo nas telas do SmarTeam (espiao de 2026-12-05): seleciona a 1a instancia direta de

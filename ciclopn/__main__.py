@@ -78,8 +78,8 @@ def main(argv=None) -> int:
     p.add_argument("--trocar", action="append", default=[], metavar="X=Y",
                    help="troca o componente X pelo Y na montagem (pode repetir): o replace da description of change")
     p.add_argument("--robo", action="store_true",
-                   help="com --preparar: o robo troca os componentes pelo SmarTeam; o Save As, o Profile Card e o "
-                        "check-in sao seus (ele diz os valores e confere no banco)")
+                   help="com --preparar: o robo faz o Save As antes de qualquer mudanca, depois PN, ECCN e trocas "
+                        "(pelo SmarTeam) no documento novo e o check-in; para se o liberado mudar")
     p.add_argument("--preparar", action="store_true",
                    help="deixa a montagem aberta no CATIA com PN e componentes trocados, sem salvar nem gravar; "
                         "voce faz SmarTeam > Save As e check-in")
@@ -118,7 +118,7 @@ def main(argv=None) -> int:
     p.add_argument("planilha")
     p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
     p.add_argument("--real", action="store_true",
-                   help="SmarTeam REAL: com --ensaio so le; sem --ensaio GRAVA (Save As e check-in seus)")
+                   help="SmarTeam REAL: com --ensaio so le; sem --ensaio GRAVA (robo: Save As primeiro, depois trocas e check-in)")
     p.add_argument("--refazer", action="store_true", help="roda de novo as montagens que ja estao com STATUS OK")
 
     sub.add_parser("janela", help="janela (interface) para rodar o lote")
@@ -232,7 +232,8 @@ def _executar(args, config: Config) -> int:
             final = robo(config, pedido.pn_antigo, pedido.pn_novo,
                          conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados),
                          checkin_feito=lambda: smarteam.check_in_feito(pedido.pn_novo),
-                         trocas=resultado.trocas_robo)
+                         trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,
+                         vigiar=(lambda: liberado_mudou(smarteam, pedido.pn_antigo, foto)) if foto is not None else None)
             if final.startswith("parcial"):
                 print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
             else:

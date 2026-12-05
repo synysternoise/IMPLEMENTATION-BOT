@@ -29,47 +29,80 @@ class TesteTrocaPorArquivoProibidaNoReal(unittest.TestCase):
 
     def test_montagem_com_troca_por_arquivo_para_sem_gravar(self):
         self.assertTrue(self.st.producao)
-        for preparar in (False, True):
-            r = Ciclo(self.config, self.st, CatiaFalso(), crf_itens=itens_da_crf(), so_3d=True).executar(
-                PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=preparar)
-            self.assertFalse(r.sucesso)
-            self.assertIn("troca de componente por arquivo proibida no SmarTeam real", r.erro)
+        r = Ciclo(self.config, self.st, CatiaFalso(), crf_itens=itens_da_crf(), so_3d=True).executar(
+            PedidoMudanca("M-1", "M-2", REIDENTIFICACAO))
+        self.assertFalse(r.sucesso)
+        self.assertIn("troca de componente por arquivo proibida no SmarTeam real", r.erro)
         self.assertEqual(self.store.inseridos, [])
         self.assertEqual(self.store.check_ins, [])
 
-
-class TelaParada(object):
-    """Tela onde o robo nao deve clicar nada: so pausa (espera o usuario)."""
-
-    def __init__(self):
-        self.pausas = 0
-
-    def pausa(self, segundos):
-        self.pausas += 1
-
-    def __getattr__(self, nome):
-        raise AssertionError("o robo nao devia usar a tela: " + nome)
+    def test_preparar_no_real_nao_altera_o_liberado_e_deixa_a_troca_para_depois_do_save_as(self):
+        catia = CatiaFalso()
+        r = Ciclo(self.config, self.st, catia, crf_itens=itens_da_crf(), so_3d=True).executar(
+            PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        aberto = catia.abertos[0]
+        self.assertEqual(aberto.dados["part_number"], "M-1")
+        self.assertEqual([c["part_number"] for c in aberto.dados["componentes"]], ["P-1", "S-1"])
+        self.assertIn("depois do Save As, troque P-1 por P-2 pelo SmarTeam (Replace Component)", r.acoes_manuais)
 
 
-class TesteSaveAsComOUsuario(unittest.TestCase):
-    def test_robo_nao_faz_save_as_espera_o_check_in_no_banco_e_confere(self):
-        respostas = [False, False, True]
-        textos = []
-        tela = TelaParada()
-        final = Robo(tela, Config({}), anotar=textos.append, checkin_feito=lambda: respostas.pop(0)).executar(
-            "P-501", "P-519", lambda: "P-519 conferido")
-        self.assertEqual(final, "P-519 conferido")
-        self.assertEqual(tela.pausas, 2)
-        falta = [t for t in textos if "FALTA VOCE" in t][0]
-        self.assertIn("SmarTeam > Save As (File Name P-519)", falta)
-        self.assertIn("Project Code", falta)
-        self.assertIn("ECCN EAR99 nas duas listas", falta)
+class RoboRegistra(Robo):
+    """Robo com as telas trocadas por registro: so a ordem dos passos e as travas."""
 
-    def test_sem_check_in_no_tempo_vira_parcial(self):
-        final = Robo(TelaParada(), Config({"ROBO_ESPERA_GRAVACAO": "10"}), anotar=lambda t: None,
-                     checkin_feito=lambda: False).executar("P-501", "P-519", lambda: "nao chega aqui")
-        self.assertTrue(final.startswith("parcial - "))
-        self.assertIn("P-519 nao ficou Checked In", final)
+    def __init__(self, ordem, **kw):
+        Robo.__init__(self, None, Config({}), anotar=lambda t: None, **kw)
+        self.ordem = ordem
+
+    def save_as(self, pn_novo):
+        self.ordem.append("save_as")
+
+    def tratar_erros(self, aceitar_obrigatorio):
+        pass
+
+    def profile_card(self, pn_antigo, pn_novo):
+        self.ordem.append("profile_card")
+
+    def esperar_gravacao(self):
+        pass
+
+    def trocar_componentes(self, trocas):
+        self.ordem.append("trocas")
+
+    def check_in(self):
+        self.ordem.append("check_in")
+
+
+class TesteOrdemDoRobo(unittest.TestCase):
+    def test_save_as_antes_de_qualquer_mudanca_e_liberado_vigiado(self):
+        ordem = []
+        robo = RoboRegistra(ordem, depois_do_save_as=lambda: ordem.append("pn_eccn") or "PN e ECCN no novo",
+                            vigiar=lambda: ordem.append("vigiar") or "")
+        final = robo._executar("P-501", "P-519", lambda: ordem.append("conferir") or "ok", [])
+        self.assertEqual(final, "ok")
+        self.assertEqual(ordem, ["save_as", "profile_card", "vigiar", "pn_eccn", "trocas", "check_in", "vigiar",
+                                 "conferir"])
+
+    def test_liberado_que_mudou_no_save_as_para_antes_de_trocar(self):
+        from ciclopn.robo_smarteam import ErroRobo
+        ordem = []
+        robo = RoboRegistra(ordem, depois_do_save_as=lambda: ordem.append("pn_eccn") or "",
+                            vigiar=lambda: "ATENCAO: a arvore do LIBERADO P-501 mudou")
+        with self.assertRaisesRegex(ErroRobo, "depois do Save As: ATENCAO"):
+            robo._executar("P-501", "P-519", None, [])
+        self.assertEqual(ordem, ["save_as", "profile_card"])
+
+    def test_documento_novo_nao_conferido_para_sem_trocar(self):
+        from ciclopn.robo_smarteam import ErroRobo
+        ordem = []
+
+        def falha():
+            raise RuntimeError("o documento ativo continua somente leitura")
+        robo = RoboRegistra(ordem, depois_do_save_as=falha)
+        with self.assertRaisesRegex(ErroRobo, "somente leitura .parei sem trocar nada."):
+            robo._executar("P-501", "P-519", None, [])
+        self.assertNotIn("trocas", ordem)
+        self.assertNotIn("check_in", ordem)
 
 
 class SmarTeamFoto(object):

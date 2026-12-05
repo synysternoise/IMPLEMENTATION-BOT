@@ -293,10 +293,14 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   componente trocado, que a integracao nao reconheceu ("part number already exists"); o Save As manual com troca pelo
   SmarTeam nao deixou rastro na arvore do liberado. A correcao do liberado e com o administrador, nunca pela ferramenta.
   **Travas (nao negociaveis):** (1) troca de componente por arquivo proibida no SmarTeam real (`SmarTeam.producao`,
-  `Ciclo._bloquear_troca_por_arquivo`); (2) o robo nao faz Save As/Profile Card/check-in (`ROBO_FAZ_SAVE_AS` padrao 0):
-  troca os componentes pelo SmarTeam, diz os valores ao usuario e espera o check-in no banco (`ROBO_ESPERA_GRAVACAO`,
-  30 min); (3) execucao real (lote e `ciclo --real`) tira foto da arvore do liberado antes e depois
-  (`arvore_do_liberado`); se mudou, ERRO e o lote para.
+  `Ciclo._bloquear_troca_por_arquivo`); (2) **Save As primeiro** (ideia do usuario, mesmo dia; o check-in salva e sobe):
+  no real o ciclo so abre o liberado, sem alterar nada; o robo faz SmarTeam > Save As + Profile Card; so depois
+  `depois_do_save_as` confere que o documento ativo e o novo (`CatiaCOM.documento_novo_ativo`: gravavel, PN novo no
+  nome ou no Part Number, nao o arquivo do liberado) e poe PN e ECCN nele; as trocas pelo SmarTeam so com o documento
+  novo conferido; check-in pelo robo. Aviso do CATIA "modified but in read-only mode" antes do Save As = liberado
+  alterado na sessao: Cancel e para. (3) foto da arvore do liberado antes e depois (lote e `ciclo --real`) e vigia
+  dentro do robo depois do Save As e do check-in (`arvore_do_liberado`); se mudou, ERRO e o lote para. Para rodar de
+  noite (pedido do usuario): passo que o robo nao faz espera ROBO_ESPERA_USUARIO e vira PARCIAL, e o lote para.
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de

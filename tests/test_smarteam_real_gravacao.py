@@ -323,13 +323,44 @@ class TestePrepararComRobo(TesteProductDePontaAPonta):
         r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
         self.assertTrue(r.sucesso, r.erro)
         aberto = catia.abertos[0]
-        self.assertEqual(aberto.dados["part_number"], "M-2")
+        # Save As primeiro (2026-12-05): o liberado aberto nao e alterado em nada antes do Save As
+        self.assertEqual(aberto.dados["part_number"], "M-1")
         self.assertEqual([c["part_number"] for c in aberto.dados["componentes"]], ["P-1", "S-1"])   # nao trocou
         self.assertEqual([(t.de, t.para, t.classe) for t in r.trocas_robo], [("P-1", "P-2", "CATIA Part")])
         self.assertIn("P-2", r.componentes_esperados)
         self.assertNotIn("P-1", r.componentes_esperados)
-        self.assertTrue(any("pelo robo (Replace Component pelo SmarTeam)" in p for p in r.passos))
-        self.assertTrue(any("parametro ECCN no CATIA: nenhum" in p for p in r.passos))
+        self.assertTrue(any("pelo robo, no documento novo, depois do Save As" in p for p in r.passos))
+        self.assertTrue(any("aberto sem nenhuma alteracao" in p for p in r.passos))
+        self.assertIsNotNone(r.depois_do_save_as)
+
+    def test_nada_e_alterado_antes_de_conferir_o_documento_novo(self):
+        from ciclopn.catia.base import ErroCatia
+        from ciclopn.erros import ErroCicloPN
+        novos = []
+
+        class CatiaSaveAs(CatiaFalso):
+            ativo_e_novo = False
+
+            def documento_novo_ativo(self, pn_novo, arquivo_liberado):
+                if not self.ativo_e_novo:
+                    raise ErroCatia("o documento ativo continua somente leitura: e o liberado, nada alterado")
+                novos.append((pn_novo, Path(arquivo_liberado).name))
+                return self.abertos[0]
+
+        catia = CatiaSaveAs()
+        ciclo = Ciclo(self.config, self.st, catia, crf_itens=itens_da_crf(), so_3d=True, trocas_pelo_robo=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        with self.assertRaisesRegex(ErroCicloPN, "documento novo nao conferido"):
+            r.trocas_robo[0].iniciar()                      # troca antes da conferencia: recusada
+        with self.assertRaisesRegex(ErroCatia, "somente leitura"):
+            r.depois_do_save_as()                           # ativo ainda e o liberado: nada muda
+        self.assertEqual(catia.abertos[0].dados["part_number"], "M-1")
+        catia.ativo_e_novo = True
+        texto = r.depois_do_save_as()
+        self.assertEqual(novos, [("M-2", "M-1.CATProduct")])
+        self.assertEqual(catia.abertos[0].dados["part_number"], "M-2")
+        self.assertIn("Part Number no CATIA: M-2", texto)
+        self.assertIn("parametro ECCN no CATIA: nenhum", texto)
 
 
 class TesteTrocarManual(unittest.TestCase):

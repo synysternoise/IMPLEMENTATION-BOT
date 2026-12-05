@@ -47,6 +47,7 @@ class ResultadoCiclo:
     componentes_esperados: Optional[List[str]] = None   # --preparar: PNs que a montagem nova deve ter no SmarTeam
     documento_aberto: Any = None                         # --preparar: montagem deixada aberta no CATIA
     trocas_robo: List[Any] = field(default_factory=list)  # --preparar com robo: componentes que o robo troca (TrocaRobo)
+    depois_do_save_as: Any = None   # SmarTeam real: confere o documento novo e poe PN e ECCN nele (o robo chama)
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -312,13 +313,24 @@ class Ciclo:
 
     def _preparar(self, pedido: PedidoMudanca, plano: dict) -> None:
         doc3d: Documento = plano["doc3d"]
-        documento = self._abrir(self.st.caminho(doc3d))
+        arquivo = self.st.caminho(doc3d)
+        documento = self._abrir(arquivo)
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
+        # SmarTeam real (2026-12-05): nada muda no documento antes do Save As. Aberto, ele e o Liberado; um Save As
+        # com o liberado alterado na sessao (componente trocado por arquivo) tirou o componente da arvore do liberado.
+        # Ordem do usuario: Save As primeiro (o documento novo nasce igual ao liberado), depois PN, ECCN e trocas no
+        # documento novo, e o check-in salva e sobe.
+        adiar = self.trocas_pelo_robo or getattr(self.st, "producao", False)
+        estado: Dict[str, Any] = {"doc": None}
         for antigo, novo in plano.get("trocas") or []:
             if self.trocas_pelo_robo:
-                self._resultado.trocas_robo.append(self._troca_pelo_robo(documento, antigo, novo, tolerancia))
-                self._passo("{}: {} sera trocado por {} rev {} pelo robo (Replace Component pelo SmarTeam)".format(
-                    doc3d.pn, antigo.pn, novo.pn, novo.rev))
+                self._resultado.trocas_robo.append(self._troca_pelo_robo(estado, antigo, novo, tolerancia))
+                self._passo("{}: {} sera trocado por {} rev {} pelo robo, no documento novo, depois do Save As "
+                            "(Replace Component pelo SmarTeam)".format(doc3d.pn, antigo.pn, novo.pn, novo.rev))
+                continue
+            if adiar:
+                self._resultado.acoes_manuais.append("depois do Save As, troque {} por {} pelo SmarTeam (Replace "
+                                                     "Component)".format(antigo.pn, novo.pn))
                 continue
             self._bloquear_troca_por_arquivo()
             for t in self.catia.substituir_componente(documento, antigo.pn, self._arquivo_da_troca(novo), tolerancia):
@@ -326,16 +338,13 @@ class Ciclo:
                     doc3d.pn, t.instancia, novo.pn, novo.rev, "restaurada" if t.restaurada else "mantida",
                     t.posicao_antes.diferenca(t.posicao_depois)))
         if pedido.tipo == REIDENTIFICACAO:
-            self.catia.definir_part_number(documento, pedido.pn_novo)
-            self._passo("Part Number no CATIA: {} -> {} (nao salvo)".format(pedido.pn_antigo, pedido.pn_novo))
-            # Pedido do usuario (2026-12-05): o ECCN dos parametros do 3D novo tambem muda (o mesmo do Profile Card).
-            eccn = self.config.get("PARAMETRO_ECCN_VALOR", self.config.get("PROFILE_ECCN_TEXTO", "EAR99"))
-            feitos = self.catia.definir_eccn_parametros(documento, eccn,
-                                                        self.config.get("PARAMETRO_ECCN_FILTRO", "ECCN"))
-            for feito in feitos:
-                self._passo("parametro ECCN no CATIA: {}".format(feito))
-            if not feitos:
-                self._passo("parametro ECCN no CATIA: nenhum parametro com ECCN no nome no 3D (nada trocado)")
+            if adiar:
+                self._resultado.depois_do_save_as = self._depois_do_save_as(estado, arquivo, pedido.pn_novo)
+                self._passo("{} aberto sem nenhuma alteracao: PN, ECCN e trocas so no documento novo, depois do "
+                            "Save As".format(doc3d.pn))
+            else:
+                for texto in self._pn_e_eccn(documento, pedido.pn_novo):
+                    self._passo(texto)
         # Componentes que a montagem nova tem que ter no SmarTeam depois do Save As e do check-in: os da afetada com
         # as trocas feitas. A conferencia no banco usa isto (teste de 2026-12-03: o Save As tentou recriar o trocado).
         trocados = {a.pn.strip().upper(): n.pn.strip() for a, n in plano.get("trocas") or []}
@@ -351,17 +360,50 @@ class Ciclo:
             for campo, valor in sugerido(doc3d, pedido.pn_novo):
                 self._passo("Profile Card | {}: {}".format(campo, valor))
         self._abertos.remove(documento)   # fica aberto para o usuario
-        self._passo("PRONTO: a montagem esta aberta no CATIA. Agora SmarTeam > Save As e check-in, como voce faz")
+        self._passo("PRONTO: a montagem esta aberta no CATIA. Agora SmarTeam > Save As (antes de qualquer mudanca), "
+                    "depois as trocas, e o check-in")
 
-    def _troca_pelo_robo(self, documento: Any, antigo: Documento, novo: Documento, tolerancia: float):
+    def _pn_e_eccn(self, documento: Any, pn_novo: str) -> List[str]:
+        self.catia.definir_part_number(documento, pn_novo)
+        textos = ["Part Number no CATIA: {}".format(pn_novo)]
+        # Pedido do usuario (2026-12-05): o ECCN dos parametros do 3D novo tambem muda (o mesmo do Profile Card).
+        eccn = self.config.get("PARAMETRO_ECCN_VALOR", self.config.get("PROFILE_ECCN_TEXTO", "EAR99"))
+        feitos = self.catia.definir_eccn_parametros(documento, eccn, self.config.get("PARAMETRO_ECCN_FILTRO", "ECCN"))
+        textos.extend("parametro ECCN no CATIA: {}".format(f) for f in feitos)
+        if not feitos:
+            textos.append("parametro ECCN no CATIA: nenhum parametro com ECCN no nome no 3D (nada trocado)")
+        return textos
+
+    def _depois_do_save_as(self, estado: Dict[str, Any], arquivo_liberado: Path, pn_novo: str):
+        """O robo chama depois do Save As: so altera se o documento ativo for o novo (gravavel, com o PN novo, e nao
+        o arquivo do liberado). Nada e alterado antes dessa conferencia."""
+        def feito() -> str:
+            novo = self.catia.documento_novo_ativo(pn_novo, arquivo_liberado)
+            estado["doc"] = novo
+            self._resultado.documento_aberto = novo
+            textos = ["documento novo conferido no CATIA ({})".format(getattr(novo, "FullName", pn_novo))]
+            textos.extend(self._pn_e_eccn(novo, pn_novo))
+            for texto in textos:
+                log.info("CICLO | %s", texto)
+            return "; ".join(textos)
+        return feito
+
+    def _troca_pelo_robo(self, estado: Dict[str, Any], antigo: Documento, novo: Documento, tolerancia: float):
         from .robo_smarteam import TrocaRobo, classe_do_arquivo
-        estado = {}
+        guardado = {}
+
+        def documento() -> Any:
+            if estado.get("doc") is None:
+                raise ErroCicloPN("documento novo nao conferido depois do Save As: nao troco nada (seria no liberado)")
+            return estado["doc"]
 
         def iniciar() -> None:
-            estado["antes"] = self.catia.preparar_troca_pelo_smarteam(documento, antigo.pn)
+            doc = documento()   # antes de tudo: sem documento novo conferido, nada e chamado no CATIA
+            guardado["antes"] = self.catia.preparar_troca_pelo_smarteam(doc, antigo.pn)
 
         def conferir() -> str:
-            feitas = self.catia.conferir_troca(documento, antigo.pn, novo.pn, estado.get("antes", []), tolerancia)
+            doc = documento()
+            feitas = self.catia.conferir_troca(doc, antigo.pn, novo.pn, guardado.get("antes", []), tolerancia)
             return "; ".join("{} agora {}, posicao {} (diferenca {:.6f})".format(
                 t.instancia, novo.pn, "restaurada" if t.restaurada else "mantida",
                 t.posicao_antes.diferenca(t.posicao_depois)) for t in feitas)

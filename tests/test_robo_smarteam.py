@@ -24,7 +24,7 @@ def ficha(pn="P-501", projeto=""):
 
 class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
-                 projeto="", eccn_aceita=True, aviso_catia=True, nome_arquivo="", nome_so_pelo_teclado=False,
+                 projeto="", eccn_aceita=True, aviso_catia=False, nome_arquivo="", nome_so_pelo_teclado=False,
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
                  gravando=0, janela_check_in=True):
         self.janela_check_in = janela_check_in         # False: abre dentro do SmarTeam e o robo nao acha (teste 11)
@@ -113,7 +113,7 @@ class TelaFalsa(object):
         if janela.titulo == "Error":
             return nome == "OK"
         if janela.titulo == "Save":
-            return nome == "OK"
+            return nome in ("OK", "Cancel")
         if nome == self.botao_check_in and self.botao_aparece_apos > 0:
             self.botao_aparece_apos -= 1
             return False
@@ -167,7 +167,6 @@ class TesteRobo(unittest.TestCase):
     def rodar(self, tela, conferir=None, anotacoes=None, config=None, checkin_feito=None):
         anotar = anotacoes.append if anotacoes is not None else (lambda t: None)
         config = config or Config({"ROBO_ESPERA_USUARIO": "3"})
-        config._valores.setdefault("ROBO_FAZ_SAVE_AS", "1")   # estes testes sao do Save As feito pelo robo
         return Robo(tela, config, anotar=anotar, checkin_feito=checkin_feito).executar("P-501", "P-519", conferir)
 
     def test_check_in_dentro_do_smarteam_espera_o_usuario_e_confere_no_banco(self):
@@ -197,7 +196,7 @@ class TesteRobo(unittest.TestCase):
         final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
         self.assertEqual(final, "P-519 rev NC.00")
         self.assertEqual(tela.acoes, [
-            "menu SmarTeam > Save As...", "clicar OK em Save", "digitar P-519", "clicar Save em TfrmSaveAsDialog",
+            "menu SmarTeam > Save As...", "digitar P-519", "clicar Save em TfrmSaveAsDialog",
             "clicar btnOK em SmarTeam", "trazer Profile Card para a tela",
             "digitar P-519", "digitar P-5", "digitar EAR99", "digitar EAR99", "foco em P-519",
             "clicar OK em Profile Card",
@@ -207,6 +206,14 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(tela.campos_ficha[2].valor, "EAR99")      # a anterior = ECCN Doc
         self.assertEqual(tela.campos_ficha[12].valor, "")          # lista depois da Phase nao e tocada
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")
+
+    def test_aviso_de_liberado_modificado_clica_cancel_e_para_sem_save_as(self):
+        tela = TelaFalsa(aviso_catia=True)
+        with self.assertRaisesRegex(ErroRobo, "modificado na sessao: cliquei Cancel e parei sem Save As"):
+            self.rodar(tela)
+        self.assertIn("clicar Cancel em Save", tela.acoes)
+        self.assertNotIn("clicar OK em Save", tela.acoes)
+        self.assertNotIn("clicar Save em TfrmSaveAsDialog", tela.acoes)
 
     def test_sem_aviso_e_file_name_ja_certo(self):
         tela = TelaFalsa(aviso_catia=False, nome_arquivo="P-519")
@@ -330,7 +337,7 @@ class TesteRobo(unittest.TestCase):
     def test_ok_alterna_clique_pelo_windows_e_de_mouse(self):
         tela = TelaFalsa(oks_ignorados=2)
         self.rodar(tela)
-        oks = [m for n, m in tela.modos if n == "OK"][1:4]   # o 1o OK e o do aviso do CATIA
+        oks = [m for n, m in tela.modos if n == "OK"][0:3]
         self.assertEqual(oks, ["mensagem", "mouse", "mensagem"])
 
     def test_ok_que_nunca_fecha_espera_o_usuario(self):
