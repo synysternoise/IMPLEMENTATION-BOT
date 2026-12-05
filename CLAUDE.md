@@ -321,6 +321,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   de mouse no botao SmarTeam (reserva do clique pelo Windows) caiu na pasta START_UP da File Selection. Agora: Browse so
   com a File Selection fechada (conferido de novo depois de 1 s) e livre; todo clique de mouse confere a janela no ponto
   (WindowFromPoint, mesma janela raiz do controle); nada em janela bloqueada (JanelaBloqueada); digitar confere o foco.
+  Teste seguinte (mesmo dia): o OK pelo Windows fechou a caixa "Error" e abriu o Profile Card, mas o robo foi dar o 2o
+  clique, nao achou o botao e parou. Agora `_clicar_ate_fechar`: 2o clique so com a janela aberta e o botao ainda la;
+  `aberta` pelo handle (IsWindow/IsWindowVisible).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

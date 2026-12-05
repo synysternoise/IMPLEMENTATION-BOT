@@ -364,9 +364,23 @@ class Robo(object):
             self._passo("a janela Impacts On Replace nao apareceu; confiro a troca no CATIA")
             return
         self._passo("Impacts On Replace: OK (todas as instancias, como voce faz)")
-        self.tela.clicar(janela, "OK", por_mensagem=True)
-        if self.tela.aberta(janela, 2):
-            self.tela.clicar(janela, "OK")
+        self._clicar_ate_fechar(janela, "OK")
+
+    def _clicar_ate_fechar(self, janela, botao: str) -> None:
+        """Clique pelo Windows e espera a janela fechar (ate 3 s). So se ela continuar aberta COM o botao: clique de
+        mouse (conferido). Botao que sumiu = a janela fechou. Teste real de 2026-12-05: o OK pelo Windows fechou a caixa
+        "Error" e abriu o Profile Card, mas o robo foi dar o 2o clique, nao achou o botao e parou com erro."""
+        self.tela.clicar(janela, botao, por_mensagem=True)
+        for _ in range(3):
+            if not self.tela.aberta(janela, 1):
+                return
+        if not self.tela.tem(janela, botao):
+            return
+        try:
+            self.tela.clicar(janela, botao)
+        except ErroRobo:
+            if self.tela.tem(janela, botao) and self.tela.aberta(janela, 0.5):
+                raise
 
     # ------------------------------------------------------------ 1. Save As
 
@@ -441,9 +455,7 @@ class Robo(object):
                 self.avisos.append(texto)
                 self._passo("caixa de erro durante a gravacao: {} | clicando OK".format(texto))
                 if self.tela.tem(caixa, "OK"):
-                    self.tela.clicar(caixa, "OK", por_mensagem=True)
-                    if self.tela.aberta(caixa, 1):
-                        self.tela.clicar(caixa, "OK")
+                    self._clicar_ate_fechar(caixa, "OK")
                 else:
                     raise ErroRobo("caixa de erro sem botao OK durante a gravacao: {}".format(texto))
                 quieto = 0
@@ -498,9 +510,7 @@ class Robo(object):
                     raise ErroRobo("caixa de erro antes do Profile Card que nao e a esperada (deixada aberta para voce "
                                    "ver): {}".format(texto))
                 self._passo("caixa 'Error' antes do Profile Card: {} (normal, o PN afetado) | clicando OK".format(texto))
-                self.tela.clicar(caixa, "OK", por_mensagem=True)
-                if self.tela.aberta(caixa, 1):
-                    self.tela.clicar(caixa, "OK")
+                self._clicar_ate_fechar(caixa, "OK")
                 continue
             if self.tela.esperar(titulo="Profile Card", segundos=0.5, obrigatoria=False) is not None:
                 return
@@ -1018,8 +1028,19 @@ class TelaPywinauto(object):
         return True
 
     def aberta(self, janela, segundos: float = 0.5) -> bool:
-        """Espera 'segundos' e diz se a janela ainda esta aberta (janela fechada da erro ao consultar: False)."""
+        """Espera 'segundos' e diz se a janela ainda esta aberta. Pelo handle do Windows quando tem (IsWindow e
+        IsWindowVisible: a caixa fechada some na hora); senao pela automacao (janela fechada da erro: False)."""
         time.sleep(segundos)
+        try:
+            hwnd = int(janela.wrapper.element_info.handle or 0)
+        except Exception:
+            hwnd = 0
+        if hwnd:
+            try:
+                import win32gui  # type: ignore
+                return bool(win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd))
+            except Exception:
+                return False
         try:
             return bool(janela.wrapper.is_visible())
         except Exception:

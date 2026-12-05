@@ -26,7 +26,9 @@ class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=False, nome_arquivo="", nome_so_pelo_teclado=False,
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
-                 gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None):
+                 gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None, caixa_parece_aberta=False):
+        self.caixa_parece_aberta = caixa_parece_aberta   # a caixa fechou com o 1o OK, mas ainda parece visivel
+        self.caixa_clicada = False
         self.recusa_ok = recusa_ok                     # erro do SmarTeam que aparece depois do 1o OK da ficha
         self.caixas_antes = list(caixas_antes)         # caixas "Error" antes do Profile Card (foto de 2026-12-05)
         self.ficha_vista = False
@@ -110,6 +112,10 @@ class TelaFalsa(object):
         return ["Edit '' classe=SMTEdit"]
 
     def clicar(self, janela, nome, por_mensagem=False):
+        if janela.titulo == "Error" and self.caixa_clicada:
+            raise ErroRobo("botao 'OK' nao encontrado na janela 'Error'")   # teste real de 2026-12-05
+        if janela.titulo == "Error":
+            self.caixa_clicada = self.caixa_parece_aberta
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
         self.modos.append((nome, "mensagem" if por_mensagem else "mouse"))
         if janela.titulo == "Profile Card" and nome == "OK":
@@ -123,7 +129,7 @@ class TelaFalsa(object):
 
     def tem(self, janela, nome):
         if janela.titulo == "Error":
-            return nome == "OK"
+            return nome == "OK" and not self.caixa_clicada
         if janela.titulo == "Save":
             return nome in ("OK", "Cancel")
         if nome == self.botao_check_in and self.botao_aparece_apos > 0:
@@ -162,7 +168,7 @@ class TelaFalsa(object):
 
     def aberta(self, janela, segundos=0.5):
         if janela.titulo == "Error":
-            return False
+            return self.caixa_clicada
         if self.ficha_fechada:
             return False
         self.consultas_ficha += 1
@@ -382,6 +388,15 @@ class TesteCaixaAntesDoProfileCard(unittest.TestCase):
         self.assertEqual(final, "P-519 rev NC.00")
         self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("trazer Profile Card para a tela"))
         self.assertEqual(tela.modos[tela.acoes.index("clicar OK em Error")], ("OK", "mensagem"))
+
+    def test_ok_que_fecha_a_caixa_nao_vira_erro_no_segundo_clique(self):
+        # Teste real de 2026-12-05: o 1o OK fechou a caixa e abriu o Profile Card; o robo foi dar o 2o clique, nao
+        # achou o botao e parou com erro.
+        tela = TelaFalsa(caixas_antes=("This part number already exists: P-501",), caixa_parece_aberta=True)
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertEqual(tela.acoes.count("clicar OK em Error"), 1)
+        self.assertIn("trazer Profile Card para a tela", tela.acoes)
 
     def test_caixa_com_outro_pn_para_sem_clicar(self):
         for texto in ("This part number already exists: P-519", "This part number already exists: P-5011",
