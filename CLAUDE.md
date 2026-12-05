@@ -329,6 +329,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   "falhou ()" do log = ElementNotEnabled do pywinauto); e a 1a busca (provavel All Documents) foi fechada porque o titulo
   chega depois da janela. Agora: titulo relido pelo Windows por 3 s, botao conferido habilitado antes do clique, seta
   para cima no lugar de Ctrl+Home, linha ja selecionada lida sem teclar.
+  **Primeiro ciclo completo no real (usuario, 2026-12-05):** Save As, Profile Card, troca e check-in deram certo; o
+  usuario so clicou nos 2 pontos acima (antes da correcao). Meta: rodar sozinho, sem nenhum FALTA VOCE.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
