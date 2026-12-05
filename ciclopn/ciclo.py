@@ -252,6 +252,7 @@ class Ciclo:
             # 3. Esta linha e de uma montagem: troca, no 3D novo, os componentes que a CRF muda
             documento = self._abrir(self.st.caminho(novo3d))
             for antigo, novo in plano["trocas"]:
+                self._bloquear_troca_por_arquivo()
                 trocas = self.catia.substituir_componente(documento, antigo.pn, self._arquivo_da_troca(novo), tolerancia)
                 if not trocas:
                     raise ErroCicloPN("{} nao foi achado no arquivo da montagem {}".format(antigo.pn, novo3d.pn))
@@ -296,6 +297,14 @@ class Ciclo:
         self._resultado.novo3d = novo3d
         self._resultado.novo2d = novo2d
 
+    def _bloquear_troca_por_arquivo(self) -> None:
+        """SmarTeam real: componente trocado por arquivo (ReplaceComponent do COM) nao e reconhecido pela integracao, e
+        num teste de 2026-12-05 o Save As que veio depois tirou o componente da arvore da montagem LIBERADA. Proibido:
+        no real a troca e so pelo SmarTeam (robo do lote ou o usuario)."""
+        if getattr(self.st, "producao", False):
+            raise ErroCicloPN("troca de componente por arquivo proibida no SmarTeam real (tirou o componente do "
+                              "liberado em 05/12): troque pelo SmarTeam (lote Executar ou --preparar --robo)")
+
     def _arquivo_da_troca(self, novo: Documento) -> Path:
         """SmarTeam real: o arquivo do Work conferido com a revisao do vault (caminho_troca). Simulador: caminho."""
         conferido = getattr(self.st, "caminho_troca", None)
@@ -311,6 +320,7 @@ class Ciclo:
                 self._passo("{}: {} sera trocado por {} rev {} pelo robo (Replace Component pelo SmarTeam)".format(
                     doc3d.pn, antigo.pn, novo.pn, novo.rev))
                 continue
+            self._bloquear_troca_por_arquivo()
             for t in self.catia.substituir_componente(documento, antigo.pn, self._arquivo_da_troca(novo), tolerancia):
                 self._passo("{}: {} trocado por {} rev {}, posicao {} (diferenca {:.6f})".format(
                     doc3d.pn, t.instancia, novo.pn, novo.rev, "restaurada" if t.restaurada else "mantida",

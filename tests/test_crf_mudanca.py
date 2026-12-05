@@ -39,6 +39,7 @@ class TesteCicloComDescricao(unittest.TestCase):
         self.work = self.tmp / "Work"
         self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
         self.st = SmarTeamReal(self.config, consulta=StoreFalso(self.work).banco)
+        self.st.producao = False   # logica da troca por arquivo; no real ela e proibida (TesteTravas)
 
     def tearDown(self):
         shutil.rmtree(str(self.tmp), ignore_errors=True)

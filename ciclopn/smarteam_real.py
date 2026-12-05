@@ -152,6 +152,8 @@ class ConsultaSQL(object):
 
 
 class SmarTeamReal(SmarTeam):
+    producao = True
+
     def __init__(self, config: Config, consulta: Optional[ConsultaSQL] = None):
         self.config = config
         self._consulta = consulta
@@ -286,6 +288,15 @@ class SmarTeamReal(SmarTeam):
             log.warning("SMARTEAM REAL | montagem %s (ID %s): vinculo nao lido como componente: %s",
                         montagem.pn, montagem.id, texto)
         return documentos
+
+    def arvore_do_liberado(self, pn: str) -> Tuple[int, List[Tuple[str, str]]]:
+        """Foto da arvore do 3D Liberado mais recente do PN: (ID, vinculos da DOCUMEN_TREE (componente, classe)).
+        Le do banco, sem cache. O lote tira antes e depois de cada montagem: o liberado nunca pode mudar."""
+        self._cache.pop(pn.strip().upper(), None)
+        doc = self.pesquisar(pn, TIPO_3D)
+        vinculos = self.sql.select("SELECT SON_OBJECT_ID, CLASS_ID2 FROM {} WHERE PAR_OBJECT_ID = {}".format(
+            TABELA_ARVORE, int(doc.id)), ("SON_OBJECT_ID", "CLASS_ID2"))
+        return doc.id, sorted((str(v.get("SON_OBJECT_ID")), str(v.get("CLASS_ID2"))) for v in vinculos)
 
     def vinculos_ignorados(self, montagem: Documento) -> List[str]:
         """Vinculos da ultima leitura de componentes(montagem) que nao viraram componente."""

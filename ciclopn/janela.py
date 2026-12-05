@@ -191,7 +191,7 @@ def abrir(config: Config) -> None:
     opcoes.pack(fill="x", padx=8)
     tk.Radiobutton(opcoes, text="Conferir (ensaio): so le o SmarTeam e diz o que daria erro; nada e alterado",
                    variable=modo, value=ENSAIO).pack(anchor="w")
-    tk.Radiobutton(opcoes, text="Executar: grava no SmarTeam real (Save As, Profile Card e check-in pelo robo)",
+    tk.Radiobutton(opcoes, text="Executar: abre, troca componentes, PN e ECCN; voce faz Save As e check-in; confere o liberado",
                    variable=modo, value=REAL).pack(anchor="w")
     tk.Checkbutton(opcoes, text="Refazer montagens que ja estao com STATUS OK", variable=refazer).pack(anchor="w")
 

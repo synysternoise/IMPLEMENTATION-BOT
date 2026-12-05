@@ -14,6 +14,8 @@ from .modelos import Documento
 
 
 class SmarTeam(ABC):
+    producao = False   # True no SmarTeam real: troca de componente por arquivo proibida (ciclo.py)
+
     @abstractmethod
     def pesquisar(self, pn: str, tipo: str) -> Documento:
         """Revisao Liberada mais recente do PN."""

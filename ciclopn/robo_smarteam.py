@@ -553,6 +553,25 @@ class Robo(object):
         raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
 
+    def gravacao_pelo_usuario(self, pn_novo: str) -> None:
+        """O usuario faz SmarTeam > Save As, o Profile Card e o check-in, como faz no dia a dia; o robo diz os valores,
+        confere no banco (3D do PN novo Checked In) e segue sozinho. Tempo limite: ROBO_ESPERA_GRAVACAO (30 min)."""
+        if self.checkin_feito is None:
+            raise ParadaManual("faca voce o SmarTeam > Save As de {}, o Profile Card e o check-in".format(pn_novo))
+        codigo = codigo_de_projeto(pn_novo, self.config)
+        eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
+        limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "1800"))
+        self._passo("FALTA VOCE: no CATIA, SmarTeam > Save As (File Name {pn}); no Profile Card: Part Number {pn}, "
+                    "Project Code {cod}, ECCN {eccn} nas duas listas, OK; depois SmarTeam > Life Cycle > Check In. "
+                    "Eu confiro no banco e sigo sozinho (espero ate {min:.0f} min).".format(
+                        pn=pn_novo, cod=codigo or "(o do afetado)", eccn=eccn, min=limite / 60))
+        for _ in range(max(1, int(limite / 5))):
+            if self.checkin_feito():
+                self._passo("{} Checked In no banco; seguindo".format(pn_novo))
+                return
+            self.tela.pausa(5)
+        raise ParadaManual("{} nao ficou Checked In em {:.0f} min".format(pn_novo, limite / 60))
+
     def _check_in_pelo_usuario(self, motivo: str) -> None:
         """O usuario clica no botao do check-in; o robo confere no banco (STATE Checked In) e segue sozinho."""
         if self.checkin_feito():
@@ -610,6 +629,12 @@ class Robo(object):
     def _executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None,
                   trocas: Optional[List[TrocaRobo]] = None) -> str:
         self.trocar_componentes(trocas or [])
+        if not self.config.get_bool("ROBO_FAZ_SAVE_AS", False):
+            # 2026-12-05: num teste o Save As feito pelo robo (componente trocado por arquivo) tirou o componente da
+            # arvore da montagem LIBERADA. Decisao: o Save As, o Profile Card e o check-in ficam com o usuario.
+            self.gravacao_pelo_usuario(pn_novo)
+            final = conferir() if conferir is not None else ""
+            return final
         self.save_as(pn_novo)
         self.tratar_erros(aceitar_obrigatorio=True)
         self.profile_card(pn_antigo, pn_novo)

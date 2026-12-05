@@ -201,6 +201,7 @@ class TesteProductDePontaAPonta(unittest.TestCase):
         self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
         self.store = StoreFalso(self.work)
         self.st = SmarTeamReal(self.config, consulta=self.store.banco)
+        self.st.producao = False   # logica da troca por arquivo; no real ela e proibida (TesteTravas)
 
     def tearDown(self):
         shutil.rmtree(str(self.tmp), ignore_errors=True)
@@ -340,6 +341,7 @@ class TesteTrocarManual(unittest.TestCase):
         self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
         self.store = StoreFalso(self.work)
         self.st = SmarTeamReal(self.config, consulta=self.store.banco)
+        self.st.producao = False   # logica da troca por arquivo; no real ela e proibida (TesteTravas)
         so_montagem = [ItemCRF(10, "M-1", "A", "M-2", "NC", "MONTAGEM", PedidoMudanca("M-1", "M-2", REIDENTIFICACAO))]
         self.itens = so_montagem
 

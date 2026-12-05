@@ -166,8 +166,9 @@ class TelaFalsa(object):
 class TesteRobo(unittest.TestCase):
     def rodar(self, tela, conferir=None, anotacoes=None, config=None, checkin_feito=None):
         anotar = anotacoes.append if anotacoes is not None else (lambda t: None)
-        return Robo(tela, config or Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotar,
-                    checkin_feito=checkin_feito).executar("P-501", "P-519", conferir)
+        config = config or Config({"ROBO_ESPERA_USUARIO": "3"})
+        config._valores.setdefault("ROBO_FAZ_SAVE_AS", "1")   # estes testes sao do Save As feito pelo robo
+        return Robo(tela, config, anotar=anotar, checkin_feito=checkin_feito).executar("P-501", "P-519", conferir)
 
     def test_check_in_dentro_do_smarteam_espera_o_usuario_e_confere_no_banco(self):
         tela = TelaFalsa(janela_check_in=False)

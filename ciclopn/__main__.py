@@ -78,7 +78,8 @@ def main(argv=None) -> int:
     p.add_argument("--trocar", action="append", default=[], metavar="X=Y",
                    help="troca o componente X pelo Y na montagem (pode repetir): o replace da description of change")
     p.add_argument("--robo", action="store_true",
-                   help="com --preparar: o robo faz nas telas o SmarTeam > Save As, o Profile Card e o check-in")
+                   help="com --preparar: o robo troca os componentes pelo SmarTeam; o Save As, o Profile Card e o "
+                        "check-in sao seus (ele diz os valores e confere no banco)")
     p.add_argument("--preparar", action="store_true",
                    help="deixa a montagem aberta no CATIA com PN e componentes trocados, sem salvar nem gravar; "
                         "voce faz SmarTeam > Save As e check-in")
@@ -117,7 +118,7 @@ def main(argv=None) -> int:
     p.add_argument("planilha")
     p.add_argument("--ensaio", action="store_true", help="so valida e mostra o plano, nao altera nada")
     p.add_argument("--real", action="store_true",
-                   help="SmarTeam REAL: com --ensaio so le; sem --ensaio GRAVA (robo: Save As, Profile Card, check-in)")
+                   help="SmarTeam REAL: com --ensaio so le; sem --ensaio GRAVA (Save As e check-in seus)")
     p.add_argument("--refazer", action="store_true", help="roda de novo as montagens que ja estao com STATUS OK")
 
     sub.add_parser("janela", help="janela (interface) para rodar o lote")
@@ -211,6 +212,12 @@ def _executar(args, config: Config) -> int:
                 return 1
             antigo, novo = texto.split("=", 1)
             trocas[antigo.strip()] = novo.strip()
+        from .lote import foto_do_liberado, liberado_mudou
+        try:
+            foto = foto_do_liberado(smarteam, pedido.pn_antigo) if (args.real and not args.ensaio) else None
+        except Exception as e:
+            print("ERRO: nao li a arvore do liberado {} ({}); nada foi feito".format(pedido.pn_antigo, e))
+            return 1
         ciclo = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d, trocas_manuais=trocas,
                       trocas_pelo_robo=args.robo and args.preparar and args.real)
         resultado = ciclo.executar(pedido, ensaio=args.ensaio, preparar=args.preparar)
@@ -230,6 +237,12 @@ def _executar(args, config: Config) -> int:
                 print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
             else:
                 print("ROBO OK: " + final)
+        if foto is not None:
+            mudou = liberado_mudou(smarteam, pedido.pn_antigo, foto)
+            if mudou:
+                print(mudou)
+                return 1
+            print("arvore do liberado {} conferida: igual a de antes".format(pedido.pn_antigo))
         return 0 if resultado.sucesso else 1
 
     if args.comando == "sonda":

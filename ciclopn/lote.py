@@ -356,6 +356,22 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
     return contagem
 
 
+def foto_do_liberado(smarteam, pn: str):
+    """Arvore do 3D Liberado do PN no banco (SmarTeam real); None se o SmarTeam nao sabe tirar a foto."""
+    foto = getattr(smarteam, "arvore_do_liberado", None)
+    return foto(pn) if foto is not None else None
+
+
+def liberado_mudou(smarteam, pn: str, antes) -> str:
+    """Texto do alerta se a arvore do liberado mudou desde a foto 'antes'; vazio se esta igual."""
+    depois = smarteam.arvore_do_liberado(pn)
+    if depois == antes:
+        return ""
+    return ("ATENCAO: a arvore do LIBERADO {} mudou durante esta montagem (antes: ID {} com {} vinculo(s); depois: ID {} com {} vinculo(s)). "
+            "Lote parado. Nao mexa no liberado; avise o administrador do SmarTeam".format(
+                pn, antes[0], len(antes[1]), depois[0], len(depois[1])))
+
+
 class RodarNoCiclo(object):
     """Roda uma montagem do lote no ciclo de verdade.
     - ensaio: so valida no SmarTeam (le), nada muda;
@@ -402,6 +418,27 @@ class RodarNoCiclo(object):
                         checkin_feito=checkin_feito, trocas=trocas or [])
 
     def __call__(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
+        """Execucao real: foto da arvore do liberado antes e depois da montagem. Se o liberado mudou, ERRO e o lote
+        para (2026-12-05: um Save As de teste tirou um componente da arvore de uma montagem liberada)."""
+        if not (self.real and not self.ensaio):
+            return self._rodar(tarefa)
+        try:
+            antes = foto_do_liberado(self.smarteam(), tarefa.pn_afetado)
+        except Exception as e:
+            return ERRO, "nao comecei: nao li a arvore do liberado {} ({})".format(tarefa.pn_afetado, e), True
+        status, texto, continuar = self._rodar(tarefa)
+        if antes is None:
+            return status, texto, continuar
+        try:
+            mudou = liberado_mudou(self.smarteam(), tarefa.pn_afetado, antes)
+        except Exception as e:
+            mudou = "nao consegui conferir a arvore do liberado {} depois da montagem ({}): lote parado".format(
+                tarefa.pn_afetado, e)
+        if mudou:
+            return ERRO, mudou + " | " + texto, False
+        return status, texto, continuar
+
+    def _rodar(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         from .ciclo import Ciclo
         from .modelos import REIDENTIFICACAO, PedidoMudanca
         robo = self.real and not self.ensaio

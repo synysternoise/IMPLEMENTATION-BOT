@@ -288,6 +288,15 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   usam o login dele: o nome nao separa ferramenta de acao manual. O `arvore-pn` agora tambem le as tabelas de
   historico do banco (HIST/AUDIT/LOG com OBJECT_ID) e resume os logs do dia (hora de cada Copy File e passo do robo)
   para cruzar com a hora da alteracao.
+  **Confirmado pelo usuario (aba Links, mesmo dia): a montagem LIBERADA perdeu o componente na arvore do SmarTeam.**
+  Causa mais provavel: Save As do robo com o componente trocado por arquivo (testes 10/11): o que sumiu e justamente o
+  componente trocado, que a integracao nao reconheceu ("part number already exists"); o Save As manual com troca pelo
+  SmarTeam nao deixou rastro na arvore do liberado. A correcao do liberado e com o administrador, nunca pela ferramenta.
+  **Travas (nao negociaveis):** (1) troca de componente por arquivo proibida no SmarTeam real (`SmarTeam.producao`,
+  `Ciclo._bloquear_troca_por_arquivo`); (2) o robo nao faz Save As/Profile Card/check-in (`ROBO_FAZ_SAVE_AS` padrao 0):
+  troca os componentes pelo SmarTeam, diz os valores ao usuario e espera o check-in no banco (`ROBO_ESPERA_GRAVACAO`,
+  30 min); (3) execucao real (lote e `ciclo --real`) tira foto da arvore do liberado antes e depois
+  (`arvore_do_liberado`); se mudou, ERRO e o lote para.
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de
