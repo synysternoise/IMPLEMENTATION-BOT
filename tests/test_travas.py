@@ -75,6 +75,10 @@ class RoboRegistra(Robo):
     def check_in(self):
         self.ordem.append("check_in")
 
+    def _relatorio_de_operacoes(self, momento, continuar):
+        self.ordem.append("relatorio " + momento)
+        return False
+
 
 class TesteOrdemDoRobo(unittest.TestCase):
     def test_save_as_antes_de_qualquer_mudanca_e_liberado_vigiado(self):
@@ -83,8 +87,8 @@ class TesteOrdemDoRobo(unittest.TestCase):
                             vigiar=lambda: ordem.append("vigiar") or "")
         final = robo._executar("P-501", "P-519", lambda: ordem.append("conferir") or "ok", [])
         self.assertEqual(final, "ok")
-        self.assertEqual(ordem, ["save_as", "profile_card", "vigiar", "pn_eccn", "trocas", "check_in", "vigiar",
-                                 "conferir"])
+        self.assertEqual(ordem, ["save_as", "profile_card", "vigiar", "pn_eccn", "trocas", "check_in",
+                                 "relatorio no check-in", "vigiar", "conferir"])
 
     def test_liberado_que_mudou_no_save_as_para_antes_de_trocar(self):
         from ciclopn.robo_smarteam import ErroRobo

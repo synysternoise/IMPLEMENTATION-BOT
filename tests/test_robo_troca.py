@@ -13,8 +13,14 @@ class TelaTroca(object):
                  buscas=("All Documents",), linhas=(("CATIA Drawing", "P-2"), ("CATIA Part", "P-2")),
                  pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True, file_selection_atrasada=False,
                  selecao="inicial", modify_desabilitado=False, titulo_atrasado=False, classe_dialogo="CATIA Part",
-                 ok_habilitado=True, ok_ao_teclar=True, leituras_ate_titulo=1, titulo_completo=None):
+                 ok_habilitado=True, ok_ao_teclar=True, leituras_ate_titulo=1, titulo_completo=None,
+                 relatorios=0, relatorios_depois=0, relatorio_com_continue=True):
         self.acoes = []
+        # Relatorio do SmarTeam no Copy File do componente que entra (foto de 2026-12-05, Warning 00373): quantos
+        # aparecem antes do Impacts On Replace e quantos logo depois dele
+        self.relatorios, self.relatorios_depois = relatorios, relatorios_depois
+        self.relatorio_com_continue = relatorio_com_continue
+        self.impactos_clicado = False
         # Lista do resultado: "inicial" = a busca ja deixa a 1a linha selecionada; "ao_descer" = Show Profile Card so
         # habilita depois de uma seta para baixo; "nunca" = nunca habilita (2026-12-05: desabilitado depois de Ctrl+Home)
         self.selecao = selecao
@@ -82,7 +88,15 @@ class TelaTroca(object):
             return JanelaTela("Search by Attribute - " + self.busca_aberta)
         if classe == "TfrmObjectAttribute":
             return JanelaTela("Profile Card") if self.ficha_aberta else None
+        if titulo_comeca == "Life Cycle and File Operations Report":
+            if self.dialogo_aberto:
+                return None
+            if self.relatorios or (self.impactos_clicado and self.relatorios_depois):
+                return JanelaTela("Life Cycle and File Operations Report")
+            return None
         if titulo == "Impacts On Replace":
+            if self.relatorios or self.impactos_clicado:
+                return None
             return JanelaTela("Impacts On Replace") if self.impactos and not self.dialogo_aberto else None
         if obrigatoria:
             raise ErroRobo("a janela esperada nao abriu ({})".format(classe or titulo))
@@ -96,7 +110,12 @@ class TelaTroca(object):
     def tem(self, janela, nome):
         if janela.titulo == "Profile Card":
             return nome == "Cancel"
+        if janela.titulo == "Life Cycle and File Operations Report":
+            return nome != "Continue" or self.relatorio_com_continue
         return True
+
+    def textos(self, janela):
+        return ["Warning No: 00373 File 'N-1.CATPart' of object 'N-1 STDCATPART'"]
 
     def clicar(self, janela, nome, por_mensagem=False):
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
@@ -112,6 +131,13 @@ class TelaTroca(object):
             self.ficha_aberta = False
         elif nome == "Ok" and janela.titulo == "Replace a Component":
             self.dialogo_aberto = False
+        elif nome == "OK" and janela.titulo == "Impacts On Replace":
+            self.impactos_clicado = True
+        elif nome == "Continue" and janela.titulo == "Life Cycle and File Operations Report":
+            if self.relatorios:
+                self.relatorios -= 1
+            else:
+                self.relatorios_depois -= 1
 
     def aberta(self, janela, segundos=0.5):
         if janela.titulo.startswith("Search by Attribute"):
@@ -226,6 +252,32 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.assertFalse(any("FALTA VOCE" in t for t in textos))
         self.assertEqual(tela.campo_pn.valor, "P-2")   # o campo de cima e o Part Number
         self.assertTrue(any("troca conferida no CATIA: inst.1 agora P-2" in t for t in textos))
+
+    def test_relatorio_do_smarteam_na_troca_clica_continue_e_segue_sem_o_usuario(self):
+        # Foto de 2026-12-05: "Life Cycle and File Operations Report" (Warning 00373 de peca de norma) no Copy File do
+        # componente que entra; o usuario clica Continue. Aparece com frequencia nas trocas: o robo faz igual.
+        tela = TelaTroca(relatorios=2, relatorios_depois=1)
+        robo = Robo(tela, self.config, anotar=lambda t: None)
+        textos = []
+        robo.anotar = textos.append
+        robo.trocar_componentes([self.troca()])
+        a = tela.acoes
+        self.assertEqual(a.count("clicar Continue em Life Cycle and File Operations Report"), 3)
+        primeiro_continue = a.index("clicar Continue em Life Cycle and File Operations Report")
+        self.assertLess(a.index("clicar Ok em Replace a Component"), primeiro_continue)
+        self.assertLess(primeiro_continue, a.index("clicar OK em Impacts On Replace"))
+        self.assertEqual((tela.relatorios, tela.relatorios_depois), (0, 0))
+        self.assertEqual(self.feitos, ["iniciar", "conferir"])
+        self.assertFalse(any("FALTA VOCE" in t for t in textos))
+        self.assertTrue(any("Warning No: 00373" in t and "clicando Continue" in t for t in textos), textos)
+        self.assertEqual(len(robo.avisos), 3)
+
+    def test_relatorio_sem_continue_para_sem_clicar(self):
+        tela = TelaTroca(relatorios=1, relatorio_com_continue=False)
+        with self.assertRaisesRegex(ErroRobo, "sem o botao Continue"):
+            self.rodar(tela)
+        self.assertNotIn("clicar Cancel em Life Cycle and File Operations Report", tela.acoes)
+        self.assertEqual(self.feitos, ["iniciar"])
 
     def test_file_selection_que_abre_por_cima_da_browse_e_fechada_antes_do_clique_no_smarteam(self):
         # 2026-12-05: a Browse apareceu, a File Selection abriu por cima dela e o clique no SmarTeam caiu na File

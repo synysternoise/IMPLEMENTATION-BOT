@@ -345,6 +345,12 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (`conferir_arvore`). Pecas de norma (SMARTEAM_CLASSES_NORMA, padrao 790,791) entram nos componentes esperados e na
   conferencia final (`componentes_norma`): a montagem nova tem que ter as mesmas. A confirmar: o CAD_REF_FILE_NAME da
   peca de norma com "/" e se o CATIA acha o arquivo por esse nome ao abrir a montagem.
+  **Relatorio do SmarTeam na troca (foto do usuario, mesmo dia: "aparecem com frequencia nas trocas de pn"):** no Copy
+  File do componente que entra vem "Life Cycle and File Operations Report" (Warning 00373 sobre arquivo de peca de
+  norma; botoes Continue/Cancel); o usuario clica Continue. O robo agora faz igual (antes e logo depois do Impacts On
+  Replace), anota o texto nos avisos e a troca e conferida no CATIA. Fora da troca (Save As, gravacao, check-in) o
+  mesmo relatorio para o robo sem clicar e segura o lote (janelas_pendentes). Texto completo da linha: a confirmar
+  pelo log (o robo grava os controles da janela).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

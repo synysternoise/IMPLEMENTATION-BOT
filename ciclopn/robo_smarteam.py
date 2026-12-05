@@ -29,6 +29,9 @@ Telas (espiao de 2026-12-01):
      Trocado por arquivo (COM ReplaceComponent), o Save As do SmarTeam nao reconhecia o componente e tentava cria-lo
      de novo ("This part number already exists", testes 10 e 11); trocado pelo SmarTeam, o Save As passou sem a caixa.
      Passo que o robo nao conseguir: pede ao usuario na tela e segue sozinho quando ele fizer.
+     No Copy File da troca pode vir o relatorio "Life Cycle and File Operations Report" (Continue/Cancel; foto de
+     2026-12-05, Warning 00373 de peca de norma, frequente): o robo anota o texto e clica Continue, como o usuario.
+     O mesmo relatorio no Save As, na gravacao ou no check-in (ainda nao visto ali): para, sem clicar, janela aberta.
 Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espera a janela certa (tempo limite)
 e grava log; nada e clicado as cegas. Clique de mouse (quando o clique pelo Windows nao da) so se, no ponto do clique,
 a janela da frente for a do proprio controle; nada e clicado em janela bloqueada por outra; tecla so com o foco
@@ -46,6 +49,9 @@ log = logging.getLogger("ciclopn.robo")
 
 BOTOES_CHECK_IN = ("OK", "Check In", "CheckIn", "Run", "Apply")
 JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "SmarTeam Save")
+# Relatorio do SmarTeam com avisos/erros de operacao de arquivo (foto de 2026-12-05: "Warning No: 00373 File '<peca de
+# norma>.CATPart' of object ...", no Copy File do componente que entra na troca). Botoes Continue e Cancel.
+RELATORIO_SMARTEAM = "Life Cycle and File Operations Report"
 
 
 CLASSES_POR_EXTENSAO = {".CATPART": "CATIA Part", ".CATPRODUCT": "CATIA Product"}
@@ -408,12 +414,49 @@ class Robo(object):
         return False
 
     def _impactos(self) -> None:
-        janela = self.tela.esperar(titulo="Impacts On Replace", segundos=self.espera * 2, obrigatoria=False)
-        if janela is None:
+        """Depois do Ok do Replace a Component: Copy File do componente que entra e a janela "Impacts On Replace" (OK =
+        todas as instancias). No Copy File o SmarTeam pode mostrar o relatorio de operacoes (foto de 2026-12-05,
+        frequente nas trocas: Warning 00373 de peca de norma); o usuario clica Continue e a troca segue. O robo faz
+        igual, antes e logo depois do Impacts. A troca e conferida no CATIA em seguida (PN e posicao)."""
+        for _ in range(max(1, int(self.espera * 2))):
+            if self._relatorio_de_operacoes("no Copy File da troca", continuar=True):
+                continue
+            janela = self.tela.esperar(titulo="Impacts On Replace", segundos=0.5, obrigatoria=False)
+            if janela is not None:
+                self._passo("Impacts On Replace: OK (todas as instancias, como voce faz)")
+                self._clicar_ate_fechar(janela, "OK")
+                break
+            self.tela.pausa(0.5)
+        else:
             self._passo("a janela Impacts On Replace nao apareceu; confiro a troca no CATIA")
-            return
-        self._passo("Impacts On Replace: OK (todas as instancias, como voce faz)")
-        self._clicar_ate_fechar(janela, "OK")
+        for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_RELATORIO", "5"))))):
+            if not self._relatorio_de_operacoes("depois do Impacts On Replace", continuar=True):
+                self.tela.pausa(1)
+
+    def _relatorio_de_operacoes(self, momento: str, continuar: bool) -> bool:
+        """Relatorio do SmarTeam (RELATORIO_SMARTEAM) na tela? Anota o texto e os controles no log. continuar=True (so na
+        troca, onde o usuario clica Continue): clica Continue e devolve True. continuar=False (Save As, gravacao,
+        check-in: ainda nao visto ali): para com a janela aberta para o usuario ver, sem clicar nada."""
+        janela = self.tela.esperar(titulo_comeca=RELATORIO_SMARTEAM, segundos=0.3, obrigatoria=False)
+        if janela is None:
+            return False
+        try:
+            texto = " | ".join(t for t in self.tela.textos(janela) if t.strip()) or "(texto da lista nao lido)"
+        except Exception as e:   # so leitura para o log: nunca impede a decisao
+            texto = "(nao li o texto: {})".format(e)
+        self._registrar_janela(janela, "relatorio do SmarTeam " + momento)
+        if not continuar:
+            raise ErroRobo("o SmarTeam mostrou o relatorio de operacoes {} (janela deixada aberta para voce ver; me mande "
+                           "uma foto): {}".format(momento, texto))
+        if not self.tela.tem(janela, "Continue"):
+            raise ErroRobo("relatorio do SmarTeam {} sem o botao Continue (janela deixada aberta): {}".format(
+                momento, texto))
+        self.avisos.append("relatorio {}: {}".format(momento, texto))
+        self._passo("relatorio do SmarTeam {}: {} | clicando Continue (como voce faz)".format(momento, texto))
+        self._clicar_ate_fechar(janela, "Continue")
+        if self.tela.aberta(janela, 1) and self.tela.tem(janela, "Continue"):
+            raise ErroRobo("o relatorio do SmarTeam {} nao fechou com Continue".format(momento))
+        return True
 
     def _clicar_ate_fechar(self, janela, botao: str) -> None:
         """Clique pelo Windows e espera a janela fechar (ate 3 s). So se ela continuar aberta COM o botao: clique de
@@ -441,6 +484,7 @@ class Robo(object):
         self.tela.menu_catia(["SmarTeam", "Save As..."])
         janela = None
         for _ in range(max(1, int(self.espera / 2))):
+            self._relatorio_de_operacoes("no Save As", continuar=False)
             aviso = self.tela.esperar(titulo="Save", segundos=1, obrigatoria=False)
             if aviso is not None:
                 # 2026-12-05: com o Save As primeiro nada foi alterado; esse aviso ("modified but in read-only mode")
@@ -498,6 +542,7 @@ class Robo(object):
         limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "600"))
         quieto, viu_gravacao = 0, False
         for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
+            self._relatorio_de_operacoes("na gravacao do Save As", continuar=False)
             caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
@@ -542,6 +587,7 @@ class Robo(object):
         Qualquer outro erro (outro texto, ou "already exists" com outro PN) para o robo com a janela aberta."""
         limite = time.monotonic() + self.espera
         while True:
+            self._relatorio_de_operacoes("antes do Profile Card", continuar=False)
             erro = self.tela.esperar(ident="ErrorForm", segundos=0.5, obrigatoria=False)
             if erro is not None:
                 texto = self.tela.texto(erro, "txtLastError") or ""
@@ -833,6 +879,7 @@ class Robo(object):
                 raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
         self.trocar_componentes(trocas or [])
         self.check_in()
+        self._relatorio_de_operacoes("no check-in", continuar=False)
         self.tratar_erros(aceitar_obrigatorio=False)
         self._vigiar("depois do check-in")
         final = conferir() if conferir is not None else ""
@@ -1313,7 +1360,7 @@ class TelaPywinauto(object):
         def ver(hwnd, _):
             if win32gui.IsWindowVisible(hwnd):
                 titulo, cls = win32gui.GetWindowText(hwnd), win32gui.GetClassName(hwnd)
-                if (titulo in JANELAS_DO_CICLO or titulo.startswith("Check In") or
+                if (titulo in JANELAS_DO_CICLO or titulo.startswith(("Check In", RELATORIO_SMARTEAM)) or
                         cls in ("TfrmSaveAsDialog", "TfrmObjectAttribute")):
                     achadas.append(titulo or cls)
             return True

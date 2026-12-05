@@ -26,7 +26,9 @@ class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=False, nome_arquivo="", nome_so_pelo_teclado=False,
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
-                 gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None, caixa_parece_aberta=False):
+                 gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None, caixa_parece_aberta=False,
+                 relatorio_no_save_as=False):
+        self.relatorio_no_save_as = relatorio_no_save_as   # relatorio do SmarTeam no Save As (ainda nao visto)
         self.caixa_parece_aberta = caixa_parece_aberta   # a caixa fechou com o 1o OK, mas ainda parece visivel
         self.caixa_clicada = False
         self.recusa_ok = recusa_ok                     # erro do SmarTeam que aparece depois do 1o OK da ficha
@@ -66,6 +68,10 @@ class TelaFalsa(object):
         self.acoes.append("menu " + " > ".join(caminho))
 
     def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True):
+        if titulo_comeca == "Life Cycle and File Operations Report":
+            if self.relatorio_no_save_as and any(a.startswith("menu SmarTeam > Save As") for a in self.acoes):
+                return JanelaTela("Life Cycle and File Operations Report", "Error No: 99999 teste")
+            return None
         if titulo == "Save":
             if self.aviso_catia:
                 self.aviso_catia = False
@@ -232,6 +238,24 @@ class TesteRobo(unittest.TestCase):
         self.assertIn("clicar Cancel em Save", tela.acoes)
         self.assertNotIn("clicar OK em Save", tela.acoes)
         self.assertNotIn("clicar Save em TfrmSaveAsDialog", tela.acoes)
+
+    def test_relatorio_do_smarteam_fora_da_troca_para_sem_clicar_e_fica_aberto(self):
+        # Na troca o robo clica Continue (como o usuario). No Save As ainda nao foi visto: para, nao clica nada e a
+        # janela fica aberta para o usuario ver (o lote nao segue com ela na tela).
+        tela = TelaFalsa(relatorio_no_save_as=True)
+        with self.assertRaisesRegex(ErroRobo, "relatorio de operacoes no Save As .*Error No: 99999"):
+            self.rodar(tela)
+        self.assertFalse(any("Life Cycle" in a for a in tela.acoes), tela.acoes)
+        self.assertNotIn("clicar Save em TfrmSaveAsDialog", tela.acoes)
+        self.assertIn("Life Cycle and File Operations Report", tela.descritas)
+
+    def test_relatorio_aberto_segura_o_lote(self):
+        janelas = {1: ("Life Cycle and File Operations Report", "TfrmReport"), 2: ("Outra coisa", "TForm")}
+        win32gui = SimpleNamespace(
+            IsWindowVisible=lambda h: True, GetWindowText=lambda h: janelas[h][0], GetClassName=lambda h: janelas[h][1],
+            EnumWindows=lambda ver, extra: [ver(h, extra) for h in janelas])
+        with unittest.mock.patch.dict("sys.modules", {"win32gui": win32gui}):
+            self.assertEqual(TelaPywinauto.janelas_pendentes(object()), ["Life Cycle and File Operations Report"])
 
     def test_sem_aviso_e_file_name_ja_certo(self):
         tela = TelaFalsa(aviso_catia=False, nome_arquivo="P-519")
