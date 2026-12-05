@@ -178,6 +178,13 @@ class Ciclo:
                         "{}".format(len(self._resultado.montagens_fora_da_crf), pedido.pn_antigo,
                                     ", ".join("{} rev {}".format(m.pn, m.rev) for m in self._resultado.montagens_fora_da_crf)))
 
+        # Ensaio no SmarTeam real: os arquivos da arvore tem nome que serve no Work (peca de norma com "/" no PN
+        # derrubou o lote de 2026-12-05 na hora de executar). Ao executar, a copia confere de novo.
+        arvore = getattr(self.st, "conferir_arvore", None)
+        if self._resultado.ensaio and arvore is not None:
+            texto = arvore(doc3d)
+            if texto:
+                self._passo(texto)
         return {"doc3d": doc3d, "doc2d": doc2d, "trocas": self._trocas_dentro_da_montagem(pedido, doc3d)}
 
     def _trocas_dentro_da_montagem(self, pedido: PedidoMudanca, doc3d: Documento) -> List[Tuple[Documento, Documento]]:
@@ -347,9 +354,11 @@ class Ciclo:
                     self._passo(texto)
         # Componentes que a montagem nova tem que ter no SmarTeam depois do Save As e do check-in: os da afetada com
         # as trocas feitas. A conferencia no banco usa isto (teste de 2026-12-03: o Save As tentou recriar o trocado).
+        # Pecas de norma (SmarTeam real) entram tambem: a montagem nova tem que ter as mesmas (lote de 2026-12-05).
         trocados = {a.pn.strip().upper(): n.pn.strip() for a, n in plano.get("trocas") or []}
+        norma = getattr(self.st, "componentes_norma", None)
         esperados = []
-        for comp in self.st.componentes(doc3d):
+        for comp in list(self.st.componentes(doc3d)) + (norma(doc3d) if norma is not None else []):
             pn = trocados.get(comp.pn.strip().upper(), comp.pn.strip())
             if pn.upper() not in {e.upper() for e in esperados}:
                 esperados.append(pn)

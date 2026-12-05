@@ -39,6 +39,9 @@ MAX_ITENS_IN = 500                         # Oracle aceita ate 1000 itens num IN
 CLASSE_ARVORE = 8                          # Documents Tree (vinculo montagem -> componente)
 TABELAS_DAS_CLASSES = {687: "TN_CATIA_PART", 688: "TN_CATIA_PRODUCT", 684: "TN_CATIA_DRAWING"}
 EXTENSOES_CATIA = (".catpart", ".catproduct", ".cgr", ".model")
+CLASSES_NORMA_PADRAO = "790,791"           # CATIA Product/Part de norma (STDCATPR/STDCATPART); SMARTEAM_CLASSES_NORMA
+PROIBIDOS_NO_NOME = set('\\/:*?"<>|')      # o Windows nao aceita em nome de arquivo
+NOMES_RESERVADOS = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
 PALAVRAS_RASTRO = ("DATE", "USER", "_BY", "UPD", "MODIF", "CREAT")   # colunas de data/usuario (arvore-pn)
 PALAVRAS_HISTORICO = ("HIST", "AUDIT", "LOG")                       # tabelas de historico (arvore-pn)
 IGNORAR_HISTORICO = ("CONFLICT",)                                   # TDM_CONFLICT_LOG: XML enorme (estudo 01/12)
@@ -85,6 +88,17 @@ def conectar_object_store(config: Config):
 
 def _texto_sql(valor: str) -> str:
     return "'{}'".format(str(valor).replace("'", "''"))
+
+
+def nome_de_arquivo_valido(nome: str) -> bool:
+    """O Windows aceita este nome de arquivo (sem pasta)? Peca de norma com "/" no PN (ex.: M-0000/00-000) nao vira
+    <PN>.<ext>: o "/" vira pasta e o Copy File do SmarTeam falha com janela de erro (lote real de 2026-12-05)."""
+    nome = nome or ""
+    if not nome.strip() or nome != nome.strip() or nome.endswith("."):
+        return False
+    if any(c in PROIBIDOS_NO_NOME or ord(c) < 32 for c in nome):
+        return False
+    return nome.split(".")[0].upper() not in NOMES_RESERVADOS
 
 
 def _lotes(valores: List, tamanho: int = MAX_ITENS_IN) -> Iterable[List]:
@@ -261,16 +275,19 @@ class SmarTeamReal(SmarTeam):
 
     def componentes(self, montagem: Documento) -> List[Documento]:
         """Filhos 3D diretos da montagem (DOCUMEN_TREE pelo PAR_OBJECT_ID da revisao). Vinculo que nao vira
-        componente (classe que nao e Part/Product, ou componente sem registro em TN_DOCUMENTATION) nao some em
-        silencio: fica em vinculos_ignorados(montagem) e no log (ensaio real de 2026-12-05)."""
+        componente (classe que nao e Part/Product nem de norma, ou componente sem registro em TN_DOCUMENTATION) nao
+        some em silencio: fica em vinculos_ignorados(montagem) e no log (ensaio real de 2026-12-05). Pecas de norma:
+        componentes_norma."""
         vinculos = self.sql.select(
             "SELECT SON_OBJECT_ID, CLASS_ID2 FROM {} WHERE PAR_OBJECT_ID = {}".format(TABELA_ARVORE, int(montagem.id)),
             ("SON_OBJECT_ID", "CLASS_ID2"))
-        ignorados, filhos = [], set()
+        ignorados, filhos, norma = [], set(), self.classes_norma()
         for r in vinculos:
             filho, classe = _inteiro(r.get("SON_OBJECT_ID")), _inteiro(r.get("CLASS_ID2"))
             if filho is not None and classe in regras.CLASSES_3D:
                 filhos.add(filho)
+            elif filho is not None and classe in norma:
+                continue   # peca de norma: componentes_norma (conferencia final)
             else:
                 ignorados.append("componente ID {} classe {} (nao e CATIA Part/Product)".format(
                     r.get("SON_OBJECT_ID"), r.get("CLASS_ID2")))
@@ -288,6 +305,24 @@ class SmarTeamReal(SmarTeam):
             log.warning("SMARTEAM REAL | montagem %s (ID %s): vinculo nao lido como componente: %s",
                         montagem.pn, montagem.id, texto)
         return documentos
+
+    def classes_norma(self) -> Tuple[int, ...]:
+        texto = self.config.get("SMARTEAM_CLASSES_NORMA", CLASSES_NORMA_PADRAO)
+        return tuple(int(x) for x in texto.replace(";", ",").replace(" ", ",").split(",") if x.strip().isdigit())
+
+    def componentes_norma(self, montagem: Documento) -> List[Documento]:
+        """Pecas de norma diretas da montagem (DOCUMEN_TREE com CLASS_ID2 nas classes de norma, 790/791). Nao entram em
+        componentes() (o ciclo nao troca peca de norma), mas a montagem nova tem que ter as mesmas: o lote real de
+        2026-12-05 tinha peca de norma com "/" no PN e a conferencia final so olhava CATIA Part/Product."""
+        classes = self.classes_norma()
+        if not classes:
+            return []
+        vinculos = self.sql.select(
+            "SELECT SON_OBJECT_ID, CLASS_ID2 FROM {} WHERE PAR_OBJECT_ID = {}".format(TABELA_ARVORE, int(montagem.id)),
+            ("SON_OBJECT_ID", "CLASS_ID2"))
+        ids = [_inteiro(r.get("SON_OBJECT_ID")) for r in vinculos if _inteiro(r.get("CLASS_ID2")) in classes]
+        registros = self._registros(ids)
+        return [self._documento(regras.LinhaDocumento.de_registro(registros[i])) for i in sorted(registros)]
 
     def arvore_do_liberado(self, pn: str) -> Tuple[int, List[Tuple[str, str]]]:
         """Foto da arvore do 3D Liberado mais recente do PN: (ID, vinculos da DOCUMEN_TREE (componente, classe)).
@@ -402,7 +437,8 @@ class SmarTeamReal(SmarTeam):
 
     def conferir_novo(self, pn: str, componentes_esperados: Optional[List[str]] = None) -> str:
         """Depois do robo: o PN novo tem que existir (3D) e, na montagem, os componentes gravados no SmarTeam
-        (DOCUMEN_TREE) tem que ser os esperados (os da afetada com as trocas). Le de novo do banco, sem cache."""
+        (DOCUMEN_TREE: CATIA Part/Product e pecas de norma) tem que ser os esperados (os da afetada com as trocas).
+        Le de novo do banco, sem cache."""
         self._cache.pop(pn.strip().upper(), None)
         try:
             doc = self.mais_recente(pn, TIPO_3D)
@@ -411,7 +447,7 @@ class SmarTeamReal(SmarTeam):
         texto = "{} rev {} no SmarTeam (ID {}, {})".format(doc.pn, doc.rev, doc.id, doc.estado)
         if componentes_esperados is None:
             return texto
-        achados = {c.pn.strip().upper(): c for c in self.componentes(doc)}
+        achados = {c.pn.strip().upper(): c for c in self.componentes(doc) + self.componentes_norma(doc)}
         esperados = {p.strip().upper() for p in componentes_esperados}
         faltam, sobram = sorted(esperados - set(achados)), sorted(set(achados) - esperados)
         if faltam or sobram:
@@ -515,8 +551,38 @@ class SmarTeamReal(SmarTeam):
         self._classes[oid] = _inteiro(linhas[0]["CLASS_ID"])
         return self._classes[oid]
 
+    def _referencias(self, ids: Iterable[int]) -> Dict[int, str]:
+        """CAD_REF_FILE_NAME (nome com que a integracao gravou o arquivo do CATIA) dos documentos. SELECT *: a coluna
+        vem do cabecalho, sem pedir coluna que pode nao existir."""
+        saida: Dict[int, str] = {}
+        for lote in _lotes(sorted({int(i) for i in ids})):
+            for r in self.sql.select_tudo("SELECT * FROM {} WHERE OBJECT_ID IN ({})".format(
+                    TABELA_DOCUMENTOS, ", ".join(str(i) for i in lote))):
+                saida[_inteiro(r.get("OBJECT_ID"))] = str(r.get("CAD_REF_FILE_NAME") or "").strip()
+        return saida
+
+    def _nome_do_arquivo(self, oid: int, pn: str, extensao: str) -> str:
+        """Nome do arquivo no Work: <PN>.<ext> (como o SmarTeam grava). PN que nao serve de nome de arquivo (peca de
+        norma com "/", lote real de 2026-12-05): o CAD_REF_FILE_NAME do documento, se for nome valido com a mesma
+        extensao. Senao para (ErroSmarTeam) sem chamar o Copy File, que abriria janela de erro no SmarTeam."""
+        nome = pn.strip() + extensao
+        if nome_de_arquivo_valido(nome):
+            return nome
+        referencia = self._referencias([oid]).get(int(oid), "")
+        if nome_de_arquivo_valido(referencia) and Path(referencia).suffix.lower() == extensao.lower():
+            self._passo("{} (ID {}): o PN nao serve de nome de arquivo; uso o nome de referencia do CATIA no SmarTeam "
+                        "(CAD_REF_FILE_NAME): {}".format(pn.strip(), oid, referencia))
+            return referencia
+        raise ErroSmarTeam("{} (ID {}): o PN tem caractere que nao pode ir em nome de arquivo e o SmarTeam nao tem nome "
+                           "de referencia valido (CAD_REF_FILE_NAME: {}). Nao chamei o Copy File (abriria janela de erro "
+                           "no SmarTeam)".format(pn.strip(), oid, referencia or "vazio"))
+
     def _copiar_do_vault(self, classe: int, oid: int, nome: str) -> Path:
-        """Copy File (CopyFileFromVault) para a pasta temporaria do ciclo. Devolve o arquivo copiado."""
+        """Copy File (CopyFileFromVault) para a pasta temporaria do ciclo. Devolve o arquivo copiado. Nome invalido
+        para antes de chamar o SmarTeam: no lote real de 2026-12-05 o "/" do PN abriu janela de erro e travou o lote."""
+        if not nome_de_arquivo_valido(nome):
+            raise ErroSmarTeam("Copy File de {} (ID {}): nome de arquivo invalido no Windows; nao chamei o SmarTeam "
+                               "(abriria janela de erro)".format(nome, oid))
         pasta = self._pasta_temporaria() / str(oid)
         pasta.mkdir(parents=True, exist_ok=True)
         self._passo("etapa: RetrieveObject({}, {}) e CopyFileFromVault({})".format(classe, oid, nome))
@@ -539,10 +605,11 @@ class SmarTeamReal(SmarTeam):
         self._passo("copiado do vault para o Work: {}".format(destino))
         return destino
 
-    def _garantir_arvore(self, oid: int) -> int:
-        """Componentes (todos os niveis) da montagem no Work, como <PN>.<ext>, para o CATIA abrir a montagem."""
+    def _arquivos_da_arvore(self, oid: int) -> List[Tuple[int, int, str]]:
+        """Componentes (todos os niveis) da montagem: (classe, ID, nome do arquivo no Work). So leitura. Nome que nao
+        serve (_nome_do_arquivo) para aqui, antes de copiar qualquer arquivo."""
         limite = int(self.config.get("SMARTEAM_MAX_ARQUIVOS_ARVORE", "3000"))
-        vistos, fila, copiados = {oid}, [oid], 0
+        vistos, fila, arquivos = {oid}, [oid], []
         while fila:
             pais, fila = fila[:MAX_ITENS_IN], fila[MAX_ITENS_IN:]
             filhos = set()
@@ -563,12 +630,28 @@ class SmarTeamReal(SmarTeam):
                     extensao = Path(linha.arquivo).suffix
                     if extensao.lower() not in EXTENSOES_CATIA or not linha.pn.strip():
                         continue
-                    if not (self.pasta_work() / (linha.pn.strip() + extensao)).exists():
-                        self._no_work(linha.classe, linha.id, linha.pn.strip() + extensao)
-                        copiados += 1
+                    arquivos.append((linha.classe, linha.id, self._nome_do_arquivo(linha.id, linha.pn, extensao)))
                     if extensao.lower() == ".catproduct":
                         fila.append(linha.id)
+        return arquivos
+
+    def _garantir_arvore(self, oid: int) -> int:
+        """Componentes (todos os niveis) da montagem no Work, como <PN>.<ext> (ou o nome de referencia, se o PN nao
+        serve de nome de arquivo: _nome_do_arquivo), para o CATIA abrir a montagem."""
+        copiados = 0
+        for classe, filho, nome in self._arquivos_da_arvore(oid):
+            if not (self.pasta_work() / nome).exists():
+                self._no_work(classe, filho, nome)
+                copiados += 1
         return copiados
+
+    def conferir_arvore(self, doc) -> str:
+        """Ensaio (Conferir do lote): todo componente da montagem tem nome de arquivo que serve no Work? So leitura,
+        nada e copiado. Peca sem nome valido para aqui (ErroSmarTeam), em vez de cair na hora de executar."""
+        if Path(doc.arquivo).suffix.lower() != ".catproduct":
+            return ""
+        return "arvore de {}: {} arquivo(s), todos com nome valido para o Work".format(
+            doc.pn, len(self._arquivos_da_arvore(doc.id)))
 
     def caminho(self, doc) -> Path:
         novo = self._novos.get(doc.id)
@@ -577,7 +660,7 @@ class SmarTeamReal(SmarTeam):
         extensao = Path(doc.arquivo).suffix
         if not extensao:
             raise ErroSmarTeam("documento {} sem extensao no FILE_NAME ({})".format(doc.id, doc.arquivo))
-        arquivo = self._no_work(self._classe(doc.id), doc.id, doc.pn.strip() + extensao)
+        arquivo = self._no_work(self._classe(doc.id), doc.id, self._nome_do_arquivo(doc.id, doc.pn, extensao))
         if extensao.lower() == ".catproduct":
             self._garantir_arvore(doc.id)
         return arquivo
@@ -591,7 +674,7 @@ class SmarTeamReal(SmarTeam):
         extensao = Path(doc.arquivo).suffix
         if not extensao:
             raise ErroSmarTeam("documento {} sem extensao no FILE_NAME ({})".format(doc.id, doc.arquivo))
-        nome = doc.pn.strip() + extensao
+        nome = self._nome_do_arquivo(doc.id, doc.pn, extensao)
         destino = self.pasta_work() / nome
         do_vault = self._copiar_do_vault(self._classe(doc.id), doc.id, nome)
         if destino.exists():
@@ -619,11 +702,13 @@ class SmarTeamReal(SmarTeam):
         classe = self._classe(doc.id)
         extensao = Path(doc.arquivo).suffix
         nome = novo_pn.strip() + extensao
+        if not nome_de_arquivo_valido(nome):
+            raise ErroSmarTeam("save_as: o PN novo {} nao serve de nome de arquivo".format(novo_pn.strip()))
         destino = self.pasta_work() / nome
         if destino.exists():
             raise ErroSmarTeam("{} ja existe no Work: apague ou renomeie esse arquivo antes (o ciclo nao "
                                "sobrescreve arquivo seu)".format(destino))
-        origem = self._copiar_do_vault(classe, doc.id, doc.pn.strip() + extensao)
+        origem = self._copiar_do_vault(classe, doc.id, self._nome_do_arquivo(doc.id, doc.pn, extensao))
         self.pasta_work().mkdir(parents=True, exist_ok=True)
         shutil.copy2(str(origem), str(destino))
         self._passo("save_as (disco): {} rev {} -> {}".format(doc.pn, doc.rev, destino))

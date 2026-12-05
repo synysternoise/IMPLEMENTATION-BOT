@@ -338,6 +338,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Agora: busca decidida so com o titulo completo (espera ate ROBO_ESPERA_TITULO=15 s, sem diferenca de espaco/maiuscula);
   linha: Replace a Component ja vem com "Class name: CATIA Part" e a 1a linha selecionada -> Ok se o Class name for a
   classe do componente e o banco tiver 1 so documento dessa classe com o PN (TDM_ID distintos); o CATIA confere a troca.
+  **Lote real com varias montagens (2026-12-05): caiu em peca de norma (classe 791) com "/" no PN.** O ciclo copiava os
+  filhos para o Work como <PN>.<ext>; o "/" virou pasta, o CopyFileFromVault falhou com janela modal no SmarTeam e as
+  montagens deram ERRO. Agora: nome que o Windows nao aceita usa o CAD_REF_FILE_NAME do documento (se valido, mesma
+  extensao); sem isso, ERRO da montagem sem chamar o SmarTeam (nada de janela). O Conferir (ensaio) ja acusa isso
+  (`conferir_arvore`). Pecas de norma (SMARTEAM_CLASSES_NORMA, padrao 790,791) entram nos componentes esperados e na
+  conferencia final (`componentes_norma`): a montagem nova tem que ter as mesmas. A confirmar: o CAD_REF_FILE_NAME da
+  peca de norma com "/" e se o CATIA acha o arquivo por esse nome ao abrir a montagem.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

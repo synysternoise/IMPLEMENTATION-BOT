@@ -526,7 +526,9 @@ class RodarNoCiclo(object):
             if status == OK and tarefa.pn_novo:
                 novo = st.mais_recente(tarefa.pn_novo, TIPO_3D)
                 dados.update(revisao_nova=novo.rev, id_smarteam=novo.id, estado=novo.estado)
-                dados["componentes_no_smarteam"] = ["{} rev {}".format(c.pn, c.rev) for c in st.componentes(novo)]
+                norma = getattr(st, "componentes_norma", None)
+                comps = list(st.componentes(novo)) + (norma(novo) if norma is not None else [])
+                dados["componentes_no_smarteam"] = ["{} rev {}".format(c.pn, c.rev) for c in comps]
         except Exception as e:
             dados["leitura_do_smarteam"] = "nao li ({}: {})".format(type(e).__name__, e)
         return dados

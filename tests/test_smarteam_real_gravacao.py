@@ -408,6 +408,91 @@ class TesteTrocarManual(unittest.TestCase):
         self.assertIn("P-77 nao existe", r.erro)
 
 
+class TestePecaDeNormaComBarra(unittest.TestCase):
+    """Lote real de 2026-12-05: peca de norma com "/" no PN. O ciclo pedia CopyFileFromVault("<PN>.CATPart"), o "/"
+    virava pasta, o SmarTeam abria janela de erro e a montagem caia. PN ficticio."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.work = self.tmp / "Work"
+        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.store = StoreFalso(self.work)
+        self.norma = documento(791, 13, "SJ_STDCATPART-000000013", "S/2-X", "NC", 3, ".CATPart",
+                               CAD_REF_FILE_NAME="S_2-X.CATPart")
+        self.store.banco.tabelas["TN_DOCUMENTATION"].append(self.norma)
+        self.store.banco.tabelas["DOCUMEN_TREE"].append(
+            {"OBJECT_ID": "503", "CLASS_ID": "8", "PAR_OBJECT_ID": "30", "CLASS_ID1": "688",
+             "SON_OBJECT_ID": "13", "CLASS_ID2": "791", "CN_QUANTITY": "6", "CN_PL_SEQUENCE": "3"})
+        self.store.vault[13] = {"tipo": "part", "part_number": "S/2-X"}
+        self.st = SmarTeamReal(self.config, consulta=self.store.banco)
+
+    def tearDown(self):
+        shutil.rmtree(str(self.tmp), ignore_errors=True)
+
+    def test_nome_de_arquivo_valido(self):
+        from ciclopn.smarteam_real import nome_de_arquivo_valido
+        for nome in ("P-1.CATPart", "S_2-X.CATPart", "M-1 A.CATProduct"):
+            self.assertTrue(nome_de_arquivo_valido(nome), nome)
+        for nome in ("S/2-X.CATPart", "S\\2.CATPart", "A:B.CATPart", "A*.CATPart", "CON.CATPart", "x.", "", " a",
+                     "a\tb"):
+            self.assertFalse(nome_de_arquivo_valido(nome), repr(nome))
+
+    def test_vai_para_o_work_com_o_nome_de_referencia_do_smarteam(self):
+        self.st.caminho(self.st.pesquisar("M-1", TIPO_3D))
+        self.assertTrue((self.work / "S_2-X.CATPart").is_file())
+        self.assertIn("S_2-X.CATPart", self.store.copias)
+        self.assertFalse([c for c in self.store.copias if "/" in c or "\\" in c])
+
+    def test_sem_nome_de_referencia_valido_para_sem_chamar_o_copy_file(self):
+        for referencia in ("", "S/2-X.CATPart", "S_2-X.CATProduct"):
+            self.norma["CAD_REF_FILE_NAME"] = referencia
+            self.store.copias[:] = []
+            st = SmarTeamReal(self.config, consulta=self.store.banco)
+            with self.assertRaisesRegex(ErroSmarTeam, r"S/2-X \(ID 13\).*Nao chamei o Copy File"):
+                st.caminho(st.pesquisar("M-1", TIPO_3D))
+            self.assertFalse([c for c in self.store.copias if "/" in c], referencia)
+
+    def test_ensaio_acusa_antes_de_executar_sem_copiar_nada(self):
+        ciclo = Ciclo(self.config, self.st, None, crf_itens=itens_da_crf(), so_3d=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), ensaio=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertTrue(any("todos com nome valido para o Work" in p for p in r.passos), r.passos)
+        self.norma["CAD_REF_FILE_NAME"] = ""
+        st = SmarTeamReal(self.config, consulta=self.store.banco)
+        r = Ciclo(self.config, st, None, crf_itens=itens_da_crf(), so_3d=True).executar(
+            PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), ensaio=True)
+        self.assertFalse(r.sucesso)
+        self.assertIn("S/2-X (ID 13)", r.erro)
+        self.assertEqual(self.store.copias, [])
+        self.assertFalse(self.work.exists())
+
+    def test_copy_file_com_nome_invalido_nao_chama_o_smarteam(self):
+        with self.assertRaisesRegex(ErroSmarTeam, "nome de arquivo invalido"):
+            self.st._copiar_do_vault(791, 13, "S/2-X.CATPart")
+        self.assertEqual(self.store.copias, [])
+
+    def test_peca_de_norma_nao_e_vinculo_ignorado_e_entra_na_conferencia_final(self):
+        montagem = self.st.pesquisar("M-1", TIPO_3D)
+        self.assertEqual([c.pn for c in self.st.componentes(montagem)], ["P-1"])
+        self.assertEqual(self.st.vinculos_ignorados(montagem), [])
+        self.assertEqual([c.pn for c in self.st.componentes_norma(montagem)], ["S-1", "S/2-X"])
+        ciclo = Ciclo(self.config, self.st, CatiaFalso(), crf_itens=itens_da_crf(), so_3d=True, trocas_pelo_robo=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual(sorted(r.componentes_esperados), ["P-2", "S-1", "S/2-X"])
+        # montagem nova gravada pelo robo sem a peca S/2-X: a conferencia final acusa
+        banco = self.store.banco.tabelas
+        banco["TN_DOCUMENTATION"].append(documento(688, 40, "SJ_CATPRD-000000040", "M-2", "NC.00", 1, ".CATProduct"))
+        for oid, filho, classe in (("601", "11", "687"), ("602", "12", "791")):
+            banco["DOCUMEN_TREE"].append({"OBJECT_ID": oid, "CLASS_ID": "8", "PAR_OBJECT_ID": "40", "CLASS_ID1": "688",
+                                          "SON_OBJECT_ID": filho, "CLASS_ID2": classe})
+        with self.assertRaisesRegex(ErroSmarTeam, "faltam: S/2-X"):
+            self.st.conferir_novo("M-2", r.componentes_esperados)
+        banco["DOCUMEN_TREE"].append({"OBJECT_ID": "603", "CLASS_ID": "8", "PAR_OBJECT_ID": "40", "CLASS_ID1": "688",
+                                      "SON_OBJECT_ID": "13", "CLASS_ID2": "791"})
+        self.assertIn("S/2-X rev NC", self.st.conferir_novo("M-2", r.componentes_esperados))
+
+
 class TesteChamarPorNome(unittest.TestCase):
     def test_parametro_desconhecido_nao_chama(self):
         class Objeto(object):
