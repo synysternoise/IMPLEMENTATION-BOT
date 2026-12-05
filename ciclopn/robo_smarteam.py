@@ -30,7 +30,9 @@ Telas (espiao de 2026-12-01):
      de novo ("This part number already exists", testes 10 e 11); trocado pelo SmarTeam, o Save As passou sem a caixa.
      Passo que o robo nao conseguir: pede ao usuario na tela e segue sozinho quando ele fizer.
 Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espera a janela certa (tempo limite)
-e grava log; nada e clicado as cegas.
+e grava log; nada e clicado as cegas. Clique de mouse (quando o clique pelo Windows nao da) so se, no ponto do clique,
+a janela da frente for a do proprio controle; nada e clicado em janela bloqueada por outra; tecla so com o foco
+conferido (2026-12-05: o clique no botao SmarTeam caiu na File Selection aberta por cima da Browse).
 """
 import logging
 import re
@@ -66,6 +68,10 @@ def classe_do_arquivo(arquivo: str) -> str:
     """Classe do SmarTeam pela extensao do arquivo ("" se nao souber: o robo nao escolhe a linha sozinho)."""
     import os
     return CLASSES_POR_EXTENSAO.get(os.path.splitext(arquivo or "")[1].upper(), "")
+
+
+class JanelaBloqueada(ErroRobo):
+    """O botao esta numa janela bloqueada por outra (modal) aberta na frente: o robo nao clica."""
 
 
 class ParadaManual(ErroRobo):
@@ -194,16 +200,29 @@ class Robo(object):
     def _janela_browse(self, t: TrocaRobo):
         """Depois do Replace Component o CATIA abre "File Selection" (arquivo do disco); o usuario fecha e aparece a
         janela "Browse" com o botao SmarTeam. Sem nada em ROBO_ESPERA_REPLACE s: pede o Replace ao usuario."""
+        livre = getattr(self.tela, "livre", None)
+
         def procurar():
             selecao = self.tela.esperar(titulo="File Selection", segundos=0.5, obrigatoria=False)
             if selecao is not None:
                 self._passo("janela File Selection (arquivo do disco): fechando, como voce faz, para usar o SmarTeam")
                 self.tela.fechar_janela(selecao)
+                if self.tela.aberta(selecao, 2):
+                    self._passo("a File Selection nao fechou; tento de novo (nao clico na Browse com ela aberta)")
                 return None
             browse = self.tela.esperar(titulo="Browse", segundos=0.5, obrigatoria=False)
-            if browse is not None and self.tela.tem(browse, "SmarTeamDocSelector"):
-                return browse
-            return None
+            if browse is None or not self.tela.tem(browse, "SmarTeamDocSelector"):
+                return None
+            # 2026-12-05: a File Selection abriu por cima da Browse logo depois de a Browse aparecer, e o clique no
+            # botao SmarTeam caiu na File Selection (pasta START_UP). A Browse so serve sem a File Selection na tela,
+            # conferido de novo depois de 1 s, e sem janela bloqueando a Browse.
+            self.tela.pausa(1)
+            if self.tela.esperar(titulo="File Selection", segundos=0.5, obrigatoria=False) is not None:
+                return None
+            if livre is not None and not livre(browse):
+                self._passo("a janela Browse esta bloqueada por outra janela; espero")
+                return None
+            return browse
 
         for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_REPLACE", "20"))))):
             achada = procurar()
@@ -582,16 +601,23 @@ class Robo(object):
                 log.info("ROBO | foco no Part Number falhou: %s", e)
         recusa = ""
         for tentativa, por_mensagem in enumerate((True, False, True), 1):
-            self.tela.clicar(janela, "OK", por_mensagem=por_mensagem)
-            if not self.tela.aberta(janela, 3):
+            try:
+                self.tela.clicar(janela, "OK", por_mensagem=por_mensagem)
+                recusado = False
+            except ErroRobo as e:   # janela bloqueada ou coberta: o robo nao clicou
+                self._passo("OK do Profile Card: {}".format(e))
+                recusado = True
+            if not recusado and not self.tela.aberta(janela, 3):
                 return
             # Teste real de 2026-12-05: o OK foi recusado por campo obrigatorio vazio (Drawing Code) e a mensagem do
             # SmarTeam ficou na frente. Fecha a mensagem (so OK) e passa a ficha para o usuario, sem novo OK.
-            erro = self.tela.esperar(ident="ErrorForm", segundos=1, obrigatoria=False)
+            erro = self.tela.esperar(ident="ErrorForm", segundos=2 if recusado else 1, obrigatoria=False)
             if erro is not None:
                 recusa = (self.tela.texto(erro, "txtLastError") or "").replace("\r\n", " ").strip()
                 self._passo("o SmarTeam recusou o OK do Profile Card: {} | fechando a mensagem".format(recusa))
                 self.tela.clicar(erro, "btnOK")
+                break
+            if recusado:
                 break
             self._passo("Profile Card continua aberto depois do OK ({}, tentativa {}); tentando de novo".format(
                 "clique pelo Windows" if por_mensagem else "clique de mouse", tentativa))
@@ -820,7 +846,7 @@ class TelaPywinauto(object):
             item = self._achar_item(fonte, nome, i > 0)
             if item is None:
                 raise ErroRobo("menu: item '{}' nao encontrado ({})".format(nome, " > ".join(caminho)))
-            item.click_input()
+            self._clique_de_mouse(item, "menu '{}'".format(nome))
             atual = item
             time.sleep(0.8)
         return atual
@@ -915,6 +941,10 @@ class TelaPywinauto(object):
         except Exception:
             pass
         time.sleep(0.5)
+        foco, dono = self._foco_handle(), self._handle_de(janela.wrapper)
+        if not foco or not dono or self._raiz(foco) != self._raiz(dono):
+            raise ErroRobo("o foco do teclado nao esta na janela '{}' (esta em '{}'): nao digitei".format(
+                janela.titulo, self._titulo(foco)))
         send_keys("^a{BACKSPACE}" + escapar_teclas(texto), with_spaces=True)
         time.sleep(0.5)
 
@@ -1017,6 +1047,10 @@ class TelaPywinauto(object):
         el = self._por_nome(janela, nome)
         if el is None:
             raise ErroRobo("botao '{}' nao encontrado na janela '{}'".format(nome, janela.titulo))
+        dono = self._handle_de(el)
+        if dono and not self._habilitada(dono):
+            raise JanelaBloqueada("nao cliquei em '{}': a janela '{}' esta bloqueada por outra janela aberta na frente "
+                                  "({})".format(nome, janela.titulo, self._titulo(self._janela_ativa())))
         if por_mensagem:
             try:
                 self._clicar_por_mensagem(el)
@@ -1024,8 +1058,68 @@ class TelaPywinauto(object):
                 return
             except Exception as e:
                 log.info("ROBO | clique pelo Windows em %s falhou (%s); clique de mouse", nome, e)
-        el.click_input()
+        self._clique_de_mouse(el, "'{}' da janela '{}'".format(nome, janela.titulo))
         time.sleep(1.0)
+
+    # --- clique de mouse e teclado so conferidos (2026-12-05: clique de mouse no botao SmarTeam da Browse caiu na
+    # pasta START_UP da File Selection, que estava por cima; o robo nao conferia o que havia no ponto do clique)
+
+    @staticmethod
+    def _raiz(hwnd: int) -> int:
+        import win32con  # type: ignore
+        import win32gui  # type: ignore
+        return int(win32gui.GetAncestor(hwnd, win32con.GA_ROOT) or 0) if hwnd else 0
+
+    @staticmethod
+    def _janela_no_ponto(x: int, y: int) -> int:
+        import win32gui  # type: ignore
+        return int(win32gui.WindowFromPoint((x, y)) or 0)
+
+    @staticmethod
+    def _habilitada(hwnd: int) -> bool:
+        """A janela de primeiro nivel do controle aceita clique? Com uma janela modal aberta na frente, nao."""
+        import win32con  # type: ignore
+        import win32gui  # type: ignore
+        return bool(win32gui.IsWindowEnabled(win32gui.GetAncestor(hwnd, win32con.GA_ROOT)))
+
+    @staticmethod
+    def _janela_ativa() -> int:
+        import win32gui  # type: ignore
+        return int(win32gui.GetForegroundWindow() or 0)
+
+    def _titulo(self, hwnd: int) -> str:
+        try:
+            import win32gui  # type: ignore
+            return win32gui.GetWindowText(self._raiz(hwnd)) or "sem titulo"
+        except Exception:
+            return "?"
+
+    @staticmethod
+    def _handle_de(el) -> int:
+        """Handle do Windows do controle ou, se ele nao tem (item de menu, botao desenhado), do primeiro pai que tem."""
+        atual = el
+        for _ in range(40):
+            if atual is None:
+                return 0
+            h = int(getattr(atual.element_info, "handle", 0) or 0)
+            if h:
+                return h
+            try:
+                atual = atual.parent()
+            except Exception:
+                return 0
+        return 0
+
+    def _clique_de_mouse(self, el, nome: str) -> None:
+        """Clique de mouse de verdade so se, no ponto do clique, a janela da frente for a do proprio controle. Se outra
+        janela estiver por cima, nao clica (o clique cairia nela)."""
+        r = el.rectangle()
+        x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        dono, no_ponto = self._handle_de(el), self._janela_no_ponto(x, y)
+        if not dono or not no_ponto or self._raiz(no_ponto) != self._raiz(dono):
+            raise ErroRobo("nao cliquei em {}: no lugar dele na tela esta a janela '{}' (o clique cairia nela)".format(
+                nome, self._titulo(no_ponto)))
+        el.click_input()
 
     @staticmethod
     def _clicar_por_mensagem(el) -> None:
@@ -1122,6 +1216,11 @@ class TelaPywinauto(object):
         win32gui.EnumWindows(ver, None)
         return achadas
 
+    def livre(self, janela) -> bool:
+        """A janela aceita clique (nao esta bloqueada por uma janela modal aberta na frente)?"""
+        dono = self._handle_de(janela.wrapper)
+        return bool(dono) and self._habilitada(dono)
+
     def campos(self, janela) -> List[ControleTela]:
         caixa = None
         for el in janela.wrapper.descendants():
@@ -1175,7 +1274,12 @@ class TelaPywinauto(object):
             self.escolher_na_lista(controle, texto)
             return
         alvo = controle.wrapper
-        alvo.click_input()
+        self._clique_de_mouse(alvo, "campo de texto")
+        campo = int(alvo.element_info.handle or 0)
+        if campo and self._foco_handle() != campo:
+            time.sleep(0.5)
+            if self._foco_handle() != campo:
+                raise ErroRobo("depois do clique o foco nao ficou no campo: nao digitei")
         alvo.type_keys("^a{BACKSPACE}" + escapar_teclas(texto), with_spaces=True)
         time.sleep(0.5)
 
@@ -1214,7 +1318,11 @@ class TelaPywinauto(object):
         if not (q.left < x < q.right and q.top < y < q.bottom):
             self.motivos_lista.append("campo da lista fora da area visivel da ficha: nao cliquei")
             return False
-        campo.click_input()
+        try:
+            self._clique_de_mouse(campo, "campo da lista")
+        except ErroRobo as e:
+            self.motivos_lista.append(str(e))
+            return False
         time.sleep(0.4)
         return self._foco_handle() == alvo_hwnd
 

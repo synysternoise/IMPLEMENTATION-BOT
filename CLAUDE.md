@@ -317,6 +317,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   o do afetado; OK recusado pelo SmarTeam (ErrorForm depois do OK): fecha a mensagem e passa a ficha ao usuario.
   Antes do Profile Card (foto do usuario, mesmo dia, "e normal"): caixa "Error" "This part number already exists: <PN
   afetado>"; o OK abre o Profile Card. O robo (`ate_o_profile_card`) so clica OK se o PN da mensagem for o afetado.
+  **Clique errado no Replace (usuario, mesmo dia, foto):** a Browse apareceu, a File Selection abriu por cima e o clique
+  de mouse no botao SmarTeam (reserva do clique pelo Windows) caiu na pasta START_UP da File Selection. Agora: Browse so
+  com a File Selection fechada (conferido de novo depois de 1 s) e livre; todo clique de mouse confere a janela no ponto
+  (WindowFromPoint, mesma janela raiz do controle); nada em janela bloqueada (JanelaBloqueada); digitar confere o foco.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

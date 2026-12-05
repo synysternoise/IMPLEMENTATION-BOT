@@ -497,7 +497,7 @@ class TesteListaComoOUsuario(unittest.TestCase):
     """Escolha da ECCN como no teste de clique: foco no Edit 1001 da lista, escreve, sem Tab. So tecla com o foco
     conferido nesse campo."""
 
-    def montar(self, foco_depois_do_set_focus, foco_depois_do_clique, campo_visivel=True):
+    def montar(self, foco_depois_do_set_focus, foco_depois_do_clique, campo_visivel=True, coberto=False):
         quadro = ElementoFalso(1, "Pane", retangulo=(0, 0, 500, 500))
         retangulo = (100, 100, 200, 120) if campo_visivel else (100, 600, 200, 620)
         campo = ElementoFalso(1001, "Edit", retangulo=retangulo)
@@ -522,6 +522,9 @@ class TesteListaComoOUsuario(unittest.TestCase):
         campo.set_focus, campo.click_input = set_focus, click_input
         tela._foco_handle = lambda: estado["foco"]
         tela._teclar = teclar
+        tela._janela_no_ponto = lambda x, y: 999 if coberto else 1001   # 999: outra janela por cima do campo
+        tela._raiz = lambda h: h if h == 999 else (1 if h else 0)
+        tela._titulo = lambda h: "File Selection" if h == 999 else "Profile Card"
         return tela, ControleTela("ComboBox", "SMTLookupCombo", "", combo), campo, combo
 
     def test_escreve_no_campo_da_lista_com_o_foco_conferido(self):
@@ -547,6 +550,16 @@ class TesteListaComoOUsuario(unittest.TestCase):
         self.assertEqual(combo.valor, "")
         self.assertIn("como_o_usuario falhou: o foco nao ficou no campo da lista: nao teclei nada", tela.motivos_lista)
 
+    def test_campo_coberto_por_outra_janela_nao_e_clicado(self):
+        tela, controle, campo, combo = self.montar(foco_depois_do_set_focus=99, foco_depois_do_clique=1001,
+                                                   coberto=True)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.escolher_na_lista(controle, "EAR99")
+        self.assertEqual(campo.cliques, 0)
+        self.assertEqual(tela.teclado, [])
+        self.assertTrue(any("nao cliquei em campo da lista: no lugar dele na tela esta a janela 'File Selection'" in m
+                            for m in tela.motivos_lista), tela.motivos_lista)
+
     def test_campo_fora_da_area_visivel_nao_e_clicado(self):
         tela, controle, campo, combo = self.montar(foco_depois_do_set_focus=99, foco_depois_do_clique=1001,
                                                    campo_visivel=False)
@@ -555,6 +568,43 @@ class TesteListaComoOUsuario(unittest.TestCase):
         self.assertEqual(campo.cliques, 0)
         self.assertEqual(tela.teclado, [])
         self.assertIn("campo da lista fora da area visivel da ficha: nao cliquei", tela.motivos_lista)
+
+
+class TesteCliqueConferido(unittest.TestCase):
+    """2026-12-05: o clique de mouse no botao SmarTeam da Browse caiu na pasta START_UP da File Selection, que estava
+    por cima. Clique de mouse so com a janela do proprio controle no ponto; nada em janela bloqueada."""
+
+    def montar(self, no_ponto=10, habilitada=True):
+        janela = ElementoFalso(10, "Window")
+        botao = ElementoFalso(0, "Button", retangulo=(100, 100, 140, 120), pai=janela)
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        tela._por_nome = lambda j, nome: botao
+        tela._janela_no_ponto = lambda x, y: no_ponto
+        tela._raiz = lambda h: h
+        tela._habilitada = lambda h: habilitada
+        tela._janela_ativa = lambda: 20
+        tela._titulo = lambda h: {10: "Browse", 20: "File Selection"}.get(h, "?")
+        return tela, JanelaTela("Browse", janela), botao
+
+    def test_clique_de_mouse_com_a_propria_janela_no_ponto(self):
+        tela, janela, botao = self.montar()
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.clicar(janela, "SmarTeamDocSelector")
+        self.assertEqual(botao.cliques, 1)
+
+    def test_janela_por_cima_do_botao_nao_recebe_o_clique(self):
+        tela, janela, botao = self.montar(no_ponto=20)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            with self.assertRaisesRegex(ErroRobo, "no lugar dele na tela esta a janela 'File Selection'"):
+                tela.clicar(janela, "SmarTeamDocSelector", por_mensagem=True)   # sem handle: cairia no mouse
+        self.assertEqual(botao.cliques, 0)
+
+    def test_janela_bloqueada_por_outra_nao_e_clicada(self):
+        from ciclopn.robo_smarteam import JanelaBloqueada
+        tela, janela, botao = self.montar(habilitada=False)
+        with self.assertRaisesRegex(JanelaBloqueada, "bloqueada por outra janela aberta na frente .File Selection."):
+            tela.clicar(janela, "SmarTeamDocSelector")
+        self.assertEqual(botao.cliques, 0)
 
 
 if __name__ == "__main__":

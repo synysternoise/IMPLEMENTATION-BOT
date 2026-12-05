@@ -11,8 +11,9 @@ class TelaTroca(object):
 
     def __init__(self, file_selection=True, replace_abre=True, usuario_abre_replace_apos=None,
                  buscas=("All Documents",), linhas=(("CATIA Drawing", "P-2"), ("CATIA Part", "P-2")),
-                 pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True):
+                 pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True, file_selection_atrasada=False):
         self.acoes = []
+        self.file_selection_atrasada = file_selection_atrasada   # a File Selection abre por cima logo depois da Browse
         self.file_selection = file_selection
         self.replace_aberto = replace_abre
         self.usuario_abre_replace_apos = usuario_abre_replace_apos   # consultas ate o usuario abrir o Replace
@@ -49,7 +50,11 @@ class TelaTroca(object):
             if not self.replace_aberto and self.usuario_abre_replace_apos is not None and \
                     self.consultas_browse >= self.usuario_abre_replace_apos:
                 self.replace_aberto, self.file_selection = True, False
-            return JanelaTela("Browse") if self.replace_aberto and not self.file_selection else None
+            pronta = self.replace_aberto and not self.file_selection
+            if pronta and self.file_selection_atrasada:
+                self.file_selection_atrasada = False
+                self.file_selection = True
+            return JanelaTela("Browse") if pronta else None
         if classe == "TfrmOpenDialog":
             self.dialogo_aberto = True
             return JanelaTela("Replace a Component")
@@ -166,6 +171,16 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.assertIn("teclar {DOWN} em Replace a Component", a)
         self.assertEqual(tela.campo_pn.valor, "P-2")   # o campo de cima e o Part Number
         self.assertTrue(any("troca conferida no CATIA: inst.1 agora P-2" in t for t in textos))
+
+    def test_file_selection_que_abre_por_cima_da_browse_e_fechada_antes_do_clique_no_smarteam(self):
+        # 2026-12-05: a Browse apareceu, a File Selection abriu por cima dela e o clique no SmarTeam caiu na File
+        # Selection (pasta START_UP). Agora a Browse so e usada com a File Selection fechada.
+        tela = TelaTroca(file_selection=False, file_selection_atrasada=True)
+        self.rodar(tela)
+        a = tela.acoes
+        self.assertIn("fechar File Selection", a)
+        self.assertEqual(a.count("clicar SmarTeamDocSelector em Browse"), 1)
+        self.assertLess(a.index("fechar File Selection"), a.index("clicar SmarTeamDocSelector em Browse"))
 
     def test_busca_selecionada_errada_desce_na_lista_ate_all_documents(self):
         tela = TelaTroca(buscas=("All CATIA Documents", "Parts Lists", "All Documents"))
