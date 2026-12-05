@@ -117,3 +117,124 @@ class TesteSessao(unittest.TestCase):
         with self.assertRaisesRegex(ErroCatia, "modificado"):
             self.catia([self.doc(str(alvo), salvo=False)])._conferir_sessao(alvo)
         self.catia([self.doc(str(alvo)), self.doc("C:/Outra/X.CATPart")])._conferir_sessao(alvo)   # ok
+
+
+class Colecao(object):
+    def __init__(self, itens):
+        self.itens = list(itens)
+
+    @property
+    def Count(self):
+        return len(self.itens)
+
+    def Item(self, i):
+        return self.itens[i - 1]
+
+
+class Param(object):
+    def __init__(self, nome, valor, aceita=True):
+        self.Name, self.valor, self.aceita = nome, valor, aceita
+
+    def ValueAsString(self):
+        return self.valor
+
+    def ValuateFromString(self, v):
+        if not self.aceita:
+            raise RuntimeError("valor fora da lista")
+        self.valor = v
+
+
+class Prod(object):
+    def __init__(self, nome, pn, pos=None, filhos=(), params=(), props=()):
+        self.Name, self.PartNumber = nome, pn
+        self.pos = list(pos or [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+        self.Products = Colecao(filhos)
+        self.Parameters = Colecao(params)
+        self.ReferenceProduct = type("Ref", (), {"UserRefProperties": Colecao(props)})()
+
+
+class Sel(object):
+    def __init__(self):
+        self.itens = []
+
+    def Clear(self):
+        self.itens = []
+
+    def Add(self, x):
+        self.itens.append(x)
+
+
+class AppTroca(object):
+    DisplayFileAlerts = True
+
+    def __init__(self):
+        self.comandos = []
+        app = self
+
+        class Servico(object):
+            def Evaluate(self, codigo, linguagem, funcao, args):
+                return args[0].pos
+
+        self.SystemService = Servico()
+
+    def StartCommand(self, nome):
+        self.comandos.append(nome)
+
+
+class DocTroca(object):
+    def __init__(self, raiz):
+        self.Product, self.Selection, self.ativado = raiz, Sel(), False
+
+    def Activate(self):
+        self.ativado = True
+
+
+class TesteTrocaPeloSmarTeamCOM(unittest.TestCase):
+    def setUp(self):
+        self.app = AppTroca()
+        self.catia = CatiaCOM(app=self.app)
+        self.p1 = Prod("inst.1", "P-1", pos=[1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 0])
+        self.raiz = Prod("M-1", "M-1", filhos=[self.p1, Prod("inst.2", "S-1")])
+        self.doc = DocTroca(self.raiz)
+
+    def test_seleciona_a_instancia_e_abre_o_replace(self):
+        antes = self.catia.preparar_troca_pelo_smarteam(self.doc, "P-1")
+        self.assertEqual(self.doc.Selection.itens, [self.p1])
+        self.assertTrue(self.doc.ativado)
+        self.assertEqual(self.app.comandos, ["Replace Component"])
+        self.assertEqual([n for n, _ in antes], ["inst.1"])
+
+    def test_pn_que_nao_e_componente_nao_abre_nada(self):
+        with self.assertRaises(ErroCatia):
+            self.catia.preparar_troca_pelo_smarteam(self.doc, "P-9")
+        self.assertEqual(self.app.comandos, [])
+
+    def test_confere_troca_e_restaura_posicao(self):
+        antes = self.catia.preparar_troca_pelo_smarteam(self.doc, "P-1")
+        novo = Prod("inst.1", "P-2", pos=[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+        novo.Position = type("Pos", (), {"SetComponents": lambda s, v: setattr(novo, "pos", list(v))})()
+        self.raiz.Products.itens[0] = novo
+        feitas = self.catia.conferir_troca(self.doc, "P-1", "P-2", antes, 0.001)
+        self.assertTrue(feitas[0].restaurada)
+        self.assertEqual(novo.pos[9], 5)
+
+    def test_pn_antigo_que_ficou_e_erro(self):
+        antes = self.catia.preparar_troca_pelo_smarteam(self.doc, "P-1")
+        with self.assertRaises(ErroCatia) as ctx:
+            self.catia.conferir_troca(self.doc, "P-1", "P-2", antes, 0.001)
+        self.assertIn("ainda ha 1 instancia(s) de P-1", str(ctx.exception))
+
+
+class TesteEccnParametros(unittest.TestCase):
+    def test_troca_so_os_do_3d_e_conta_o_que_nao_deu(self):
+        filho = Prod("inst.1", "P-1")
+        raiz = Prod("M-2", "M-2", filhos=[filho],
+                    params=[Param("ECCN Product", "9A991.d"), Param(r"inst.1\ECCN Product", "9A991"),
+                            Param("Massa", "1"), Param("ECCN Document", "9E991", aceita=False)],
+                    props=[Param("ECCN Product", "9A991.d")])
+        feitos = CatiaCOM(app=AppTroca()).definir_eccn_parametros(DocTroca(raiz), "EAR99")
+        texto = " | ".join(feitos)
+        self.assertIn("ECCN Product (propriedades): 9A991.d -> EAR99", texto)
+        self.assertIn("ECCN Document (parametros): NAO TROQUEI", texto)
+        self.assertEqual(raiz.Parameters.Item(2).valor, "9A991")   # do componente: nao mexe
+        self.assertEqual(len(feitos), 2)                             # ECCN Product so uma vez

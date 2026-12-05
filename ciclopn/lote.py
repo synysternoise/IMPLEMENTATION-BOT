@@ -359,8 +359,8 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
 class RodarNoCiclo(object):
     """Roda uma montagem do lote no ciclo de verdade.
     - ensaio: so valida no SmarTeam (le), nada muda;
-    - real (sem ensaio): ciclo --real --preparar (abre, troca, PN novo no CATIA) + robo (Save As, Profile Card,
-      check-in) + conferencia no banco; no fim fecha a montagem no CATIA;
+    - real (sem ensaio): ciclo --real --preparar (abre, PN novo e ECCN no CATIA) + robo (troca dos componentes
+      pelo SmarTeam, Save As, Profile Card, check-in) + conferencia no banco; no fim fecha a montagem no CATIA;
     - simulado (sem real e sem ensaio): ciclo completo no vault simulado (PC de casa)."""
 
     def __init__(self, config: Config, real: bool, ensaio: bool, anotar: Callable[[str], None] = print,
@@ -394,12 +394,12 @@ class RodarNoCiclo(object):
         from .robo_smarteam import janelas_pendentes
         return janelas_pendentes()
 
-    def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None) -> str:
+    def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None, trocas=None) -> str:
         if self._robo is not None:
-            return self._robo(pn_antigo, pn_novo, conferir)
+            return self._robo(pn_antigo, pn_novo, conferir, trocas or [])
         from .robo_smarteam import executar
         return executar(self.config, pn_antigo, pn_novo, conferir=conferir, anotar=self.anotar,
-                        checkin_feito=checkin_feito)
+                        checkin_feito=checkin_feito, trocas=trocas or [])
 
     def __call__(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         from .ciclo import Ciclo
@@ -411,7 +411,8 @@ class RodarNoCiclo(object):
                 return ERRO, "nao comecei: janela do ciclo aberta na tela ({})".format(", ".join(abertas)), False
         pedido = PedidoMudanca(tarefa.pn_afetado, tarefa.pn_novo, REIDENTIFICACAO, origem="lote")
         smarteam = self.smarteam()
-        ciclo = Ciclo(self.config, smarteam, self.catia(), crf_itens=None, so_3d=True, trocas_manuais=tarefa.trocas)
+        ciclo = Ciclo(self.config, smarteam, self.catia(), crf_itens=None, so_3d=True, trocas_manuais=tarefa.trocas,
+                      trocas_pelo_robo=robo)
         resultado = ciclo.executar(pedido, ensaio=self.ensaio, preparar=robo)
         for passo in resultado.passos:
             self.anotar("    " + passo)
@@ -442,7 +443,8 @@ class RodarNoCiclo(object):
             final = self.robo(tarefa.pn_afetado, tarefa.pn_novo,
                               lambda: smarteam.conferir_novo(tarefa.pn_novo, resultado.componentes_esperados),
                               checkin_feito=getattr(smarteam, "check_in_feito", None) and
-                              (lambda: smarteam.check_in_feito(tarefa.pn_novo)))
+                              (lambda: smarteam.check_in_feito(tarefa.pn_novo)),
+                              trocas=resultado.trocas_robo)
         except Exception as e:
             texto = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
             abertas = self.pendentes()

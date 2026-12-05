@@ -206,8 +206,9 @@ def _executar(args, config: Config) -> int:
                 return 1
             antigo, novo = texto.split("=", 1)
             trocas[antigo.strip()] = novo.strip()
-        resultado = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d, trocas_manuais=trocas).executar(pedido, ensaio=args.ensaio,
-                                                                                    preparar=args.preparar)
+        ciclo = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d, trocas_manuais=trocas,
+                      trocas_pelo_robo=args.robo and args.preparar and args.real)
+        resultado = ciclo.executar(pedido, ensaio=args.ensaio, preparar=args.preparar)
         for passo in resultado.passos:
             print("  " + passo)
         print(resultado.resumo())
@@ -218,7 +219,8 @@ def _executar(args, config: Config) -> int:
             from .robo_smarteam import executar as robo
             final = robo(config, pedido.pn_antigo, pedido.pn_novo,
                          conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados),
-                         checkin_feito=lambda: smarteam.check_in_feito(pedido.pn_novo))
+                         checkin_feito=lambda: smarteam.check_in_feito(pedido.pn_novo),
+                         trocas=resultado.trocas_robo)
             if final.startswith("parcial"):
                 print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
             else:

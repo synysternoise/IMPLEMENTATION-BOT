@@ -261,6 +261,21 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   ou o CATIA ja tinha o PN carregado de outra pasta. Agora `caminho_troca` copia a revisao mais recente do vault,
   compara com o Work e, se diferente, guarda o do Work como `<PN>_antes_ciclo_<data>` e poe o do vault; o CatiaCOM
   para se o PN estiver aberto no CATIA de outra pasta ou modificado (ReplaceComponent usaria esse).
+  Isso NAO resolveu. **Causa (ciclo manual com espiao e fotos, 2026-12-05):** o usuario troca pelo SmarTeam e o Save As
+  passa sem a caixa. Caminho: botao direito na instancia > Components > Replace Component... -> "File Selection" (disco,
+  #32770) fechada no X -> "Browse" (#32770, botao SmarTeamDocSelector) -> "Replace a Component" (TfrmOpenDialog;
+  Find Object, Show Profile Card, Ok; lista TTDMGrid invisivel ao UIA, ordenada por ID: desenho antes do part) -> "Search
+  Editor" (TfrmSearchEditor; lista TTDMGrid; busca "All Documents", botao Modify) -> "Search by Attribute - All
+  Documents" (TfrmSearchDetails; Part Number = TNewMaskEdit de cima; Run) -> linha do CATIA Part -> Ok -> splash Copy
+  File -> "Impacts On Replace" (#32770, Yes = todas as instancias, OK). Ele abre a montagem pelo SmarTeam (Open For,
+  read-only, "Switch children to latest under copied objects", janela Copy File com OK TMDITaskButtom); o robo ainda
+  abre do jeito antigo (ja reconhecido nos testes). Profile Card do Save As mostra Revision "-.000" (normal). Check In:
+  janela de topo "Check In: CATIA Product" (TMDIChildForm), provavel botao OK TMDITaskButtom como a Copy File.
+  Agora (`ciclo --preparar --robo` e lote): o ciclo nao troca por arquivo; o CatiaCOM seleciona a instancia e abre o
+  Replace (StartCommand "Replace Component", CATIA_COMANDO_REPLACE) e o robo faz o resto; linha escolhida conferindo a
+  classe no Show Profile Card; o CatiaCOM confere a troca (PN e posicao). Passo que falhar: pede ao usuario e segue.
+  **ECCN nos parametros** (usuario, 2026-12-05: "precisam ser trocados"; nome do parametro nao visto): o ciclo grava
+  EAR99 (PARAMETRO_ECCN_VALOR) em todo parametro/propriedade do 3D com ECCN no nome (sem os dos filhos) e loga cada um.
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de

@@ -46,6 +46,7 @@ class ResultadoCiclo:
     montagens_fora_da_crf: List[Documento] = field(default_factory=list)   # usam o PN, nao foram tocadas
     componentes_esperados: Optional[List[str]] = None   # --preparar: PNs que a montagem nova deve ter no SmarTeam
     documento_aberto: Any = None                         # --preparar: montagem deixada aberta no CATIA
+    trocas_robo: List[Any] = field(default_factory=list)  # --preparar com robo: componentes que o robo troca (TrocaRobo)
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -66,14 +67,19 @@ class ResultadoCiclo:
 
 class Ciclo:
     def __init__(self, config: Config, smarteam: SmarTeam, catia: Optional[Catia], crf_itens: Optional[list] = None,
-                 so_3d: bool = False, trocas_manuais: Optional[Dict[str, str]] = None):
+                 so_3d: bool = False, trocas_manuais: Optional[Dict[str, str]] = None,
+                 trocas_pelo_robo: bool = False):
         """crf_itens: todas as linhas da CRF (crf.ItemCRF), para saber o que mais a CRF muda.
         trocas_manuais: PN do componente -> PN que entra no lugar (--trocar). Somam-se as da DESCRIPTION OF CHANGE
         da linha da montagem na CRF ("Replace X by Y"); --trocar prevalece. O PN que entra precisa existir no SmarTeam (o Liberado mais recente,
         ou o mais recente se ainda nao liberou).
         so_3d: so o 3D (Save As, troca de componentes, check-in); o desenho fica para depois (SmarTeam real,
-        pedido do usuario em 2026-12-01: primeiro o Product de ponta a ponta)."""
+        pedido do usuario em 2026-12-01: primeiro o Product de ponta a ponta).
+        trocas_pelo_robo (--preparar com o robo): o componente nao e trocado por arquivo; o robo troca pelas telas do
+        SmarTeam (Replace Component > SmarTeam), como o usuario faz. Trocado por arquivo, o Save As do SmarTeam nao
+        reconhece o componente e tenta cria-lo de novo ("part number already exists", testes 10 e 11 reais)."""
         self.config = config
+        self.trocas_pelo_robo = trocas_pelo_robo
         self.so_3d = so_3d
         self.trocas_manuais = {k.strip().upper(): v.strip() for k, v in (trocas_manuais or {}).items()}
         self.trocas_da_descricao: Dict[str, Tuple[Dict[str, str], int]] = {}   # montagem -> (X -> Y, linha)
@@ -297,6 +303,11 @@ class Ciclo:
         documento = self._abrir(self.st.caminho(doc3d))
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
         for antigo, novo in plano.get("trocas") or []:
+            if self.trocas_pelo_robo:
+                self._resultado.trocas_robo.append(self._troca_pelo_robo(documento, antigo, novo, tolerancia))
+                self._passo("{}: {} sera trocado por {} rev {} pelo robo (Replace Component pelo SmarTeam)".format(
+                    doc3d.pn, antigo.pn, novo.pn, novo.rev))
+                continue
             for t in self.catia.substituir_componente(documento, antigo.pn, self._arquivo_da_troca(novo), tolerancia):
                 self._passo("{}: {} trocado por {} rev {}, posicao {} (diferenca {:.6f})".format(
                     doc3d.pn, t.instancia, novo.pn, novo.rev, "restaurada" if t.restaurada else "mantida",
@@ -304,6 +315,14 @@ class Ciclo:
         if pedido.tipo == REIDENTIFICACAO:
             self.catia.definir_part_number(documento, pedido.pn_novo)
             self._passo("Part Number no CATIA: {} -> {} (nao salvo)".format(pedido.pn_antigo, pedido.pn_novo))
+            # Pedido do usuario (2026-12-05): o ECCN dos parametros do 3D novo tambem muda (o mesmo do Profile Card).
+            eccn = self.config.get("PARAMETRO_ECCN_VALOR", self.config.get("PROFILE_ECCN_TEXTO", "EAR99"))
+            feitos = self.catia.definir_eccn_parametros(documento, eccn,
+                                                        self.config.get("PARAMETRO_ECCN_FILTRO", "ECCN"))
+            for feito in feitos:
+                self._passo("parametro ECCN no CATIA: {}".format(feito))
+            if not feitos:
+                self._passo("parametro ECCN no CATIA: nenhum parametro com ECCN no nome no 3D (nada trocado)")
         # Componentes que a montagem nova tem que ter no SmarTeam depois do Save As e do check-in: os da afetada com
         # as trocas feitas. A conferencia no banco usa isto (teste de 2026-12-03: o Save As tentou recriar o trocado).
         trocados = {a.pn.strip().upper(): n.pn.strip() for a, n in plano.get("trocas") or []}
@@ -320,6 +339,21 @@ class Ciclo:
                 self._passo("Profile Card | {}: {}".format(campo, valor))
         self._abertos.remove(documento)   # fica aberto para o usuario
         self._passo("PRONTO: a montagem esta aberta no CATIA. Agora SmarTeam > Save As e check-in, como voce faz")
+
+    def _troca_pelo_robo(self, documento: Any, antigo: Documento, novo: Documento, tolerancia: float):
+        from .robo_smarteam import TrocaRobo, classe_do_arquivo
+        estado = {}
+
+        def iniciar() -> None:
+            estado["antes"] = self.catia.preparar_troca_pelo_smarteam(documento, antigo.pn)
+
+        def conferir() -> str:
+            feitas = self.catia.conferir_troca(documento, antigo.pn, novo.pn, estado.get("antes", []), tolerancia)
+            return "; ".join("{} agora {}, posicao {} (diferenca {:.6f})".format(
+                t.instancia, novo.pn, "restaurada" if t.restaurada else "mantida",
+                t.posicao_antes.diferenca(t.posicao_depois)) for t in feitas)
+
+        return TrocaRobo(antigo.pn, novo.pn, classe_do_arquivo(novo.arquivo), iniciar, conferir)
 
     def _rodar_macro(self) -> None:
         biblioteca = self.config.get("MACRO_BIBLIOTECA", "")

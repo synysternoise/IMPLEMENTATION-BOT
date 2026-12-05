@@ -53,6 +53,11 @@ class Catia(ABC):
                        parametros: Sequence[Any]) -> Any:
         """Roda uma macro existente (CATScript, catvba ou catvbs)."""
 
+    def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
+        """Troca os parametros do documento com 'filtro' no nome para 'valor'; devolve o que fez (uma linha por
+        parametro, inclusive o que nao deu). Padrao: nada (CATIA falso sem parametros)."""
+        return []
+
 
 def posicao_confere(antes: Posicao, depois: Posicao, tolerancia: float) -> bool:
     return antes.diferenca(depois) <= tolerancia

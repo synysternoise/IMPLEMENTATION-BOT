@@ -156,6 +156,108 @@ class CatiaCOM(Catia):
             raise ErroCatia("montagem nao atualizou depois da troca: {}".format(e))
         return resultados
 
+    def preparar_troca_pelo_smarteam(self, montagem: Any, pn_antigo: str) -> List[Tuple[str, Posicao]]:
+        """Troca feita pelo robo nas telas do SmarTeam (espiao de 2026-12-05): seleciona a 1a instancia direta de
+        pn_antigo e abre o Replace Component (o usuario responde "todas as instancias"). Devolve (instancia, posicao)
+        de cada instancia antes da troca, para conferir_troca. VALIDAR no R32: nome do comando (CATIA em ingles,
+        CATIA_COMANDO_REPLACE)."""
+        raiz = montagem.Product
+        diretos, em_sub = self._instancias(raiz, pn_antigo)
+        if not diretos:
+            if em_sub:
+                raise ErroCatia("{} so aparece dentro de submontagem ({}): a submontagem tambem precisa de "
+                                "nova versao (ainda nao suportado)".format(pn_antigo, ", ".join(em_sub)))
+            raise ErroCatia("{} nao e componente de {}".format(pn_antigo, raiz.PartNumber))
+        antes = [(str(f.Name), self.ler_posicao(f)) for f in diretos]
+        try:
+            montagem.Activate()
+        except Exception:
+            pass   # ja ativa
+        selecao = montagem.Selection
+        selecao.Clear()
+        selecao.Add(diretos[0])
+        comando = self.config.get("CATIA_COMANDO_REPLACE", "Replace Component") if self.config else "Replace Component"
+        self.app.StartCommand(comando)
+        return antes
+
+    def conferir_troca(self, montagem: Any, pn_antigo: str, pn_novo: str, antes: List[Tuple[str, Posicao]],
+                       tolerancia: float) -> List[ResultadoSubstituicao]:
+        """Depois do Replace pelo SmarTeam: o PN antigo saiu, o novo entrou no lugar de cada instancia (mesmo nome de
+        instancia; senao, pela ordem) e na mesma posicao (restaura se mudou)."""
+        raiz = montagem.Product
+        sobrou, _ = self._instancias(raiz, pn_antigo)
+        if sobrou:
+            raise ErroCatia("depois do Replace ainda ha {} instancia(s) de {} na montagem".format(len(sobrou), pn_antigo))
+        novos, _ = self._instancias(raiz, pn_novo)
+        if len(novos) < len(antes):
+            raise ErroCatia("depois do Replace achei {} instancia(s) de {} (esperava {})".format(
+                len(novos), pn_novo, len(antes)))
+        por_nome = {str(f.Name): f for f in novos}
+        resultados: List[ResultadoSubstituicao] = []
+        for i, (nome, pos_antes) in enumerate(antes):
+            filho = por_nome.get(nome, novos[i])
+            depois = self.ler_posicao(filho)
+            restaurada = False
+            if not posicao_confere(pos_antes, depois, tolerancia):
+                self.definir_posicao(filho, pos_antes)
+                depois = self.ler_posicao(filho)
+                restaurada = True
+            if not posicao_confere(pos_antes, depois, tolerancia):
+                raise ErroCatia("posicao de {} nao confere depois da troca (diferenca {:.6f})".format(
+                    nome, pos_antes.diferenca(depois)))
+            resultados.append(ResultadoSubstituicao(str(filho.Name), str(raiz.PartNumber), pos_antes, depois, restaurada))
+        return resultados
+
+    def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
+        """Pedido do usuario (2026-12-05): o ECCN nos parametros do 3D novo tambem muda. Procura nas propriedades do
+        usuario (UserRefProperties) e nos parametros do produto raiz os que tem 'filtro' no nome, sem os dos
+        componentes (nome com o caminho de um filho), e grava 'valor'. VALIDAR no R32: nome do parametro."""
+        raiz = documento.Product
+        filhos = set()
+        for i in range(1, raiz.Products.Count + 1):
+            f = raiz.Products.Item(i)
+            filhos.update({str(f.Name).upper(), str(f.PartNumber).upper()})
+        feitos: List[str] = []
+        vistos = set()
+        for nome_fonte, pegar in (("propriedades", lambda: raiz.ReferenceProduct.UserRefProperties),
+                                  ("parametros", lambda: raiz.Parameters)):
+            try:
+                colecao = pegar()
+                total = int(colecao.Count)
+            except Exception as e:
+                feitos.append("{}: nao li ({})".format(nome_fonte, e))
+                continue
+            for i in range(1, total + 1):
+                p = colecao.Item(i)
+                nome = str(p.Name)
+                partes = nome.split("\\")
+                if filtro.upper() not in partes[-1].upper():
+                    continue
+                if any(parte.upper() in filhos for parte in partes[:-1]):
+                    continue   # parametro de um componente, nao do 3D novo
+                chave = partes[-1].upper()
+                if chave in vistos:
+                    continue
+                vistos.add(chave)
+                antes = _texto_parametro(p)
+                if antes.strip().upper() == valor.strip().upper():
+                    feitos.append("{} ({}): ja {}".format(nome, nome_fonte, antes))
+                    continue
+                try:
+                    try:
+                        p.ValuateFromString(valor)
+                    except Exception:
+                        p.Value = valor
+                    depois = _texto_parametro(p)
+                except Exception as e:
+                    feitos.append("{} ({}): NAO TROQUEI ({} -> {}): {}".format(nome, nome_fonte, antes, valor, e))
+                    continue
+                if depois.strip().upper() != valor.strip().upper():
+                    feitos.append("{} ({}): NAO TROQUEI (ficou {}, queria {})".format(nome, nome_fonte, depois, valor))
+                    continue
+                feitos.append("{} ({}): {} -> {}".format(nome, nome_fonte, antes, depois))
+        return feitos
+
     def _instancias(self, raiz: Any, pn: str) -> Tuple[List[Any], List[str]]:
         diretos: List[Any] = []
         em_sub: List[str] = []
@@ -323,6 +425,15 @@ class CatiaCOM(Catia):
             except Exception:
                 continue
         return None
+
+
+def _texto_parametro(p: Any) -> str:
+    for ler in (lambda: p.ValueAsString(), lambda: p.Value):
+        try:
+            return str(ler())
+        except Exception:
+            continue
+    return "?"
 
 
 def _carimbo(caminho: Path) -> Optional[Tuple[int, int]]:

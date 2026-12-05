@@ -315,6 +315,22 @@ class TestePreparar(TesteProductDePontaAPonta):
             self.assertIn(texto, passos)
 
 
+class TestePrepararComRobo(TesteProductDePontaAPonta):
+    def test_troca_fica_para_o_robo_pelo_smarteam_e_nao_por_arquivo(self):
+        catia = CatiaFalso()
+        ciclo = Ciclo(self.config, self.st, catia, crf_itens=itens_da_crf(), so_3d=True, trocas_pelo_robo=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        aberto = catia.abertos[0]
+        self.assertEqual(aberto.dados["part_number"], "M-2")
+        self.assertEqual([c["part_number"] for c in aberto.dados["componentes"]], ["P-1", "S-1"])   # nao trocou
+        self.assertEqual([(t.de, t.para, t.classe) for t in r.trocas_robo], [("P-1", "P-2", "CATIA Part")])
+        self.assertIn("P-2", r.componentes_esperados)
+        self.assertNotIn("P-1", r.componentes_esperados)
+        self.assertTrue(any("pelo robo (Replace Component pelo SmarTeam)" in p for p in r.passos))
+        self.assertTrue(any("parametro ECCN no CATIA: nenhum" in p for p in r.passos))
+
+
 class TesteTrocarManual(unittest.TestCase):
     """--trocar X=Y: o replace da description of change, sem linha propria do componente na CRF."""
 

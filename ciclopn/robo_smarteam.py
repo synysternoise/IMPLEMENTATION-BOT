@@ -17,6 +17,14 @@ Telas (espiao de 2026-12-01):
      clica OK (so tem OK) e espera a gravacao acabar; a conferencia no banco diz se a montagem ficou certa.
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
      "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
+  0. Antes do Save As, cada componente trocado entra pelo SmarTeam, como o usuario faz (espiao e fotos de 2026-12-05):
+     o ciclo seleciona a instancia no CATIA e abre o Replace Component -> janela "File Selection" (disco) fechada
+     -> janela "Browse" -> botao SmarTeam -> "Replace a Component" (TfrmOpenDialog) -> Find Object -> "Search Editor"
+     -> busca "All Documents" -> Modify -> "Search by Attribute - All Documents": Part Number (campo de cima) -> Run
+     -> na lista do resultado, a linha do CATIA Part (conferida no Show Profile Card) -> Ok -> "Impacts On Replace" OK.
+     Trocado por arquivo (COM ReplaceComponent), o Save As do SmarTeam nao reconhecia o componente e tentava cria-lo
+     de novo ("This part number already exists", testes 10 e 11); trocado pelo SmarTeam, o Save As passou sem a caixa.
+     Passo que o robo nao conseguir: pede ao usuario na tela e segue sozinho quando ele fizer.
 Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espera a janela certa (tempo limite)
 e grava log; nada e clicado as cegas.
 """
@@ -33,8 +41,26 @@ BOTOES_CHECK_IN = ("OK", "Check In", "CheckIn", "Run", "Apply")
 JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "SmarTeam Save")
 
 
+CLASSES_POR_EXTENSAO = {".CATPART": "CATIA Part", ".CATPRODUCT": "CATIA Product"}
+
+
 class ErroRobo(ErroCicloPN):
     pass
+
+
+class TrocaRobo(object):
+    """Um componente que o robo troca pelo SmarTeam. iniciar(): o ciclo seleciona a instancia no CATIA e abre o
+    Replace Component; conferir(): o ciclo confere no CATIA (PN antigo saiu, novo entrou, posicao) e devolve o resumo
+    (erro vira excecao)."""
+
+    def __init__(self, de: str, para: str, classe: str, iniciar: Callable[[], None], conferir: Callable[[], str]):
+        self.de, self.para, self.classe, self.iniciar, self.conferir = de, para, classe, iniciar, conferir
+
+
+def classe_do_arquivo(arquivo: str) -> str:
+    """Classe do SmarTeam pela extensao do arquivo ("" se nao souber: o robo nao escolhe a linha sozinho)."""
+    import os
+    return CLASSES_POR_EXTENSAO.get(os.path.splitext(arquivo or "")[1].upper(), "")
 
 
 class ParadaManual(ErroRobo):
@@ -119,6 +145,194 @@ class Robo(object):
     def _passo(self, texto: str) -> None:
         log.info("ROBO | %s", texto)
         self.anotar("  robo: " + texto)
+
+    # ------------------------------------------------------------ 0. troca de componente pelo SmarTeam
+
+    def trocar_componentes(self, trocas: List[TrocaRobo]) -> None:
+        for i, troca in enumerate(trocas, 1):
+            self._trocar(troca, i, len(trocas))
+
+    def _limite_usuario(self) -> float:
+        return float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
+
+    def _trocar(self, t: TrocaRobo, i: int, n: int) -> None:
+        self._passo("troca {}/{}: {} -> {} pelo SmarTeam (Replace Component, como voce faz)".format(i, n, t.de, t.para))
+        trazer = getattr(self.tela, "trazer_catia", None)
+        if trazer is not None:
+            trazer()
+        try:
+            t.iniciar()
+        except Exception as e:
+            raise ErroRobo("troca {} -> {}: nao consegui selecionar o componente e abrir o Replace Component no CATIA: "
+                           "{}".format(t.de, t.para, e))
+        browse = self._janela_browse(t)
+        self._passo("janela Browse: clicando SmarTeam (procurar no banco)")
+        self.tela.clicar(browse, "SmarTeamDocSelector", por_mensagem=True)
+        dialogo = self.tela.esperar(classe="TfrmOpenDialog", titulo="Replace a Component", segundos=self.espera)
+        self._buscar_pn(dialogo, t.para)
+        self._escolher_linha(dialogo, t)
+        self._impactos()
+        self._passo("troca conferida no CATIA: {}".format(t.conferir()))
+
+    def _janela_browse(self, t: TrocaRobo):
+        """Depois do Replace Component o CATIA abre "File Selection" (arquivo do disco); o usuario fecha e aparece a
+        janela "Browse" com o botao SmarTeam. Sem nada em ROBO_ESPERA_REPLACE s: pede o Replace ao usuario."""
+        def procurar():
+            selecao = self.tela.esperar(titulo="File Selection", segundos=0.5, obrigatoria=False)
+            if selecao is not None:
+                self._passo("janela File Selection (arquivo do disco): fechando, como voce faz, para usar o SmarTeam")
+                self.tela.fechar_janela(selecao)
+                return None
+            browse = self.tela.esperar(titulo="Browse", segundos=0.5, obrigatoria=False)
+            if browse is not None and self.tela.tem(browse, "SmarTeamDocSelector"):
+                return browse
+            return None
+
+        for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_REPLACE", "20"))))):
+            achada = procurar()
+            if achada is not None:
+                return achada
+        limite = self._limite_usuario()
+        self._passo("FALTA VOCE: o Replace Component nao abriu. Na arvore do CATIA: botao direito em {} > Components > "
+                    "Replace Component... Eu sigo sozinho quando a janela abrir (espero ate {:.0f} s).".format(t.de, limite))
+        for _ in range(max(1, int(limite))):
+            achada = procurar()
+            if achada is not None:
+                return achada
+        raise ParadaManual("o Replace Component de {} nao abriu em {:.0f} s".format(t.de, limite))
+
+    def _buscar_pn(self, dialogo, pn: str) -> None:
+        self._passo("Replace a Component: Find Object")
+        self.tela.clicar(dialogo, "Find Object", por_mensagem=True)
+        editor = self.tela.esperar(classe="TfrmSearchEditor", titulo="Search Editor", segundos=self.espera)
+        busca = self._abrir_busca(editor)
+        edits = [c for c in self.tela.campos(busca)
+                 if c.tipo == "Edit" and c.classe == "TNewMaskEdit" and getattr(c, "retangulo", None)]
+        if not edits:
+            raise ErroRobo("Search by Attribute sem campos de texto (esperava o Part Number em cima)")
+        campo = min(edits, key=lambda c: (c.retangulo[1], c.retangulo[0]))   # Part Number e o campo de cima
+        self.tela.digitar(campo, pn)
+        lido = (self.tela.valor(campo) or "").strip()
+        if lido.upper() != pn.strip().upper():
+            raise ErroRobo("Search by Attribute: o Part Number ficou {!r} (esperado {}); nao cliquei Run".format(lido, pn))
+        self._passo("Search by Attribute: Part Number = {}, clicando Run".format(lido))
+        self.tela.clicar(busca, "Run", por_mensagem=True)
+        for _ in range(max(1, int(self.espera))):
+            if not self.tela.aberta(busca, 1):
+                break
+        else:
+            raise ErroRobo("a busca do SmarTeam (Search by Attribute) nao fechou depois do Run")
+        if self.tela.aberta(editor, 0.5) and self.tela.tem(editor, "Close"):
+            self.tela.clicar(editor, "Close", por_mensagem=True)
+
+    def _abrir_busca(self, editor):
+        """Search Editor: a busca que o usuario usa ("All Documents", ROBO_BUSCA_SMARTEAM) aberta com Modify. A lista
+        de buscas nao aparece para o robo: confere pelo titulo da janela que abre ("Search by Attribute - All
+        Documents"). Se a selecionada for outra, fecha sem mudar nada e desce uma linha (tecla so com o foco conferido
+        na lista). Nao achou: pede ao usuario."""
+        alvo = self.config.get("ROBO_BUSCA_SMARTEAM", "All Documents")
+
+        def certo(janela) -> bool:
+            return janela is not None and janela.titulo.endswith("- " + alvo)
+
+        def modificar():
+            self.tela.clicar(editor, "Modify", por_mensagem=True)
+            return self.tela.esperar(classe="TfrmSearchDetails", segundos=10, obrigatoria=False)
+
+        busca = modificar()
+        if certo(busca):
+            return busca
+        na_lista = False
+        if busca is not None and self._fechar_busca(busca):
+            na_lista = self.tela.teclar_no_controle(editor, "TTDMGrid", "^{HOME}")
+        if na_lista:
+            for _ in range(int(self.config.get("ROBO_BUSCAS_MAX", "15"))):
+                busca = modificar()
+                if certo(busca):
+                    return busca
+                self._passo("busca aberta: {!r} (procuro '{}')".format(busca.titulo if busca else None, alvo))
+                if busca is None or not self._fechar_busca(busca):
+                    break
+                if not self.tela.teclar_no_controle(editor, "TTDMGrid", "{DOWN}"):
+                    break
+        limite = self._limite_usuario()
+        self._passo("FALTA VOCE: no Search Editor escolha '{}' e clique Modify (feche antes outra busca que estiver "
+                    "aberta). Eu sigo sozinho (espero ate {:.0f} s).".format(alvo, limite))
+        for _ in range(max(1, int(limite))):
+            busca = self.tela.esperar(classe="TfrmSearchDetails", segundos=1, obrigatoria=False)
+            if certo(busca):
+                return busca
+        raise ParadaManual("a busca '{}' nao foi aberta em {:.0f} s".format(alvo, limite))
+
+    def _fechar_busca(self, busca) -> bool:
+        if self.tela.tem(busca, "Close"):
+            self.tela.clicar(busca, "Close", por_mensagem=True)
+        return not self.tela.aberta(busca, 1)
+
+    def _escolher_linha(self, dialogo, t: TrocaRobo) -> None:
+        """Lista do resultado (TTDMGrid, nao aparece para o robo): uma linha por documento do PN (desenho, part...).
+        Para cada linha, de cima para baixo: Show Profile Card, le a classe (lista no alto da ficha) e o Part Number,
+        fecha a ficha (Cancel) e, se for a classe do componente (CATIA Part ou Product) com o PN certo, clica Ok.
+        Tecla na lista so com o foco conferido nela. Nao deu: pede ao usuario e segue quando ele clicar Ok."""
+        anterior = None
+        if t.classe and self.tela.teclar_no_controle(dialogo, "TTDMGrid", "^{HOME}"):
+            for linha in range(1, int(self.config.get("ROBO_LINHAS_MAX", "10")) + 1):
+                lido = self._ler_linha(dialogo, t.para)
+                if lido is None:
+                    break
+                classe, pn_confere = lido
+                self._passo("resultado, linha {}: {} ({})".format(linha, classe or "classe nao lida",
+                                                                   "PN confere" if pn_confere else "PN diferente"))
+                if classe.strip().upper() == t.classe.upper() and pn_confere:
+                    self._passo("linha {}: {} {}; clicando Ok".format(linha, t.classe, t.para))
+                    self.tela.clicar(dialogo, "Ok", por_mensagem=True)
+                    return
+                if lido == anterior and linha > 2:
+                    break   # a lista acabou (desceu e leu o mesmo)
+                anterior = lido
+                if not self.tela.teclar_no_controle(dialogo, "TTDMGrid", "{DOWN}"):
+                    break
+        limite = self._limite_usuario()
+        self._passo("FALTA VOCE: na janela Replace a Component clique na linha {} {} e em Ok (feche antes o Profile "
+                    "Card se estiver aberto). Eu sigo sozinho (espero ate {:.0f} s).".format(
+                        t.classe or "do 3D", t.para, limite))
+        for _ in range(max(1, int(limite))):
+            if not self.tela.aberta(dialogo, 1):
+                return
+        raise ParadaManual("a linha de {} nao foi escolhida em {:.0f} s (Replace a Component aberto)".format(t.para, limite))
+
+    def _ler_linha(self, dialogo, pn: str):
+        """(classe, PN confere) da linha selecionada pelo Show Profile Card; None se a ficha nao abrir ou nao fechar."""
+        self.tela.clicar(dialogo, "Show Profile Card", por_mensagem=True)
+        ficha = self.tela.esperar(classe="TfrmObjectAttribute", titulo="Profile Card", segundos=10, obrigatoria=False)
+        if ficha is None:
+            self._passo("Show Profile Card nao abriu a ficha")
+            return None
+        classes = self.tela.campos_classe(ficha, "SMTComboBox")
+        classe = (classes[0].valor or "").strip() if classes else ""
+        textos = [(c.valor or "").strip().upper() for c in self.tela.campos_classe(ficha, "TNewMaskEdit")]
+        fechou = False
+        for botao in ("Cancel", "Close"):
+            if self.tela.tem(ficha, botao):
+                self.tela.clicar(ficha, botao, por_mensagem=True)
+                fechou = not self.tela.aberta(ficha, 1)
+                break
+        if not fechou:
+            self._passo("a ficha da linha nao fechou com Cancel/Close")
+            return None
+        return classe, pn.strip().upper() in textos
+
+    def _impactos(self) -> None:
+        janela = self.tela.esperar(titulo="Impacts On Replace", segundos=self.espera * 2, obrigatoria=False)
+        if janela is None:
+            self._passo("a janela Impacts On Replace nao apareceu; confiro a troca no CATIA")
+            return
+        self._passo("Impacts On Replace: OK (todas as instancias, como voce faz)")
+        self.tela.clicar(janela, "OK", por_mensagem=True)
+        if self.tela.aberta(janela, 2):
+            self.tela.clicar(janela, "OK")
+
+    # ------------------------------------------------------------ 1. Save As
 
     def save_as(self, pn_novo: str) -> None:
         """2o teste real: antes do Configuration Manager o CATIA pergunta (janela "Save") se continua com documento
@@ -368,9 +582,10 @@ class Robo(object):
         self._passo("a janela do check-in continua aberta depois de {:.0f} s; sigo para a conferencia".format(self.espera))
         return True
 
-    def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
+    def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None,
+                 trocas: Optional[List[TrocaRobo]] = None) -> str:
         try:
-            return self._executar(pn_antigo, pn_novo, conferir)
+            return self._executar(pn_antigo, pn_novo, conferir, trocas or [])
         except ParadaManual as e:
             # 7o teste real: a parada nao gravava a tela, e sem ela nao da para ver as listas da ficha.
             arquivo = self.arquivo_tela
@@ -392,7 +607,9 @@ class Robo(object):
                 raise ErroRobo("{} | o que estava na tela foi gravado em {} (me mande esse arquivo)".format(e, arquivo))
             raise
 
-    def _executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None) -> str:
+    def _executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None,
+                  trocas: Optional[List[TrocaRobo]] = None) -> str:
+        self.trocar_componentes(trocas or [])
         self.save_as(pn_novo)
         self.tratar_erros(aceitar_obrigatorio=True)
         self.profile_card(pn_antigo, pn_novo)
@@ -527,6 +744,23 @@ class TelaPywinauto(object):
             return True
 
         win32gui.EnumWindows(ver, None)
+        if not achadas and titulo_comeca:
+            # Teste 11: a janela do check-in pode ficar dentro do SmarTeam (filha da area de trabalho).
+            def filha(hwnd, _):
+                nome = win32gui.GetWindowText(hwnd)
+                if nome.startswith(titulo_comeca) and win32gui.IsWindowVisible(hwnd):
+                    achadas.append((hwnd, nome))
+                return True
+
+            def principal(hwnd, _):
+                if win32gui.GetClassName(hwnd) == "TSmarTeamMainForm":
+                    try:
+                        win32gui.EnumChildWindows(hwnd, filha, None)
+                    except Exception:
+                        pass
+                return True
+
+            win32gui.EnumWindows(principal, None)
         if not achadas:
             return None
         hwnd, nome = achadas[0]
@@ -575,6 +809,41 @@ class TelaPywinauto(object):
 
     def pausa(self, segundos: float) -> None:
         time.sleep(segundos)
+
+    def trazer_catia(self) -> None:
+        try:
+            self._catia().set_focus()
+            time.sleep(0.5)
+        except Exception as e:   # so ajuda o comando a abrir na janela certa
+            log.info("ROBO | nao trouxe o CATIA para a frente: %s", e)
+
+    def fechar_janela(self, janela) -> None:
+        """Fecha como o X da janela (WM_CLOSE), o que o usuario faz na File Selection."""
+        import win32con  # type: ignore
+        import win32gui  # type: ignore
+        hwnd = int(janela.wrapper.element_info.handle or 0)
+        if not hwnd:
+            raise ErroRobo("janela '{}' sem handle do Windows".format(janela.titulo))
+        win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+        time.sleep(1.0)
+
+    def teclar_no_controle(self, janela, classe: str, teclas: str) -> bool:
+        """Poe o foco no primeiro controle da classe e so tecla se o foco conferido estiver nele (nunca as cegas)."""
+        alvo = next((el for el in janela.wrapper.descendants() if el.element_info.class_name == classe), None)
+        if alvo is None:
+            log.info("ROBO | %s nao encontrado na janela %s: nao teclei", classe, janela.titulo)
+            return False
+        hwnd = int(alvo.element_info.handle or 0)
+        try:
+            alvo.set_focus()
+            time.sleep(0.4)
+        except Exception as e:
+            log.info("ROBO | foco em %s falhou: %s", classe, e)
+        if not hwnd or self._foco_handle() != hwnd:
+            log.info("ROBO | o foco nao ficou em %s (janela %s): nao teclei", classe, janela.titulo)
+            return False
+        self._teclar(teclas)
+        return True
 
     def aberta(self, janela, segundos: float = 0.5) -> bool:
         """Espera 'segundos' e diz se a janela ainda esta aberta (janela fechada da erro ao consultar: False)."""
@@ -718,7 +987,7 @@ class TelaPywinauto(object):
                 caixa = el
                 break
         if caixa is None:
-            raise ErroRobo("Profile Card sem o quadro de campos (SMTScrollBox)")
+            raise ErroRobo("janela {!r} sem o quadro de campos (SMTScrollBox)".format(janela.titulo))
         saida = []
         for el in caixa.children():
             info = el.element_info
@@ -858,9 +1127,10 @@ class TelaPywinauto(object):
             self.motivos_lista.append("{}: a lista ficou {!r}".format(tentativa.__name__, self._ler(combo)))
 
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
-             anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None) -> str:
+             anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None,
+             trocas: Optional[List[TrocaRobo]] = None) -> str:
     return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito).executar(
-        pn_antigo, pn_novo, conferir)
+        pn_antigo, pn_novo, conferir, trocas)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

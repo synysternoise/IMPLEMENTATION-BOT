@@ -239,21 +239,22 @@ class TesteRodarNoCiclo(unittest.TestCase):
     def test_real_prepara_chama_o_robo_com_os_componentes_esperados_e_fecha_a_montagem(self):
         chamadas = []
         catia = CatiaFalso()
-        rodar = self.rodador(lambda a, n, conferir: chamadas.append((a, n)) or "M-2 rev NC.00", catia=catia)
+        rodar = self.rodador(lambda a, n, conferir, trocas=None: chamadas.append(
+            (a, n, [(t.de, t.para) for t in trocas])) or "M-2 rev NC.00", catia=catia)
         status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2], {"P-1": "P-2"}))
         self.assertEqual((status, seguir), (OK, True), texto)
-        self.assertEqual(chamadas, [("M-1", "M-2")])
+        self.assertEqual(chamadas, [("M-1", "M-2", [("P-1", "P-2")])])   # a troca vai para o robo (pelo SmarTeam)
         self.assertTrue(texto.startswith("M-2 rev NC.00"))
         self.assertEqual(catia.abertos, [])                 # montagem fechada no CATIA depois do OK
 
     def test_troca_que_nao_e_componente_vira_erro_e_segue(self):
-        rodar = self.rodador(lambda a, n, conferir: self.fail("o robo nao pode rodar"))
+        rodar = self.rodador(lambda a, n, conferir, trocas=None: self.fail("o robo nao pode rodar"))
         status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2], {"P-9": "P-2"}))
         self.assertEqual((status, seguir), (ERRO, True))
         self.assertIn("P-9 nao e componente direto de M-1", texto)
 
     def test_janela_aberta_antes_de_comecar_para_o_lote(self):
-        rodar = self.rodador(lambda a, n, conferir: "", pendentes=lambda: ["Profile Card"])
+        rodar = self.rodador(lambda a, n, conferir, trocas=None: "", pendentes=lambda: ["Profile Card"])
         status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2]))
         self.assertEqual((status, seguir), (ERRO, False))
         self.assertIn("Profile Card", texto)
@@ -261,7 +262,7 @@ class TesteRodarNoCiclo(unittest.TestCase):
     def test_falha_do_robo_com_janela_aberta_para_o_lote(self):
         estado = {"abertas": []}
 
-        def robo(a, n, conferir):
+        def robo(a, n, conferir, trocas=None):
             estado["abertas"] = ["Error"]
             raise ErroCicloPN("o SmarTeam mostrou erro")
 
