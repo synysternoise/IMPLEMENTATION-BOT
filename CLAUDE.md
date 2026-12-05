@@ -324,6 +324,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Teste seguinte (mesmo dia): o OK pelo Windows fechou a caixa "Error" e abriu o Profile Card, mas o robo foi dar o 2o
   clique, nao achou o botao e parou. Agora `_clicar_ate_fechar`: 2o clique so com a janela aberta e o botao ainda la;
   `aberta` pelo handle (IsWindow/IsWindowVisible).
+  Teste seguinte (mesmo dia): Save As ate a troca; o robo parou 2 vezes pedindo ao usuario (Search Editor e linha do
+  resultado). Causa: Ctrl+Home na lista (TTDMGrid) tira a selecao e Modify / Show Profile Card ficam desabilitados (o
+  "falhou ()" do log = ElementNotEnabled do pywinauto); e a 1a busca (provavel All Documents) foi fechada porque o titulo
+  chega depois da janela. Agora: titulo relido pelo Windows por 3 s, botao conferido habilitado antes do clique, seta
+  para cima no lugar de Ctrl+Home, linha ja selecionada lida sem teclar.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

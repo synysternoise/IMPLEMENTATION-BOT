@@ -269,27 +269,42 @@ class Robo(object):
         alvo = self.config.get("ROBO_BUSCA_SMARTEAM", "All Documents")
 
         def certo(janela) -> bool:
-            return janela is not None and janela.titulo.endswith("- " + alvo)
+            if janela is None:
+                return False
+            # Teste real de 2026-12-05: a 1a busca aberta foi fechada como "outra". O titulo pode chegar depois da
+            # janela (o SmarTeam poe "- All Documents" ao terminar de abrir): le de novo pelo Windows por ate 3 s.
+            for _ in range(4):
+                if self._titulo_atual(janela).endswith("- " + alvo):
+                    return True
+                self.tela.pausa(1)
+            return False
 
         def modificar():
+            """(janela da busca ou None, e a certa?, clicou Modify?)"""
+            if not self._habilitado(editor, "Modify"):
+                self._passo("Search Editor: Modify desabilitado (nenhuma busca selecionada na lista)")
+                return None, False, False
             self.tela.clicar(editor, "Modify", por_mensagem=True)
-            return self.tela.esperar(classe="TfrmSearchDetails", segundos=10, obrigatoria=False)
+            janela = self.tela.esperar(classe="TfrmSearchDetails", segundos=10, obrigatoria=False)
+            e_a_certa = certo(janela)
+            self._passo("busca aberta: {!r} (procuro '{}')".format(
+                self._titulo_atual(janela) if janela is not None else None, alvo))
+            return janela, e_a_certa, True
 
-        busca = modificar()
-        if certo(busca):
+        busca, e_a_certa, clicou = modificar()
+        if e_a_certa:
             return busca
         na_lista = False
-        if busca is not None and self._fechar_busca(busca):
-            na_lista = self.tela.teclar_no_controle(editor, "TTDMGrid", "^{HOME}")
+        if (busca is None and not clicou) or (busca is not None and self._fechar_busca(busca)):
+            na_lista = self._primeira_linha(editor, "Modify")
         if na_lista:
             for _ in range(int(self.config.get("ROBO_BUSCAS_MAX", "15"))):
-                busca = modificar()
-                if certo(busca):
+                busca, e_a_certa, clicou = modificar()
+                if e_a_certa:
                     return busca
-                self._passo("busca aberta: {!r} (procuro '{}')".format(busca.titulo if busca else None, alvo))
                 if busca is None or not self._fechar_busca(busca):
                     break
-                if not self.tela.teclar_no_controle(editor, "TTDMGrid", "{DOWN}"):
+                if not self._descer(editor, "Modify"):
                     break
         limite = self._limite_usuario()
         self._passo("FALTA VOCE: no Search Editor escolha '{}' e clique Modify (feche antes outra busca que estiver "
@@ -309,24 +324,25 @@ class Robo(object):
         """Lista do resultado (TTDMGrid, nao aparece para o robo): uma linha por documento do PN (desenho, part...).
         Para cada linha, de cima para baixo: Show Profile Card, le a classe (lista no alto da ficha) e o Part Number,
         fecha a ficha (Cancel) e, se for a classe do componente (CATIA Part ou Product) com o PN certo, clica Ok.
-        Tecla na lista so com o foco conferido nela. Nao deu: pede ao usuario e segue quando ele clicar Ok."""
+        Tecla na lista so com o foco conferido nela. Nao deu: pede ao usuario e segue quando ele clicar Ok.
+        Se a busca ja deixou uma linha selecionada (Show Profile Card habilitado), le essa primeiro, sem teclar."""
+        botao = "Show Profile Card"
+        if t.classe and self._habilitado(dialogo, botao):
+            lido = self._ler_linha(dialogo, t.para)
+            if lido is not None and self._linha_certa(dialogo, t, "selecionada", lido):
+                return
         anterior = None
-        if t.classe and self.tela.teclar_no_controle(dialogo, "TTDMGrid", "^{HOME}"):
+        if t.classe and self._primeira_linha(dialogo, botao):
             for linha in range(1, int(self.config.get("ROBO_LINHAS_MAX", "10")) + 1):
                 lido = self._ler_linha(dialogo, t.para)
                 if lido is None:
                     break
-                classe, pn_confere = lido
-                self._passo("resultado, linha {}: {} ({})".format(linha, classe or "classe nao lida",
-                                                                   "PN confere" if pn_confere else "PN diferente"))
-                if classe.strip().upper() == t.classe.upper() and pn_confere:
-                    self._passo("linha {}: {} {}; clicando Ok".format(linha, t.classe, t.para))
-                    self.tela.clicar(dialogo, "Ok", por_mensagem=True)
+                if self._linha_certa(dialogo, t, linha, lido):
                     return
                 if lido == anterior and linha > 2:
                     break   # a lista acabou (desceu e leu o mesmo)
                 anterior = lido
-                if not self.tela.teclar_no_controle(dialogo, "TTDMGrid", "{DOWN}"):
+                if not self._descer(dialogo, botao):
                     break
         limite = self._limite_usuario()
         self._passo("FALTA VOCE: na janela Replace a Component clique na linha {} {} e em Ok (feche antes o Profile "
@@ -337,8 +353,56 @@ class Robo(object):
                 return
         raise ParadaManual("a linha de {} nao foi escolhida em {:.0f} s (Replace a Component aberto)".format(t.para, limite))
 
+    def _linha_certa(self, dialogo, t: TrocaRobo, linha, lido) -> bool:
+        """Mostra o que a linha tem e, se for a classe do componente com o PN certo, clica Ok."""
+        classe, pn_confere = lido
+        self._passo("resultado, linha {}: {} ({})".format(linha, classe or "classe nao lida",
+                                                           "PN confere" if pn_confere else "PN diferente"))
+        if classe.strip().upper() == t.classe.upper() and pn_confere:
+            self._passo("linha {}: {} {}; clicando Ok".format(linha, t.classe, t.para))
+            self.tela.clicar(dialogo, "Ok", por_mensagem=True)
+            return True
+        return False
+
+    def _habilitado(self, janela, botao: str) -> bool:
+        ver = getattr(self.tela, "habilitado", None)
+        return True if ver is None else bool(ver(janela, botao))
+
+    def _titulo_atual(self, janela) -> str:
+        ler = getattr(self.tela, "titulo_atual", None)
+        return ler(janela) if ler is not None else janela.titulo
+
+    def _primeira_linha(self, janela, botao: str) -> bool:
+        """Vai para a 1a linha da lista (TTDMGrid) e confere que o botao que depende da linha ficou habilitado.
+        Teste real de 2026-12-05: depois de Ctrl+Home na lista, Modify e Show Profile Card ficaram desabilitados (o
+        "falhou ()" do log e o ElementNotEnabled do pywinauto): Ctrl+Home tira a selecao. Agora seta para cima; se o
+        botao continuar desabilitado, desce e volta uma linha. Tecla so com o foco conferido na lista."""
+        n = int(self.config.get("ROBO_LINHAS_MAX", "10")) + int(self.config.get("ROBO_BUSCAS_MAX", "15"))
+        if not self.tela.teclar_no_controle(janela, "TTDMGrid", "{UP %d}" % n):
+            return False
+        if self._habilitado(janela, botao):
+            return True
+        if (self.tela.teclar_no_controle(janela, "TTDMGrid", "{DOWN}") and
+                self.tela.teclar_no_controle(janela, "TTDMGrid", "{UP}") and self._habilitado(janela, botao)):
+            return True
+        self._passo("{}: '{}' continua desabilitado depois de ir para a 1a linha pelo teclado".format(janela.titulo,
+                                                                                                    botao))
+        return False
+
+    def _descer(self, janela, botao: str) -> bool:
+        """Desce uma linha na lista e confere que o botao que depende da linha continua habilitado."""
+        if not self.tela.teclar_no_controle(janela, "TTDMGrid", "{DOWN}"):
+            return False
+        if self._habilitado(janela, botao):
+            return True
+        self._passo("{}: '{}' ficou desabilitado depois de descer na lista".format(janela.titulo, botao))
+        return False
+
     def _ler_linha(self, dialogo, pn: str):
         """(classe, PN confere) da linha selecionada pelo Show Profile Card; None se a ficha nao abrir ou nao fechar."""
+        if not self._habilitado(dialogo, "Show Profile Card"):
+            self._passo("Show Profile Card desabilitado (nenhuma linha selecionada)")
+            return None
         self.tela.clicar(dialogo, "Show Profile Card", por_mensagem=True)
         ficha = self.tela.esperar(classe="TfrmObjectAttribute", titulo="Profile Card", segundos=10, obrigatoria=False)
         if ficha is None:
@@ -1064,6 +1128,32 @@ class TelaPywinauto(object):
     def tem(self, janela, nome: str) -> bool:
         return self._por_nome(janela, nome) is not None
 
+    def habilitado(self, janela, nome: str) -> bool:
+        """O botao existe e aceita clique? Pelo handle (IsWindowEnabled), o mesmo que o pywinauto confere antes do
+        clique pelo Windows (ElementNotEnabled, sem texto: o "falhou ()" do log de 2026-12-05)."""
+        el = self._por_nome(janela, nome)
+        if el is None:
+            return False
+        try:
+            hwnd = int(el.element_info.handle or 0)
+            if hwnd:
+                import win32gui  # type: ignore
+                return bool(win32gui.IsWindowEnabled(hwnd) and win32gui.IsWindowVisible(hwnd))
+            return bool(el.is_enabled())
+        except Exception:
+            return True   # nao deu para ler: o clique confere de novo
+
+    def titulo_atual(self, janela) -> str:
+        """Titulo lido agora pelo Windows (o SmarTeam pode completar o titulo depois que a janela aparece)."""
+        try:
+            hwnd = int(janela.wrapper.element_info.handle or 0)
+            if hwnd:
+                import win32gui  # type: ignore
+                janela.titulo = win32gui.GetWindowText(hwnd) or janela.titulo
+        except Exception:
+            pass
+        return janela.titulo
+
     def clicar(self, janela, nome: str, por_mensagem: bool = False) -> None:
         el = self._por_nome(janela, nome)
         if el is None:
@@ -1078,7 +1168,7 @@ class TelaPywinauto(object):
                 time.sleep(1.0)
                 return
             except Exception as e:
-                log.info("ROBO | clique pelo Windows em %s falhou (%s); clique de mouse", nome, e)
+                log.info("ROBO | clique pelo Windows em %s falhou (%s %s); clique de mouse", nome, type(e).__name__, e)
         self._clique_de_mouse(el, "'{}' da janela '{}'".format(nome, janela.titulo))
         time.sleep(1.0)
 

@@ -11,8 +11,15 @@ class TelaTroca(object):
 
     def __init__(self, file_selection=True, replace_abre=True, usuario_abre_replace_apos=None,
                  buscas=("All Documents",), linhas=(("CATIA Drawing", "P-2"), ("CATIA Part", "P-2")),
-                 pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True, file_selection_atrasada=False):
+                 pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True, file_selection_atrasada=False,
+                 selecao="inicial", modify_desabilitado=False, titulo_atrasado=False):
         self.acoes = []
+        # Lista do resultado: "inicial" = a busca ja deixa a 1a linha selecionada; "ao_descer" = Show Profile Card so
+        # habilita depois de uma seta para baixo; "nunca" = nunca habilita (2026-12-05: desabilitado depois de Ctrl+Home)
+        self.selecao = selecao
+        self.linha_selecionada = selecao == "inicial"
+        self.modify_desabilitado = modify_desabilitado   # nenhuma busca selecionada no Search Editor ate uma seta
+        self.titulo_atrasado = titulo_atrasado   # a janela da busca aparece com o titulo incompleto
         self.file_selection_atrasada = file_selection_atrasada   # a File Selection abre por cima logo depois da Browse
         self.file_selection = file_selection
         self.replace_aberto = replace_abre
@@ -63,6 +70,8 @@ class TelaTroca(object):
         if classe == "TfrmSearchDetails":
             if self.busca_aberta is None:
                 return None
+            if self.titulo_atrasado:
+                return JanelaTela("Search by Attribute")
             return JanelaTela("Search by Attribute - " + self.busca_aberta)
         if classe == "TfrmObjectAttribute":
             return JanelaTela("Profile Card") if self.ficha_aberta else None
@@ -114,10 +123,35 @@ class TelaTroca(object):
     def teclar_no_controle(self, janela, classe, teclas):
         self.acoes.append("teclar {} em {}".format(teclas, janela.titulo))
         if janela.titulo == "Search Editor":
-            self.busca_sel = 0 if teclas == "^{HOME}" else self.busca_sel + 1
+            if teclas == "{UP}":
+                self.busca_sel = max(0, self.busca_sel - 1)
+            elif teclas.startswith("{UP"):
+                self.busca_sel = 0
+            elif teclas == "{DOWN}":
+                self.busca_sel += 1
+            self.modify_desabilitado = False
         elif janela.titulo == "Replace a Component":
-            self.linha_sel = 0 if teclas == "^{HOME}" else min(self.linha_sel + 1, len(self.linhas) - 1)
+            if teclas == "{UP}":
+                self.linha_sel = max(0, self.linha_sel - 1)
+            elif teclas.startswith("{UP"):
+                self.linha_sel = 0
+            elif teclas == "{DOWN}":
+                self.linha_sel = min(self.linha_sel + 1, len(self.linhas) - 1)
+                if self.selecao == "ao_descer":
+                    self.linha_selecionada = True
         return True
+
+    def habilitado(self, janela, nome):
+        if nome == "Modify":
+            return not self.modify_desabilitado
+        if nome == "Show Profile Card":
+            return self.linha_selecionada
+        return True
+
+    def titulo_atual(self, janela):
+        if janela.titulo == "Search by Attribute" and self.busca_aberta is not None:
+            janela.titulo = "Search by Attribute - " + self.busca_aberta
+        return janela.titulo
 
     def campos(self, janela):
         return [self.outros[1], self.outros[0], self.campo_pn]
@@ -166,9 +200,10 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
                  "clicar Ok em Replace a Component", "clicar OK em Impacts On Replace"]
         posicoes = [a.index(x) for x in ordem]
         self.assertEqual(posicoes, sorted(posicoes), a)
-        # 1a linha e o desenho: leu, fechou a ficha e desceu; a 2a (CATIA Part) foi a escolhida
-        self.assertEqual(a.count("clicar Show Profile Card em Replace a Component"), 2)
+        # a selecionada (1a, o desenho) lida sem teclar; depois do topo: desenho de novo, desce, CATIA Part escolhida
+        self.assertEqual(a.count("clicar Show Profile Card em Replace a Component"), 3)
         self.assertIn("teclar {DOWN} em Replace a Component", a)
+        self.assertFalse(any("^{HOME}" in x for x in a))   # Ctrl+Home tira a selecao (teste real de 2026-12-05)
         self.assertEqual(tela.campo_pn.valor, "P-2")   # o campo de cima e o Part Number
         self.assertTrue(any("troca conferida no CATIA: inst.1 agora P-2" in t for t in textos))
 
@@ -185,9 +220,53 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
     def test_busca_selecionada_errada_desce_na_lista_ate_all_documents(self):
         tela = TelaTroca(buscas=("All CATIA Documents", "Parts Lists", "All Documents"))
         self.rodar(tela)
-        self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 4)   # 1a, Home, Down, Down
+        self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 4)   # 1a, topo, Down, Down
         self.assertIn("clicar Close em Search by Attribute - All CATIA Documents", tela.acoes)
         self.assertIn("clicar Run em Search by Attribute - All Documents", tela.acoes)
+
+    def test_part_na_linha_ja_selecionada_e_escolhido_sem_teclar(self):
+        tela = TelaTroca(linhas=(("CATIA Part", "P-2"), ("CATIA Drawing", "P-2")))
+        self.rodar(tela)
+        a = tela.acoes
+        self.assertEqual(a.count("clicar Show Profile Card em Replace a Component"), 1)
+        self.assertIn("clicar Ok em Replace a Component", a)
+        self.assertFalse(any(x.startswith("teclar") and x.endswith("Replace a Component") for x in a))
+
+    def test_lista_sem_selecao_escolhe_a_1a_linha_pelo_teclado_e_confere_o_botao(self):
+        # Teste real de 2026-12-05: Show Profile Card desabilitado (pywinauto ElementNotEnabled, "falhou ()" no log)
+        tela = TelaTroca(selecao="ao_descer")
+        textos = self.rodar(tela)
+        a = tela.acoes
+        self.assertIn("clicar Ok em Replace a Component", a)
+        self.assertLess(a.index("teclar {DOWN} em Replace a Component"),
+                        a.index("clicar Show Profile Card em Replace a Component"))
+        self.assertFalse(any("FALTA VOCE" in t for t in textos))
+
+    def test_show_profile_card_que_nunca_habilita_nao_e_clicado_e_pede_ao_usuario(self):
+        tela = TelaTroca(selecao="nunca", usuario_ok_apos=3)
+        textos = self.rodar(tela)
+        self.assertNotIn("clicar Show Profile Card em Replace a Component", tela.acoes)
+        self.assertTrue(any("continua desabilitado" in t for t in textos))
+        self.assertTrue(any("FALTA VOCE: na janela Replace a Component" in t for t in textos))
+        self.assertEqual(self.feitos, ["iniciar", "conferir"])
+
+    def test_titulo_da_busca_que_chega_depois_da_janela_nao_fecha_a_busca_certa(self):
+        # Teste real de 2026-12-05: a 1a busca aberta foi fechada como "outra" e o robo foi para a lista
+        tela = TelaTroca(titulo_atrasado=True)
+        textos = self.rodar(tela)
+        a = tela.acoes
+        self.assertEqual(a.count("clicar Modify em Search Editor"), 1)
+        self.assertFalse(any(x.startswith("clicar Close em Search by Attribute") for x in a))
+        self.assertIn("clicar Run em Search by Attribute - All Documents", a)
+        self.assertTrue(any("busca aberta: 'Search by Attribute - All Documents'" in t for t in textos))
+
+    def test_modify_desabilitado_escolhe_a_busca_pelo_teclado_antes_de_clicar(self):
+        tela = TelaTroca(modify_desabilitado=True)
+        textos = self.rodar(tela)
+        a = tela.acoes
+        self.assertTrue(any("Modify desabilitado" in t for t in textos))
+        self.assertLess(a.index("teclar {UP 25} em Search Editor"), a.index("clicar Modify em Search Editor"))
+        self.assertIn("clicar Run em Search by Attribute - All Documents", a)
 
     def test_replace_que_nao_abre_pede_ao_usuario_e_segue(self):
         tela = TelaTroca(replace_abre=False, usuario_abre_replace_apos=5)
