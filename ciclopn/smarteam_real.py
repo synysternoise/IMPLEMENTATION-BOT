@@ -87,6 +87,25 @@ def _lotes(valores: List, tamanho: int = MAX_ITENS_IN) -> Iterable[List]:
         yield valores[i:i + tamanho]
 
 
+def _rastro(registro: Dict[str, str]) -> str:
+    """Colunas de data e usuario de um registro (TDM_*DATE*, TDM_*USER*, TDM_*_BY), so as preenchidas."""
+    campos = ["{}={}".format(k, v) for k, v in sorted(registro.items())
+              if v and k.upper().startswith("TDM_") and any(x in k.upper() for x in ("DATE", "USER", "_BY"))]
+    return " | " + ", ".join(campos) if campos else ""
+
+
+def _vinculo(v: Dict[str, str], coluna_id: str, coluna_classe: str, registros: Dict[int, Dict[str, str]]) -> str:
+    """Uma linha da DOCUMEN_TREE com o outro lado resolvido em TN_DOCUMENTATION (ou SEM REGISTRO)."""
+    outro = _inteiro(v.get(coluna_id))
+    r = registros.get(outro)
+    lado = ("{} rev {} STATE {}".format(r.get("CN_PART_NUMBER"), r.get("REVISION"), r.get("STATE")) if r
+            else "SEM REGISTRO em {}".format(TABELA_DOCUMENTOS))
+    resto = ", ".join("{}={}".format(k, x) for k, x in sorted(v.items())
+                      if x and k.upper() not in (coluna_id, coluna_classe))
+    return "ID {} classe {}: {}{}".format(v.get(coluna_id), v.get(coluna_classe), lado,
+                                          " | " + resto if resto else "")
+
+
 class ConsultaSQL(object):
     """SELECT direto no banco do SmarTeam, so leitura. Erro vira ErroSmarTeam (o ciclo para)."""
 
@@ -132,6 +151,7 @@ class SmarTeamReal(SmarTeam):
         self._consulta = consulta
         self._cache: Dict[str, List[regras.LinhaDocumento]] = {}
         self._classes: Dict[int, int] = {}          # OBJECT_ID -> CLASS_ID (RetrieveObject pede os dois)
+        self._ignorados: Dict[int, List[str]] = {}  # montagem -> vinculos que nao viraram componente
         self._novos: Dict[int, dict] = {}           # documentos criados por este ciclo (ID provisorio -> dados)
         self._provisorio = 0
         self._temporaria: Optional[Path] = None
@@ -232,17 +252,84 @@ class SmarTeamReal(SmarTeam):
         return montagens
 
     def componentes(self, montagem: Documento) -> List[Documento]:
-        """Filhos 3D diretos da montagem (DOCUMEN_TREE pelo PAR_OBJECT_ID da revisao)."""
-        filhos = [_inteiro(r.get("SON_OBJECT_ID")) for r in self.sql.select(
+        """Filhos 3D diretos da montagem (DOCUMEN_TREE pelo PAR_OBJECT_ID da revisao). Vinculo que nao vira
+        componente (classe que nao e Part/Product, ou componente sem registro em TN_DOCUMENTATION) nao some em
+        silencio: fica em vinculos_ignorados(montagem) e no log (ensaio real de 2026-12-05)."""
+        vinculos = self.sql.select(
             "SELECT SON_OBJECT_ID, CLASS_ID2 FROM {} WHERE PAR_OBJECT_ID = {}".format(TABELA_ARVORE, int(montagem.id)),
-            ("SON_OBJECT_ID", "CLASS_ID2")) if _inteiro(r.get("CLASS_ID2")) in regras.CLASSES_3D]
-        filhos = sorted({f for f in filhos if f is not None})
-        documentos = []
-        for lote in _lotes(filhos):
+            ("SON_OBJECT_ID", "CLASS_ID2"))
+        ignorados, filhos = [], set()
+        for r in vinculos:
+            filho, classe = _inteiro(r.get("SON_OBJECT_ID")), _inteiro(r.get("CLASS_ID2"))
+            if filho is not None and classe in regras.CLASSES_3D:
+                filhos.add(filho)
+            else:
+                ignorados.append("componente ID {} classe {} (nao e CATIA Part/Product)".format(
+                    r.get("SON_OBJECT_ID"), r.get("CLASS_ID2")))
+        documentos, achados = [], set()
+        for lote in _lotes(sorted(filhos)):
             for r in self.sql.select("SELECT {} FROM {} WHERE OBJECT_ID IN ({})".format(
                     ", ".join(COLUNAS_DOCUMENTO), TABELA_DOCUMENTOS, ", ".join(str(i) for i in lote)), COLUNAS_DOCUMENTO):
-                documentos.append(self._documento(regras.LinhaDocumento.de_registro(r)))
+                linha = regras.LinhaDocumento.de_registro(r)
+                achados.add(linha.id)
+                documentos.append(self._documento(linha))
+        ignorados.extend("componente ID {} sem registro em {}".format(f, TABELA_DOCUMENTOS)
+                         for f in sorted(filhos - achados))
+        self._ignorados[montagem.id] = ignorados
+        for texto in ignorados:
+            log.warning("SMARTEAM REAL | montagem %s (ID %s): vinculo nao lido como componente: %s",
+                        montagem.pn, montagem.id, texto)
         return documentos
+
+    def vinculos_ignorados(self, montagem: Documento) -> List[str]:
+        """Vinculos da ultima leitura de componentes(montagem) que nao viraram componente."""
+        return list(self._ignorados.get(montagem.id, []))
+
+    def arvore_no_banco(self, pn: str, pns_pedidos: Iterable[str] = ()) -> List[str]:
+        """So leitura, para conferir a arvore direto no banco: cada documento do PN (todas as classes e revisoes)
+        e cada vinculo da DOCUMEN_TREE em que ele e montagem, sem filtro de classe, com o componente resolvido em
+        TN_DOCUMENTATION (ou SEM REGISTRO). Onde ele e componente: as montagens entre os PNs pedidos e a contagem
+        das outras. Mostra as colunas de data e usuario (TDM_*DATE*, TDM_*USER*, TDM_*_BY) e as do vinculo."""
+        pedidos = {p.strip().upper() for p in pns_pedidos}
+        try:
+            docs = self.sql.select_tudo("SELECT * FROM {} WHERE CN_PART_NUMBER = {}".format(
+                TABELA_DOCUMENTOS, _texto_sql(pn.strip())))
+        except ErroSmarTeam as e:
+            return ["PN {}: nao li ({})".format(pn, e)]
+        saida = ["PN {}: {} documento(s) em {} (todas as classes e revisoes)".format(pn, len(docs), TABELA_DOCUMENTOS)]
+        for d in sorted(docs, key=lambda x: (_inteiro(x.get("CLASS_ID")) or 0, _inteiro(x.get("OBJECT_ID")) or 0)):
+            oid = _inteiro(d.get("OBJECT_ID"))
+            saida.append("  ID {} classe {} rev {} STATE {} TDM_ID {} arquivo {}{}".format(
+                oid, d.get("CLASS_ID"), d.get("REVISION"), d.get("STATE"), d.get("TDM_ID"), d.get("FILE_NAME"),
+                _rastro(d)))
+            if oid is None:
+                continue
+            try:
+                filhos = self.sql.select_tudo("SELECT * FROM {} WHERE PAR_OBJECT_ID = {}".format(TABELA_ARVORE, oid))
+                pais = self.sql.select_tudo("SELECT * FROM {} WHERE SON_OBJECT_ID = {}".format(TABELA_ARVORE, oid))
+                outros = self._registros([_inteiro(v.get("SON_OBJECT_ID")) for v in filhos] +
+                                         [_inteiro(v.get("PAR_OBJECT_ID")) for v in pais])
+            except ErroSmarTeam as e:
+                saida.append("    DOCUMEN_TREE: nao li ({})".format(e))
+                continue
+            saida.append("    componentes na DOCUMEN_TREE: {}".format(len(filhos)))
+            for v in filhos:
+                saida.append("      " + _vinculo(v, "SON_OBJECT_ID", "CLASS_ID2", outros))
+            dos_pedidos = [v for v in pais if (outros.get(_inteiro(v.get("PAR_OBJECT_ID"))) or {}).get(
+                "CN_PART_NUMBER", "").strip().upper() in pedidos]
+            saida.append("    usado em {} montagem(ns) na DOCUMEN_TREE{}".format(
+                len(pais), "; entre os PNs pedidos:" if dos_pedidos else ""))
+            for v in dos_pedidos:
+                saida.append("      " + _vinculo(v, "PAR_OBJECT_ID", "CLASS_ID1", outros))
+        return saida
+
+    def _registros(self, ids: List[Optional[int]]) -> Dict[int, Dict[str, str]]:
+        registros: Dict[int, Dict[str, str]] = {}
+        for lote in _lotes(sorted({i for i in ids if i is not None})):
+            for r in self.sql.select("SELECT {} FROM {} WHERE OBJECT_ID IN ({})".format(
+                    ", ".join(COLUNAS_DOCUMENTO), TABELA_DOCUMENTOS, ", ".join(str(i) for i in lote)), COLUNAS_DOCUMENTO):
+                registros[_inteiro(r.get("OBJECT_ID"))] = r
+        return registros
 
     def mais_recente(self, pn: str, tipo: str) -> Documento:
         achado = regras.mais_recente(self.linhas_do_pn(pn), tipo)

@@ -15,6 +15,8 @@
                                                     le um arquivo no CATIA real, sem alterar nada
     python -m ciclopn ordem-crf <crf>               ordem de implementacao: pecas primeiro, montagens depois
     python -m ciclopn consultar-pn PN [PN ...]      o que o ciclo ve do PN no SmarTeam real (so leitura)
+    python -m ciclopn arvore-pn PN [PN ...]         documentos e vinculos (DOCUMEN_TREE) do PN direto no banco
+                                                    (so leitura; grava <raiz>\\arvore_pn.txt)
     python -m ciclopn sonda-smarteam [arquivo ...]  le o SmarTeam real (classes, objeto, revisoes), sem alterar
     python -m ciclopn estudo-save-as --crf <arquivo> | PN_ANTIGO PN_NOVO
                                                     compara um Save As feito a mao (Profile Card, ligacoes,
@@ -89,6 +91,9 @@ def main(argv=None) -> int:
     p.add_argument("arquivo")
 
     p = sub.add_parser("consultar-pn", help="mostra o que o ciclo ve de um PN no SmarTeam real (so leitura)")
+    p.add_argument("pns", nargs="+")
+
+    p = sub.add_parser("arvore-pn", help="documentos e vinculos (DOCUMEN_TREE) do PN direto no banco (so leitura)")
     p.add_argument("pns", nargs="+")
 
     p = sub.add_parser("sonda-smarteam", help="le o SmarTeam real, sem alterar nada (Fase 0, passo 2)")
@@ -233,6 +238,22 @@ def _executar(args, config: Config) -> int:
     if args.comando == "ordem-crf":
         from .ordem_crf import executar as ordem_crf
         return ordem_crf(config, args.arquivo)
+
+    if args.comando == "arvore-pn":
+        from .smarteam_real import SmarTeamReal
+        st = SmarTeamReal(config)
+        linhas = []
+        for pn in args.pns:
+            linhas.extend(st.arvore_no_banco(pn, args.pns))
+        for texto in linhas:
+            print(texto)
+        arquivo = config.raiz / "arvore_pn.txt"
+        try:
+            arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+            print("gravado em {}".format(arquivo))
+        except OSError as e:
+            print("nao gravei {}: {}".format(arquivo, e))
+        return 0
 
     if args.comando == "consultar-pn":
         from .smarteam_real import SmarTeamReal

@@ -191,9 +191,12 @@ class Ciclo:
         componentes = self.st.componentes(doc3d)
         faltam = sorted(set(explicitas) - {c.pn.strip().upper() for c in componentes})
         if faltam:
-            raise ErroCicloPN("troca pedida ({}): {} nao e componente direto de {} (componentes: {})".format(
+            ignorados = self.st.vinculos_ignorados(doc3d)
+            raise ErroCicloPN("troca pedida ({}): {} nao e componente direto de {} (componentes no banco: {}){}".format(
                 "; ".join(sorted({explicitas[f][1] for f in faltam})), ", ".join(faltam), doc3d.pn,
-                ", ".join(sorted({c.pn for c in componentes})) or "nenhum"))
+                ", ".join(sorted({c.pn for c in componentes})) or "nenhum",
+                ("; vinculos que o ciclo nao reconheceu: " + "; ".join(ignorados) if ignorados else "") +
+                "; arvore no banco: python -m ciclopn arvore-pn {} {}".format(doc3d.pn, " ".join(faltam))))
         for comp in componentes:
             chave = comp.pn.strip().upper()
             if chave in vistos or chave == pedido.pn_antigo.strip().upper():

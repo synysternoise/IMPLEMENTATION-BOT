@@ -276,6 +276,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   classe no Show Profile Card; o CatiaCOM confere a troca (PN e posicao). Passo que falhar: pede ao usuario e segue.
   **ECCN nos parametros** (usuario, 2026-12-05: "precisam ser trocados"; nome do parametro nao visto): o ciclo grava
   EAR99 (PARAMETRO_ECCN_VALOR) em todo parametro/propriedade do 3D com ECCN no nome (sem os dos filhos) e loga cada um.
+  **Ensaio real de 2026-12-05 (tarde):** a montagem dos testes parou com "componente da troca nao e componente direto":
+  o banco (DOCUMEN_TREE da revisao liberada, leitura igual desde 01/12) so mostrou o outro componente, mas o arquivo
+  liberado aberto no CATIA tem os dois. Nos testes da manha a mesma conferencia passou, e o PN novo criado de manha
+  (robo e ciclo manual) nao aparece mais no banco. Gravacao do codigo por API: so documento novo (InsertEx, recusado
+  em 01/12, nada criado); nenhuma chamada apaga ou altera vinculo de documento existente. Agora componentes() nao
+  descarta vinculo em silencio (vinculos_ignorados) e `python -m ciclopn arvore-pn <PNs>` (so leitura, grava
+  arvore_pn.txt) mostra cada documento do PN e cada vinculo da DOCUMEN_TREE com data/usuario. Aguardando o resultado.
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,
   PN NOVO, TROCAR DE (PN ANTES), TROCAR PARA (PN DEPOIS), STATUS, ERRO / OBSERVACAO, DATA). `lote <planilha> [--ensaio]
   [--real]` roda as montagens na ordem; erro pula para a proxima, pinta a linha e escreve o motivo; STATUS OK nao roda de

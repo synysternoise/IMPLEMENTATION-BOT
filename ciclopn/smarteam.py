@@ -30,6 +30,10 @@ class SmarTeam(ABC):
     def componentes(self, montagem: Documento) -> List[Documento]:
         """Documentos 3D usados diretamente pela montagem (um nivel)."""
 
+    def vinculos_ignorados(self, montagem: Documento) -> List[str]:
+        """Vinculos da montagem que a ultima leitura de componentes nao reconheceu (o real informa; os outros nao)."""
+        return []
+
     @abstractmethod
     def mais_recente(self, pn: str, tipo: str) -> Documento:
         """Documento mais recente do PN em qualquer estado (ex.: PN novo ainda em trabalho)."""

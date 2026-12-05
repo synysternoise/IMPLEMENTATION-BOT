@@ -205,5 +205,77 @@ class TesteSmarTeamReal(unittest.TestCase):
             sql.select("SELECT ERRO", ["A"])
 
 
+
+class BancoArvore(BancoFalso):
+    """Montagem M-1 rev A (ID 31) com tres vinculos: P-1 (ok), um componente de classe 20 e um componente cujo
+    registro nao existe mais em TN_DOCUMENTATION (ID 99). Tambem responde SELECT * (select_tudo)."""
+
+    VINCULOS = [{"PAR_OBJECT_ID": "31", "CLASS_ID1": "688", "SON_OBJECT_ID": "11", "CLASS_ID2": "687",
+                 "CN_QUANTITY": "1", "TDM_CREATION_DATE": "01/01/2026"},
+                {"PAR_OBJECT_ID": "31", "CLASS_ID1": "688", "SON_OBJECT_ID": "70", "CLASS_ID2": "20",
+                 "CN_QUANTITY": "", "TDM_CREATION_DATE": ""},
+                {"PAR_OBJECT_ID": "31", "CLASS_ID1": "688", "SON_OBJECT_ID": "99", "CLASS_ID2": "687",
+                 "CN_QUANTITY": "1", "TDM_CREATION_DATE": ""}]
+
+    def select(self, sql, colunas):
+        m = re.search(r"FROM DOCUMEN_TREE WHERE PAR_OBJECT_ID = (\d+)", sql)
+        if m:
+            self.sql.append(sql)
+            return [{k: v[k] for k in colunas} for v in self.VINCULOS if v["PAR_OBJECT_ID"] == m.group(1)]
+        return BancoFalso.select(self, sql, colunas)
+
+    def select_tudo(self, sql):
+        self.sql.append(sql)
+        m = re.search(r"FROM TN_DOCUMENTATION WHERE CN_PART_NUMBER = '(.*)'", sql)
+        if m:
+            return [dict(d, TDM_UPDATE_USER="fulano", TDM_UPDATE_DATE="05/12/2026", CN_OUTRO="x")
+                    for d in DOCUMENTOS if d["CN_PART_NUMBER"] == m.group(1)]
+        m = re.search(r"FROM DOCUMEN_TREE WHERE (PAR|SON)_OBJECT_ID = (\d+)", sql)
+        if m:
+            chave = m.group(1) + "_OBJECT_ID"
+            return [dict(v) for v in self.VINCULOS if v[chave] == m.group(2)]
+        raise AssertionError("SELECT * inesperado: " + sql)
+
+
+class TesteArvoreNoBanco(unittest.TestCase):
+    def test_vinculo_que_nao_vira_componente_nao_some_em_silencio(self):
+        st = SmarTeamReal(Config({}), consulta=BancoArvore())
+        montagem = st.pesquisar("M-1", TIPO_3D)
+        with self.assertLogs("ciclopn.smarteam_real", level="WARNING") as logs:
+            comps = st.componentes(montagem)
+        self.assertEqual([c.pn for c in comps], ["P-1"])
+        self.assertEqual(st.vinculos_ignorados(montagem), [
+            "componente ID 70 classe 20 (nao e CATIA Part/Product)",
+            "componente ID 99 sem registro em TN_DOCUMENTATION"])
+        self.assertEqual(len(logs.output), 2)
+
+    def test_troca_de_componente_que_nao_aparece_mostra_os_vinculos_ignorados(self):
+        st = SmarTeamReal(Config({}), consulta=BancoArvore())
+        r = Ciclo(Config({}), st, None, so_3d=True, trocas_manuais={"P-9": "P-1"}).executar(
+            PedidoMudanca("M-1", "M-9", REIDENTIFICACAO), ensaio=True)
+        self.assertFalse(r.sucesso)
+        self.assertIn("P-9 nao e componente direto de M-1 (componentes no banco: P-1)", r.erro)
+        self.assertIn("componente ID 99 sem registro em TN_DOCUMENTATION", r.erro)
+        self.assertIn("python -m ciclopn arvore-pn M-1 P-9", r.erro)
+
+    def test_arvore_no_banco_mostra_todos_os_vinculos_com_o_outro_lado(self):
+        banco = BancoArvore()
+        st = SmarTeamReal(Config({}), consulta=banco)
+        texto = "\n".join(st.arvore_no_banco("M-1", ["M-1", "P-1"]))
+        self.assertIn("PN M-1: 2 documento(s) em TN_DOCUMENTATION", texto)
+        self.assertIn("ID 31 classe 688 rev A STATE 3", texto)
+        self.assertIn("TDM_UPDATE_DATE=05/12/2026, TDM_UPDATE_USER=fulano", texto)
+        self.assertNotIn("CN_OUTRO", texto)
+        self.assertIn("componentes na DOCUMEN_TREE: 3", texto)
+        self.assertIn("ID 11 classe 687: P-1 rev B STATE 3 | CLASS_ID1=688, CN_QUANTITY=1, PAR_OBJECT_ID=31, "
+                      "TDM_CREATION_DATE=01/01/2026", texto)
+        self.assertIn("ID 99 classe 687: SEM REGISTRO em TN_DOCUMENTATION", texto)
+        self.assertIn("ID 70 classe 20: SEM REGISTRO", texto)
+        peca = "\n".join(st.arvore_no_banco("P-1", ["M-1", "P-1"]))
+        self.assertIn("usado em 1 montagem(ns) na DOCUMEN_TREE; entre os PNs pedidos:", peca)
+        self.assertIn("ID 31 classe 688: M-1 rev A STATE 3", peca)
+        self.assertTrue(all(s.upper().startswith("SELECT") for s in banco.sql))   # so leitura
+
+
 if __name__ == "__main__":
     unittest.main()
