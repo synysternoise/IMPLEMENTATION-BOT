@@ -12,7 +12,8 @@ class TelaTroca(object):
     def __init__(self, file_selection=True, replace_abre=True, usuario_abre_replace_apos=None,
                  buscas=("All Documents",), linhas=(("CATIA Drawing", "P-2"), ("CATIA Part", "P-2")),
                  pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True, file_selection_atrasada=False,
-                 selecao="inicial", modify_desabilitado=False, titulo_atrasado=False):
+                 selecao="inicial", modify_desabilitado=False, titulo_atrasado=False, classe_dialogo="CATIA Part",
+                 ok_habilitado=True, ok_ao_teclar=True, leituras_ate_titulo=1, titulo_completo=None):
         self.acoes = []
         # Lista do resultado: "inicial" = a busca ja deixa a 1a linha selecionada; "ao_descer" = Show Profile Card so
         # habilita depois de uma seta para baixo; "nunca" = nunca habilita (2026-12-05: desabilitado depois de Ctrl+Home)
@@ -20,6 +21,12 @@ class TelaTroca(object):
         self.linha_selecionada = selecao == "inicial"
         self.modify_desabilitado = modify_desabilitado   # nenhuma busca selecionada no Search Editor ate uma seta
         self.titulo_atrasado = titulo_atrasado   # a janela da busca aparece com o titulo incompleto
+        self.leituras_ate_titulo = leituras_ate_titulo   # quantas leituras do titulo ate o SmarTeam completar
+        self.titulo_completo = titulo_completo   # titulo completo diferente do padrao (espacos, maiusculas)
+        self.leituras_titulo = 0
+        self.classe_dialogo = classe_dialogo   # "Class name" do Replace a Component (foto de 2026-12-05: CATIA Part)
+        self.ok_habilitado = ok_habilitado     # Ok do Replace a Component (linha selecionada)
+        self.ok_ao_teclar = ok_ao_teclar       # seta na lista seleciona a linha e habilita o Ok
         self.file_selection_atrasada = file_selection_atrasada   # a File Selection abre por cima logo depois da Browse
         self.file_selection = file_selection
         self.replace_aberto = replace_abre
@@ -139,6 +146,8 @@ class TelaTroca(object):
                 self.linha_sel = min(self.linha_sel + 1, len(self.linhas) - 1)
                 if self.selecao == "ao_descer":
                     self.linha_selecionada = True
+            if self.ok_ao_teclar:
+                self.ok_habilitado = True
         return True
 
     def habilitado(self, janela, nome):
@@ -146,11 +155,20 @@ class TelaTroca(object):
             return not self.modify_desabilitado
         if nome == "Show Profile Card":
             return self.linha_selecionada
+        if nome == "Ok" and janela.titulo == "Replace a Component":
+            return self.ok_habilitado
         return True
+
+    def combos(self, janela):
+        if janela.titulo == "Replace a Component":
+            return [ControleTela("ComboBox", "TComboBox", self.classe_dialogo)]
+        return []
 
     def titulo_atual(self, janela):
         if janela.titulo == "Search by Attribute" and self.busca_aberta is not None:
-            janela.titulo = "Search by Attribute - " + self.busca_aberta
+            self.leituras_titulo += 1
+            if self.leituras_titulo >= self.leituras_ate_titulo:
+                janela.titulo = self.titulo_completo or "Search by Attribute - " + self.busca_aberta
         return janela.titulo
 
     def campos(self, janela):
@@ -180,9 +198,9 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.config = Config({"ROBO_ESPERA_SEGUNDOS": "5", "ROBO_ESPERA_USUARIO": "6", "ROBO_ESPERA_REPLACE": "3"})
         self.feitos = []
 
-    def troca(self, classe="CATIA Part"):
+    def troca(self, classe="CATIA Part", documentos=1):
         return TrocaRobo("P-1", "P-2", classe, lambda: self.feitos.append("iniciar"),
-                         lambda: self.feitos.append("conferir") or "inst.1 agora P-2")
+                         lambda: self.feitos.append("conferir") or "inst.1 agora P-2", documentos=documentos)
 
     def rodar(self, tela, troca=None):
         textos = []
@@ -200,10 +218,12 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
                  "clicar Ok em Replace a Component", "clicar OK em Impacts On Replace"]
         posicoes = [a.index(x) for x in ordem]
         self.assertEqual(posicoes, sorted(posicoes), a)
-        # a selecionada (1a, o desenho) lida sem teclar; depois do topo: desenho de novo, desce, CATIA Part escolhida
-        self.assertEqual(a.count("clicar Show Profile Card em Replace a Component"), 3)
-        self.assertIn("teclar {DOWN} em Replace a Component", a)
+        # Class name CATIA Part, 1 documento no banco, linha ja selecionada: Ok direto, sem Show Profile Card (que abre
+        # a ficha numa janela do SmarTeam) e sem teclar na lista
+        self.assertNotIn("clicar Show Profile Card em Replace a Component", a)
+        self.assertFalse(any(x.startswith("teclar") and x.endswith("Replace a Component") for x in a))
         self.assertFalse(any("^{HOME}" in x for x in a))   # Ctrl+Home tira a selecao (teste real de 2026-12-05)
+        self.assertFalse(any("FALTA VOCE" in t for t in textos))
         self.assertEqual(tela.campo_pn.valor, "P-2")   # o campo de cima e o Part Number
         self.assertTrue(any("troca conferida no CATIA: inst.1 agora P-2" in t for t in textos))
 
@@ -224,31 +244,40 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.assertIn("clicar Close em Search by Attribute - All CATIA Documents", tela.acoes)
         self.assertIn("clicar Run em Search by Attribute - All Documents", tela.acoes)
 
-    def test_part_na_linha_ja_selecionada_e_escolhido_sem_teclar(self):
-        tela = TelaTroca(linhas=(("CATIA Part", "P-2"), ("CATIA Drawing", "P-2")))
-        self.rodar(tela)
-        a = tela.acoes
-        self.assertEqual(a.count("clicar Show Profile Card em Replace a Component"), 1)
-        self.assertIn("clicar Ok em Replace a Component", a)
-        self.assertFalse(any(x.startswith("teclar") and x.endswith("Replace a Component") for x in a))
-
-    def test_lista_sem_selecao_escolhe_a_1a_linha_pelo_teclado_e_confere_o_botao(self):
-        # Teste real de 2026-12-05: Show Profile Card desabilitado (pywinauto ElementNotEnabled, "falhou ()" no log)
-        tela = TelaTroca(selecao="ao_descer")
+    def test_ok_desabilitado_seleciona_a_1a_linha_pelo_teclado_e_confere(self):
+        tela = TelaTroca(ok_habilitado=False)
         textos = self.rodar(tela)
         a = tela.acoes
-        self.assertIn("clicar Ok em Replace a Component", a)
-        self.assertLess(a.index("teclar {DOWN} em Replace a Component"),
-                        a.index("clicar Show Profile Card em Replace a Component"))
+        self.assertLess(a.index("teclar {UP 25} em Replace a Component"), a.index("clicar Ok em Replace a Component"))
         self.assertFalse(any("FALTA VOCE" in t for t in textos))
 
-    def test_show_profile_card_que_nunca_habilita_nao_e_clicado_e_pede_ao_usuario(self):
-        tela = TelaTroca(selecao="nunca", usuario_ok_apos=3)
+    def test_ok_que_nunca_habilita_nao_e_clicado_e_pede_ao_usuario(self):
+        tela = TelaTroca(ok_habilitado=False, ok_ao_teclar=False, usuario_ok_apos=3)
         textos = self.rodar(tela)
-        self.assertNotIn("clicar Show Profile Card em Replace a Component", tela.acoes)
-        self.assertTrue(any("continua desabilitado" in t for t in textos))
+        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
+        self.assertTrue(any("Ok desabilitado" in t for t in textos))
         self.assertTrue(any("FALTA VOCE: na janela Replace a Component" in t for t in textos))
         self.assertEqual(self.feitos, ["iniciar", "conferir"])
+
+    def test_class_name_de_outra_classe_nao_escolhe_sozinho(self):
+        tela = TelaTroca(classe_dialogo="CATIA Drawing", usuario_ok_apos=3)
+        textos = self.rodar(tela)
+        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
+        self.assertTrue(any("o Class name da janela nao e CATIA Part (listas lidas: 'CATIA Drawing')" in t
+                            for t in textos))
+        self.assertEqual(self.feitos, ["iniciar", "conferir"])
+
+    def test_mais_de_um_documento_da_classe_no_banco_nao_escolhe_sozinho(self):
+        tela = TelaTroca(usuario_ok_apos=3)
+        textos = self.rodar(tela, self.troca(documentos=2))
+        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
+        self.assertTrue(any("o banco tem 2 documentos CATIA Part com o PN P-2" in t for t in textos))
+
+    def test_sem_contagem_do_banco_nao_escolhe_sozinho(self):
+        tela = TelaTroca(usuario_ok_apos=3)
+        textos = self.rodar(tela, self.troca(documentos=None))
+        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
+        self.assertTrue(any("o banco nao informou" in t for t in textos))
 
     def test_titulo_da_busca_que_chega_depois_da_janela_nao_fecha_a_busca_certa(self):
         # Teste real de 2026-12-05: a 1a busca aberta foi fechada como "outra" e o robo foi para a lista
@@ -259,6 +288,19 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.assertFalse(any(x.startswith("clicar Close em Search by Attribute") for x in a))
         self.assertIn("clicar Run em Search by Attribute - All Documents", a)
         self.assertTrue(any("busca aberta: 'Search by Attribute - All Documents'" in t for t in textos))
+
+    def test_titulo_que_demora_varios_segundos_espera_o_titulo_completo(self):
+        # 2o teste real de 2026-12-05: a busca certa foi fechada 2 vezes mesmo relendo o titulo por 3 s
+        tela = TelaTroca(titulo_atrasado=True, leituras_ate_titulo=8)
+        self.rodar(tela)
+        self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 1)
+        self.assertIn("clicar Run em Search by Attribute - All Documents", tela.acoes)
+
+    def test_titulo_com_espacos_e_maiusculas_diferentes_e_a_busca_certa(self):
+        tela = TelaTroca(titulo_atrasado=True, titulo_completo="Search by Attribute -  ALL DOCUMENTS ")
+        self.rodar(tela)
+        self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 1)
+        self.assertFalse(any(x.startswith("clicar Close em Search by Attribute") for x in tela.acoes))
 
     def test_modify_desabilitado_escolhe_a_busca_pelo_teclado_antes_de_clicar(self):
         tela = TelaTroca(modify_desabilitado=True)
@@ -279,23 +321,10 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         with self.assertRaises(ParadaManual):
             self.rodar(TelaTroca(replace_abre=False))
 
-    def test_ficha_que_nao_abre_deixa_o_usuario_escolher_a_linha(self):
-        tela = TelaTroca(ficha_abre=False, usuario_ok_apos=3)
-        textos = self.rodar(tela)
-        self.assertTrue(any("FALTA VOCE: na janela Replace a Component clique na linha CATIA Part P-2" in t
-                            for t in textos))
-        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
-        self.assertEqual(self.feitos, ["iniciar", "conferir"])
-
     def test_classe_desconhecida_nao_escolhe_sozinho(self):
         tela = TelaTroca(usuario_ok_apos=2)
         self.rodar(tela, self.troca(classe=""))
         self.assertNotIn("clicar Show Profile Card em Replace a Component", tela.acoes)
-        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
-
-    def test_sem_linha_do_part_nao_clica_ok(self):
-        tela = TelaTroca(linhas=(("CATIA Drawing", "P-2"),), usuario_ok_apos=4)
-        self.rodar(tela)
         self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
 
     def test_pn_que_nao_entra_no_campo_nao_roda_a_busca(self):
@@ -311,6 +340,32 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         with self.assertRaises(ErroRobo) as ctx:
             self.rodar(TelaTroca(), TrocaRobo("P-1", "P-2", "CATIA Part", falha, lambda: ""))
         self.assertIn("selecao vazia", str(ctx.exception))
+
+
+class TesteDocumentosDaClasse(unittest.TestCase):
+    """O ciclo conta no banco os documentos da classe do componente (TDM_ID distintos): o robo so escolhe com 1."""
+
+    def contar(self, st, classe="CATIA Part"):
+        from types import SimpleNamespace
+        from ciclopn.ciclo import Ciclo
+        return Ciclo._documentos_da_classe(SimpleNamespace(st=st), "P-2", classe)
+
+    def test_conta_tdm_id_distintos_da_classe(self):
+        from types import SimpleNamespace as L
+        linhas = [L(classe=687, tdm_id="SJ_CATPRT-1"), L(classe=687, tdm_id="SJ_CATPRT-1"),   # 2 iteracoes, 1 doc
+                  L(classe=684, tdm_id="SJ_CATDRW-1"), L(classe=258, tdm_id="DOC-1")]
+        st = L(linhas_do_pn=lambda pn: linhas)
+        self.assertEqual(self.contar(st), 1)
+        self.assertEqual(self.contar(st, "CATIA Product"), 0)
+        self.assertIsNone(self.contar(st, ""))
+
+    def test_simulado_ou_leitura_que_falha_nao_informa(self):
+        from types import SimpleNamespace as L
+
+        def falha(pn):
+            raise RuntimeError("banco fora")
+        self.assertIsNone(self.contar(L()))
+        self.assertIsNone(self.contar(L(linhas_do_pn=falha)))
 
 
 class TesteClasseDoArquivo(unittest.TestCase):

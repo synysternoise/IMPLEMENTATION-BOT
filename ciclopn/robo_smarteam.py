@@ -25,7 +25,7 @@ Telas (espiao de 2026-12-01):
      o ciclo seleciona a instancia no CATIA e abre o Replace Component -> janela "File Selection" (disco) fechada
      -> janela "Browse" -> botao SmarTeam -> "Replace a Component" (TfrmOpenDialog) -> Find Object -> "Search Editor"
      -> busca "All Documents" -> Modify -> "Search by Attribute - All Documents": Part Number (campo de cima) -> Run
-     -> na lista do resultado, a linha do CATIA Part (conferida no Show Profile Card) -> Ok -> "Impacts On Replace" OK.
+     -> na lista do resultado, a linha do CATIA Part (Class name da janela + 1 documento no banco) -> Ok -> "Impacts On Replace" OK.
      Trocado por arquivo (COM ReplaceComponent), o Save As do SmarTeam nao reconhecia o componente e tentava cria-lo
      de novo ("This part number already exists", testes 10 e 11); trocado pelo SmarTeam, o Save As passou sem a caixa.
      Passo que o robo nao conseguir: pede ao usuario na tela e segue sozinho quando ele fizer.
@@ -49,6 +49,7 @@ JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "S
 
 
 CLASSES_POR_EXTENSAO = {".CATPART": "CATIA Part", ".CATPRODUCT": "CATIA Product"}
+CODIGOS_DAS_CLASSES = {"CATIA Part": 687, "CATIA Product": 688}   # CLASS_ID no banco
 
 
 class ErroRobo(ErroCicloPN):
@@ -60,8 +61,11 @@ class TrocaRobo(object):
     Replace Component; conferir(): o ciclo confere no CATIA (PN antigo saiu, novo entrou, posicao) e devolve o resumo
     (erro vira excecao)."""
 
-    def __init__(self, de: str, para: str, classe: str, iniciar: Callable[[], None], conferir: Callable[[], str]):
+    def __init__(self, de: str, para: str, classe: str, iniciar: Callable[[], None], conferir: Callable[[], str],
+                 documentos: Optional[int] = None):
         self.de, self.para, self.classe, self.iniciar, self.conferir = de, para, classe, iniciar, conferir
+        # Quantos documentos da classe tem o PN novo no banco (TDM_ID distintos): com 1 so, a linha e essa
+        self.documentos = documentos
 
 
 def classe_do_arquivo(arquivo: str) -> str:
@@ -268,14 +272,24 @@ class Robo(object):
         na lista). Nao achou: pede ao usuario."""
         alvo = self.config.get("ROBO_BUSCA_SMARTEAM", "All Documents")
 
+        def nome_da_busca(janela) -> str:
+            """O que vem depois de " - " no titulo ("Search by Attribute - All Documents" -> "ALL DOCUMENTS"), sem
+            diferenca de espaco ou maiuscula; "" enquanto o SmarTeam nao completou o titulo."""
+            texto = " ".join((self._titulo_atual(janela) or "").split())
+            if " - " not in texto:
+                return ""
+            return texto.split(" - ", 1)[1].strip(" *.:").upper()
+
         def certo(janela) -> bool:
             if janela is None:
                 return False
-            # Teste real de 2026-12-05: a 1a busca aberta foi fechada como "outra". O titulo pode chegar depois da
-            # janela (o SmarTeam poe "- All Documents" ao terminar de abrir): le de novo pelo Windows por ate 3 s.
-            for _ in range(4):
-                if self._titulo_atual(janela).endswith("- " + alvo):
-                    return True
+            # Testes reais de 2026-12-05: a busca certa foi fechada como "outra" (2 vezes, mesmo relendo o titulo por
+            # 3 s). O titulo chega depois da janela: espera o titulo completo (ate ROBO_ESPERA_TITULO s) e so entao
+            # decide; titulo completo de outra busca: decide na hora.
+            for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_TITULO", "15")))) + 1):
+                nome = nome_da_busca(janela)
+                if nome:
+                    return nome == " ".join(alvo.split()).upper()
                 self.tela.pausa(1)
             return False
 
@@ -321,48 +335,43 @@ class Robo(object):
         return not self.tela.aberta(busca, 1)
 
     def _escolher_linha(self, dialogo, t: TrocaRobo) -> None:
-        """Lista do resultado (TTDMGrid, nao aparece para o robo): uma linha por documento do PN (desenho, part...).
-        Para cada linha, de cima para baixo: Show Profile Card, le a classe (lista no alto da ficha) e o Part Number,
-        fecha a ficha (Cancel) e, se for a classe do componente (CATIA Part ou Product) com o PN certo, clica Ok.
-        Tecla na lista so com o foco conferido nela. Nao deu: pede ao usuario e segue quando ele clicar Ok.
-        Se a busca ja deixou uma linha selecionada (Show Profile Card habilitado), le essa primeiro, sem teclar."""
-        botao = "Show Profile Card"
-        if t.classe and self._habilitado(dialogo, botao):
-            lido = self._ler_linha(dialogo, t.para)
-            if lido is not None and self._linha_certa(dialogo, t, "selecionada", lido):
-                return
-        anterior = None
-        if t.classe and self._primeira_linha(dialogo, botao):
-            for linha in range(1, int(self.config.get("ROBO_LINHAS_MAX", "10")) + 1):
-                lido = self._ler_linha(dialogo, t.para)
-                if lido is None:
-                    break
-                if self._linha_certa(dialogo, t, linha, lido):
-                    return
-                if lido == anterior and linha > 2:
-                    break   # a lista acabou (desceu e leu o mesmo)
-                anterior = lido
-                if not self._descer(dialogo, botao):
-                    break
+        """Lista do resultado (TTDMGrid, nao aparece para o robo). Teste real de 2026-12-05 (foto): o Replace a Component
+        ja vem filtrado pela classe do componente trocado ("Class name: CATIA Part") e com a 1a linha selecionada; o
+        Show Profile Card abre a ficha numa janela do SmarTeam ("<ID>: Documents"), nao na janela que o robo esperava,
+        e o robo voltava sem escolher. Agora: Class name = classe do componente, o banco tem 1 so documento dessa
+        classe com o PN buscado e Ok habilitado -> Ok. Depois o CATIA confere a troca (PN novo na instancia, posicao).
+        Qualquer duvida: pede ao usuario e segue quando ele clicar Ok."""
+        motivo = self._por_que_nao_escolho(dialogo, t)
+        if not motivo:
+            self._passo("Replace a Component: Class name {}, 1 documento {} {} no banco, linha selecionada; clicando "
+                        "Ok".format(t.classe, t.classe, t.para))
+            self.tela.clicar(dialogo, "Ok", por_mensagem=True)
+            return
+        self._passo("nao escolho a linha sozinho: " + motivo)
         limite = self._limite_usuario()
-        self._passo("FALTA VOCE: na janela Replace a Component clique na linha {} {} e em Ok (feche antes o Profile "
-                    "Card se estiver aberto). Eu sigo sozinho (espero ate {:.0f} s).".format(
-                        t.classe or "do 3D", t.para, limite))
+        self._passo("FALTA VOCE: na janela Replace a Component clique na linha {} {} e em Ok. Eu sigo sozinho (espero "
+                    "ate {:.0f} s).".format(t.classe or "do 3D", t.para, limite))
         for _ in range(max(1, int(limite))):
             if not self.tela.aberta(dialogo, 1):
                 return
         raise ParadaManual("a linha de {} nao foi escolhida em {:.0f} s (Replace a Component aberto)".format(t.para, limite))
 
-    def _linha_certa(self, dialogo, t: TrocaRobo, linha, lido) -> bool:
-        """Mostra o que a linha tem e, se for a classe do componente com o PN certo, clica Ok."""
-        classe, pn_confere = lido
-        self._passo("resultado, linha {}: {} ({})".format(linha, classe or "classe nao lida",
-                                                           "PN confere" if pn_confere else "PN diferente"))
-        if classe.strip().upper() == t.classe.upper() and pn_confere:
-            self._passo("linha {}: {} {}; clicando Ok".format(linha, t.classe, t.para))
-            self.tela.clicar(dialogo, "Ok", por_mensagem=True)
-            return True
-        return False
+    def _por_que_nao_escolho(self, dialogo, t: TrocaRobo) -> str:
+        """'' se a linha selecionada e com certeza a do componente; senao o motivo (vai para o log)."""
+        if not t.classe:
+            return "classe do componente desconhecida (extensao do arquivo)"
+        ler = getattr(self.tela, "combos", None)
+        valores = [(c.valor or "").strip() for c in ler(dialogo)] if ler is not None else []
+        if t.classe.upper() not in [v.upper() for v in valores]:
+            return "o Class name da janela nao e {} (listas lidas: {})".format(
+                t.classe, ", ".join(repr(v) for v in valores) or "nenhuma")
+        if t.documentos is None:
+            return "o banco nao informou quantos documentos {} tem o PN {}".format(t.classe, t.para)
+        if t.documentos != 1:
+            return "o banco tem {} documentos {} com o PN {}: nao sei qual linha".format(t.documentos, t.classe, t.para)
+        if not self._habilitado(dialogo, "Ok") and not self._primeira_linha(dialogo, "Ok"):
+            return "Ok desabilitado (nenhuma linha selecionada)"
+        return ""
 
     def _habilitado(self, janela, botao: str) -> bool:
         ver = getattr(self.tela, "habilitado", None)
@@ -397,30 +406,6 @@ class Robo(object):
             return True
         self._passo("{}: '{}' ficou desabilitado depois de descer na lista".format(janela.titulo, botao))
         return False
-
-    def _ler_linha(self, dialogo, pn: str):
-        """(classe, PN confere) da linha selecionada pelo Show Profile Card; None se a ficha nao abrir ou nao fechar."""
-        if not self._habilitado(dialogo, "Show Profile Card"):
-            self._passo("Show Profile Card desabilitado (nenhuma linha selecionada)")
-            return None
-        self.tela.clicar(dialogo, "Show Profile Card", por_mensagem=True)
-        ficha = self.tela.esperar(classe="TfrmObjectAttribute", titulo="Profile Card", segundos=10, obrigatoria=False)
-        if ficha is None:
-            self._passo("Show Profile Card nao abriu a ficha")
-            return None
-        classes = self.tela.campos_classe(ficha, "SMTComboBox")
-        classe = (classes[0].valor or "").strip() if classes else ""
-        textos = [(c.valor or "").strip().upper() for c in self.tela.campos_classe(ficha, "TNewMaskEdit")]
-        fechou = False
-        for botao in ("Cancel", "Close"):
-            if self.tela.tem(ficha, botao):
-                self.tela.clicar(ficha, botao, por_mensagem=True)
-                fechou = not self.tela.aberta(ficha, 1)
-                break
-        if not fechou:
-            self._passo("a ficha da linha nao fechou com Cancel/Close")
-            return None
-        return classe, pn.strip().upper() in textos
 
     def _impactos(self) -> None:
         janela = self.tela.esperar(titulo="Impacts On Replace", segundos=self.espera * 2, obrigatoria=False)
@@ -1109,6 +1094,15 @@ class TelaPywinauto(object):
             return bool(janela.wrapper.is_visible())
         except Exception:
             return False
+
+    def combos(self, janela) -> List[ControleTela]:
+        """Listas (ComboBox) da janela com o valor mostrado (ex.: "Class name" do Replace a Component)."""
+        saida = []
+        for el in janela.wrapper.descendants():
+            info = el.element_info
+            if str(info.control_type or "") == "ComboBox":
+                saida.append(ControleTela("ComboBox", str(info.class_name or ""), self._ler(el), el))
+        return saida
 
     def campos_classe(self, janela, classe: str) -> List[ControleTela]:
         saida = []

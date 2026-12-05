@@ -408,7 +408,22 @@ class Ciclo:
                 t.instancia, novo.pn, "restaurada" if t.restaurada else "mantida",
                 t.posicao_antes.diferenca(t.posicao_depois)) for t in feitas)
 
-        return TrocaRobo(antigo.pn, novo.pn, classe_do_arquivo(novo.arquivo), iniciar, conferir)
+        classe = classe_do_arquivo(novo.arquivo)
+        return TrocaRobo(antigo.pn, novo.pn, classe, iniciar, conferir, documentos=self._documentos_da_classe(novo.pn, classe))
+
+    def _documentos_da_classe(self, pn: str, classe: str) -> Optional[int]:
+        """Quantos documentos (TDM_ID distintos) da classe tem o PN no banco. O robo so escolhe sozinho a linha do
+        Replace a Component com 1 so. None se o SmarTeam (simulado) nao tem as linhas do banco ou a leitura falhar."""
+        from .robo_smarteam import CODIGOS_DAS_CLASSES
+        linhas = getattr(self.st, "linhas_do_pn", None)
+        codigo = CODIGOS_DAS_CLASSES.get(classe)
+        if linhas is None or codigo is None:
+            return None
+        try:
+            return len({l.tdm_id for l in linhas(pn) if l.classe == codigo})
+        except Exception as e:
+            log.warning("CICLO | documentos %s de %s no banco nao lidos: %s", classe, pn, e)
+            return None
 
     def _rodar_macro(self) -> None:
         biblioteca = self.config.get("MACRO_BIBLIOTECA", "")

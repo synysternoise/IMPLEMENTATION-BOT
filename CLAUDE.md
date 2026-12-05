@@ -331,6 +331,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   para cima no lugar de Ctrl+Home, linha ja selecionada lida sem teclar.
   **Primeiro ciclo completo no real (usuario, 2026-12-05):** Save As, Profile Card, troca e check-in deram certo; o
   usuario so clicou nos 2 pontos acima (antes da correcao). Meta: rodar sozinho, sem nenhum FALTA VOCE.
+  2o ciclo (mesmo dia, foto): a busca certa ainda foi fechada 2 vezes (achou depois descendo a lista) e na linha o
+  robo ia e voltava: Show Profile Card abre a ficha numa janela do SmarTeam ("<ID>: Documents"), nao num Profile Card.
+  Agora: busca decidida so com o titulo completo (espera ate ROBO_ESPERA_TITULO=15 s, sem diferenca de espaco/maiuscula);
+  linha: Replace a Component ja vem com "Class name: CATIA Part" e a 1a linha selecionada -> Ok se o Class name for a
+  classe do componente e o banco tiver 1 so documento dessa classe com o PN (TDM_ID distintos); o CATIA confere a troca.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
