@@ -315,6 +315,8 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   depois do Project Code (espiao de 01/12: "CATIAV5R27", "H24", "SA"; = CN_DRAWING_CODE1 do afetado). Vazio na planilha =
   fica o do afetado; vazio nos dois = ENSAIO ERRO / ERRO "nao comecei". O robo so escreve se o campo estiver vazio ou com
   o do afetado; OK recusado pelo SmarTeam (ErrorForm depois do OK): fecha a mensagem e passa a ficha ao usuario.
+  Antes do Profile Card (foto do usuario, mesmo dia, "e normal"): caixa "Error" "This part number already exists: <PN
+  afetado>"; o OK abre o Profile Card. O robo (`ate_o_profile_card`) so clica OK se o PN da mensagem for o afetado.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

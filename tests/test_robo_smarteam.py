@@ -26,7 +26,10 @@ class TelaFalsa(object):
     def __init__(self, erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",), botao_check_in="OK",
                  projeto="", eccn_aceita=True, aviso_catia=False, nome_arquivo="", nome_so_pelo_teclado=False,
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
-                 gravando=0, janela_check_in=True):
+                 gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None):
+        self.recusa_ok = recusa_ok                     # erro do SmarTeam que aparece depois do 1o OK da ficha
+        self.caixas_antes = list(caixas_antes)         # caixas "Error" antes do Profile Card (foto de 2026-12-05)
+        self.ficha_vista = False
         self.janela_check_in = janela_check_in         # False: abre dentro do SmarTeam e o robo nao acha (teste 11)
         self.caixas_erro = list(caixas_erro)           # caixas "Error" durante a gravacao (teste de 2026-12-03)
         self.gravando = gravando                       # consultas em que a janela "SmarTeam Save" aparece
@@ -70,6 +73,10 @@ class TelaFalsa(object):
             if self.erros:
                 return JanelaTela("SmarTeam", self.erros.pop(0))
             return None
+        if titulo == "Error" and not self.ficha_vista:
+            if self.caixas_antes:
+                return JanelaTela("Error", self.caixas_antes.pop(0))
+            return None
         if titulo == "Error":
             if self.caixas_erro:
                 return JanelaTela("Error", self.caixas_erro.pop(0))
@@ -84,6 +91,8 @@ class TelaFalsa(object):
                 self.splash -= 1
                 return JanelaTela("")
             return None
+        if titulo == "Profile Card":
+            self.ficha_vista = True
         if titulo_comeca == "Check In" and not self.janela_check_in:
             if obrigatoria:
                 raise ErroRobo("a janela esperada nao abriu em 60 s (Check In)")
@@ -104,6 +113,9 @@ class TelaFalsa(object):
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
         self.modos.append((nome, "mensagem" if por_mensagem else "mouse"))
         if janela.titulo == "Profile Card" and nome == "OK":
+            if self.recusa_ok:
+                self.erros.append(self.recusa_ok)
+                self.recusa_ok = None
             if self.oks_ignorados > 0:
                 self.oks_ignorados -= 1
             else:
@@ -356,6 +368,31 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(escapar_teclas("A-1+(2)"), "A-1{+}{(}2{)}")
 
 
+class TesteCaixaAntesDoProfileCard(unittest.TestCase):
+    """Foto de 2026-12-05: no Save As vem a caixa "Error" com "This part number already exists: <PN afetado>"; e
+    normal e o OK abre o Profile Card."""
+
+    def rodar(self, tela, conferir=None):
+        return Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3", "ROBO_ESPERA_SEGUNDOS": "0"}),
+                    anotar=lambda t: None).executar("P-501", "P-519", conferir)
+
+    def test_caixa_com_o_pn_afetado_recebe_ok_e_o_profile_card_segue(self):
+        tela = TelaFalsa(caixas_antes=("This part number already exists: P-501",))
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("trazer Profile Card para a tela"))
+        self.assertEqual(tela.modos[tela.acoes.index("clicar OK em Error")], ("OK", "mensagem"))
+
+    def test_caixa_com_outro_pn_para_sem_clicar(self):
+        for texto in ("This part number already exists: P-519", "This part number already exists: P-5011",
+                      "Unauthorized operation"):
+            tela = TelaFalsa(caixas_antes=(texto,))
+            with self.assertRaisesRegex(ErroRobo, "nao e a esperada"):
+                self.rodar(tela)
+            self.assertNotIn("clicar OK em Error", tela.acoes)
+            self.assertNotIn("trazer Profile Card para a tela", tela.acoes)
+
+
 class TesteDrawingCode(unittest.TestCase):
     """Teste real de 2026-12-05: o Save As travou no Drawing Code vazio do Profile Card. O campo e o logo depois do
     Project Code (espiao: "CATIAV5...", Project Code, "SA"); o valor vem da coluna DRAWING CODE da planilha."""
@@ -410,8 +447,7 @@ class TesteDrawingCode(unittest.TestCase):
         self.assertNotIn("digitar IN", tela.acoes)
 
     def test_ok_recusado_pelo_smarteam_fecha_a_mensagem_e_espera_o_usuario(self):
-        tela = TelaFalsa(erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",
-                                "Error No: 00042\r\nAttribute 'Drawing Code' is mandatory"),
+        tela = TelaFalsa(recusa_ok="Error No: 00042\r\nAttribute 'Drawing Code' is mandatory",
                          oks_ignorados=1, usuario_fecha_apos=4)
         anotacoes = []
         final = self.rodar(tela, anotacoes=anotacoes, conferir=lambda: "P-519 rev NC.00")
@@ -425,8 +461,7 @@ class TesteDrawingCode(unittest.TestCase):
         self.assertIn("Profile Card recusado", tela.falhas[0])
 
     def test_ok_recusado_sem_ninguem_vira_parada(self):
-        tela = TelaFalsa(erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",
-                                "Error No: 00042\r\nAttribute 'Drawing Code' is mandatory"), oks_ignorados=99)
+        tela = TelaFalsa(recusa_ok="Error No: 00042\r\nAttribute 'Drawing Code' is mandatory", oks_ignorados=99)
         final = self.rodar(tela)
         self.assertTrue(final.startswith("parcial - o SmarTeam recusou o Profile Card"), final)
         self.assertFalse(any(a.startswith("menu SmarTeam > Life Cycle") for a in tela.acoes))

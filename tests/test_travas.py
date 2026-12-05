@@ -60,6 +60,9 @@ class RoboRegistra(Robo):
     def tratar_erros(self, aceitar_obrigatorio):
         pass
 
+    def ate_o_profile_card(self, pn_antigo):
+        pass
+
     def profile_card(self, pn_antigo, pn_novo):
         self.ordem.append("profile_card")
 

@@ -4,7 +4,8 @@ criar documento CATIA pela API: erro 00208). Roda depois do `ciclo --preparar`, 
 Telas (espiao de 2026-12-01):
   1. CATIA, menu SmarTeam > "Save As..." -> janela "Configuration Manager" (TfrmSaveAsDialog) -> botao "Save".
   2. Janela de erro do SmarTeam (ErrorForm, texto em txtLastError, botao btnOK): "Attribute ... is mandatory" e
-     esperado (o Profile Card abre em seguida); qualquer outro erro para o robo.
+     esperado (o Profile Card abre em seguida); qualquer outro erro para o robo. Tambem normal (foto de 2026-12-05):
+     caixa "Error" com "This part number already exists: <PN afetado>"; o OK abre o Profile Card. Com outro PN, para.
   3. "Profile Card" (TfrmObjectAttribute): os campos nao tem nome na tela, so o valor. O robo acha:
        - Part Number: o campo cujo valor e o PN antigo;
        - Project Code: o campo logo depois do que mostra a versao do CATIA ("CATIAV5..."), preenchido so se vazio;
@@ -32,6 +33,7 @@ Acha tudo pelo nome/valor/ordem, nunca por posicao fixa na tela. Cada passo espe
 e grava log; nada e clicado as cegas.
 """
 import logging
+import re
 import time
 from typing import Callable, List, Optional
 
@@ -452,6 +454,41 @@ class Robo(object):
             return
         raise ErroRobo("o SmarTeam mostrou erro (janela deixada aberta para voce ver): {}".format(texto))
 
+    def ate_o_profile_card(self, pn_antigo: str) -> None:
+        """Do Save do Configuration Manager ate o Profile Card abrir. No caminho podem vir, em qualquer ordem:
+          - janela de erro do SmarTeam (ErrorForm) "Attribute ... is mandatory": esperada, OK (espiao de 01/12);
+          - caixa "Error" com "This part number already exists: <PN afetado>": normal, o usuario clica OK e o Profile
+            Card abre (foto de 2026-12-05; a ficha ainda traz o PN antigo).
+        Qualquer outro erro (outro texto, ou "already exists" com outro PN) para o robo com a janela aberta."""
+        limite = time.monotonic() + self.espera
+        while True:
+            erro = self.tela.esperar(ident="ErrorForm", segundos=0.5, obrigatoria=False)
+            if erro is not None:
+                texto = self.tela.texto(erro, "txtLastError") or ""
+                self._passo("janela de erro do SmarTeam: {}".format(texto.replace("\r\n", " ")))
+                if "mandatory" not in texto.lower():
+                    raise ErroRobo("o SmarTeam mostrou erro (janela deixada aberta para voce ver): {}".format(texto))
+                self.tela.clicar(erro, "btnOK")
+                continue
+            caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
+            if caixa is not None:
+                texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
+                achado = re.search(r"already exists:\s*(\S+)", texto, re.IGNORECASE)
+                pn = achado.group(1).strip(".,;'\"").upper() if achado else ""
+                if pn != pn_antigo.strip().upper() or not self.tela.tem(caixa, "OK"):
+                    raise ErroRobo("caixa de erro antes do Profile Card que nao e a esperada (deixada aberta para voce "
+                                   "ver): {}".format(texto))
+                self._passo("caixa 'Error' antes do Profile Card: {} (normal, o PN afetado) | clicando OK".format(texto))
+                self.tela.clicar(caixa, "OK", por_mensagem=True)
+                if self.tela.aberta(caixa, 1):
+                    self.tela.clicar(caixa, "OK")
+                continue
+            if self.tela.esperar(titulo="Profile Card", segundos=0.5, obrigatoria=False) is not None:
+                return
+            if time.monotonic() > limite:
+                raise ErroRobo("o Profile Card nao abriu em {:.0f} s depois do Save As".format(self.espera))
+            self.tela.pausa(1)
+
     def profile_card(self, pn_antigo: str, pn_novo: str) -> None:
         janela = self.tela.esperar(titulo="Profile Card", segundos=self.espera)
         # Teste 9 (2026-12-03): a ficha abriu atravessando os dois monitores, com o OK fora da tela.
@@ -699,7 +736,7 @@ class Robo(object):
         novo nasce igual ao liberado); PN, ECCN e trocas so no documento novo, conferido; o check-in salva e sobe.
         A arvore do liberado e vigiada depois do Save As e depois do check-in."""
         self.save_as(pn_novo)
-        self.tratar_erros(aceitar_obrigatorio=True)
+        self.ate_o_profile_card(pn_antigo)
         self.profile_card(pn_antigo, pn_novo)
         self.esperar_gravacao()
         self.tratar_erros(aceitar_obrigatorio=False)
