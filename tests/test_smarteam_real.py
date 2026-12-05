@@ -35,8 +35,9 @@ ARVORE = [  # (montagem, classe da montagem, componente)
 class BancoFalso(object):
     """Responde aos SELECTs que o SmarTeamReal faz (formato fixo), como a ConsultaSQL."""
 
-    def __init__(self, ligacao_desenho=(), falhar_ligacao=False):
+    def __init__(self, ligacao_desenho=(), falhar_ligacao=False, drawing=None):
         self.sql = []
+        self.drawing = {30: "SA", 31: "SA"} if drawing is None else drawing   # CN_DRAWING_CODE1 por OBJECT_ID
         self.ligacao_desenho = list(ligacao_desenho)   # (desenho, 3D)
         self.falhar_ligacao = falhar_ligacao
 
@@ -57,6 +58,9 @@ class BancoFalso(object):
         if m:
             pai = int(m.group(1))
             return [{"SON_OBJECT_ID": str(f), "CLASS_ID2": "687"} for p, c, f in ARVORE if p == pai]
+        m = re.search(r"SELECT CN_DRAWING_CODE1 FROM TN_DOCUMENTATION WHERE OBJECT_ID = (\d+)", sql)
+        if m:
+            return [{"CN_DRAWING_CODE1": self.drawing.get(int(m.group(1)), "")}]
         m = re.search(r"WHERE OBJECT_ID IN \((.*)\)", sql)
         if m:
             ids = {x.strip() for x in m.group(1).split(",")}

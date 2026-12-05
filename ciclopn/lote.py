@@ -2,7 +2,11 @@
 direto nao da certo; uma planilha modelo com PN afetado, PN novo, PN antes e depois da troca e uma coluna de erro).
 
 Planilha (aba LOTE, cabecalho na linha 1; as colunas sao achadas pelo nome, em qualquer ordem):
-    NIVEL | PN AFETADO | PN NOVO | TROCAR DE (PN ANTES) | TROCAR PARA (PN DEPOIS) | STATUS | ERRO / OBSERVACAO | DATA
+    NIVEL | PN AFETADO | PN NOVO | TROCAR DE (PN ANTES) | TROCAR PARA (PN DEPOIS) | STATUS | ERRO / OBSERVACAO | DATA |
+    DRAWING CODE
+- DRAWING CODE (pedido do usuario em 2026-12-05: o Save As travou no Drawing Code vazio do Profile Card): o robo
+  escreve na ficha do PN novo. Vazio = fica o do afetado; vazio aqui e no afetado = erro antes de comecar (o Conferir
+  ja mostra). Planilha antiga sem a coluna: ela e criada no fim do cabecalho.
 - NIVEL (pedido do usuario em 2026-12-03): 1 = a montagem mais de baixo. O lote roda o nivel 1 inteiro, depois o 2 e
   assim por diante (dentro do nivel, na ordem da planilha), porque a montagem de cima recebe o PN novo das de baixo.
   Se a montagem de baixo der erro, a de cima que depende dela (TROCAR PARA = PN NOVO dela) nao roda: erro anotado.
@@ -33,12 +37,13 @@ log = logging.getLogger("ciclopn.lote")
 
 ABA = "LOTE"
 CABECALHO = ("NIVEL", "PN AFETADO", "PN NOVO", "TROCAR DE (PN ANTES)", "TROCAR PARA (PN DEPOIS)", "STATUS",
-             "ERRO / OBSERVACAO", "DATA")
+             "ERRO / OBSERVACAO", "DATA", "DRAWING CODE")
 # Nomes aceitos para cada coluna (comparados sem acento, pontuacao e caixa); o primeiro que casar vale.
 ROTULOS = OrderedDict([
     ("nivel", ("NIVEL", "LEVEL")),
     ("afetado", ("PN AFETADO", "AFFECTED PN", "PN ANTIGO")),
     ("novo", ("PN NOVO", "NEW PN", "NOVO PN")),
+    ("drawing", ("DRAWING CODE", "DRAWING", "CODIGO DO DESENHO")),
     ("de", ("TROCAR DE", "PN ANTES", "PRE TROCA", "ANTES DA TROCA", "REPLACE")),
     ("para", ("TROCAR PARA", "PN DEPOIS", "POS TROCA", "DEPOIS DA TROCA", "BY")),
     ("status", ("STATUS",)),
@@ -57,6 +62,8 @@ INSTRUCOES = [
     "  Se uma montagem de baixo der erro, a de cima que recebe o PN novo dela nao roda (erro anotado na linha).",
     "PN AFETADO: a montagem Liberada de hoje.",
     "PN NOVO: o PN que a montagem passa a ter.",
+    "DRAWING CODE (ultima coluna): o Drawing Code do Profile Card do PN novo (ex.: SA). Vazio = fica o do PN afetado; se o afetado",
+    "  tambem nao tiver, a montagem nao roda (o SmarTeam exige). O Conferir mostra qual vai ser usado.",
     "TROCAR DE (PN ANTES): componente da montagem que sai (o X do 'Replace X by Y').",
     "TROCAR PARA (PN DEPOIS): componente que entra no lugar (o Y). Ele ja tem que existir no SmarTeam, ou ser o",
     "  PN NOVO de uma montagem de nivel mais baixo nesta mesma planilha.",
@@ -68,6 +75,7 @@ INSTRUCOES = [
     "  1 | PN-0100 | PN-0200 | PN-0021 | PN-0022   -> a mesma montagem, segunda troca",
     "  1 | PN-0300 | PN-0400 |         |           -> so reidentifica a montagem PN-0300",
     "  2 | PN-0500 | PN-0600 | PN-0100 | PN-0200   -> montagem de cima: recebe a PN-0200 criada no nivel 1",
+    "  (DRAWING CODE fica na ultima coluna, depois de DATA: ex. SA na primeira linha da montagem PN-0100)",
     "",
     "STATUS, ERRO / OBSERVACAO e DATA sao preenchidos pelo programa. Linha com STATUS OK nao roda de novo.",
     "Verde = OK, vermelho = erro (o motivo fica na coluna ERRO), amarelo = parou para voce terminar na tela.",
@@ -85,6 +93,7 @@ class Tarefa:
     erro: str = ""          # erro de preenchimento: a montagem nem roda
     status: str = ""        # STATUS ja escrito na planilha (primeira linha)
     nivel: Optional[int] = None
+    drawing_code: str = ""  # DRAWING CODE da planilha (vazio = o do afetado)
     # PNs que entram nas trocas e sao criados por outra montagem deste lote (nivel mais baixo): PN -> linha dela
     criados_no_lote: Dict[str, int] = field(default_factory=dict)
 
@@ -140,7 +149,7 @@ def criar_modelo(destino) -> Path:
     aba = livro.active
     aba.title = ABA
     aba.append(list(CABECALHO))
-    for i, largura in enumerate((8, 18, 18, 24, 24, 12, 70, 18), 1):
+    for i, largura in enumerate((8, 18, 18, 24, 24, 12, 70, 18, 14), 1):
         celula = aba.cell(row=1, column=i)
         celula.font = Font(bold=True)
         celula.fill = PatternFill("solid", fgColor="D9D9D9")
@@ -182,8 +191,9 @@ class Planilha(object):
             raise ErroCicloPN("a aba {} nao tem o cabecalho do lote (PN AFETADO, PN NOVO, ...): crie pelo modelo".format(
                 self.aba.title))
         proxima = max(self.colunas.values()) + 1
-        for campo, titulo in (("status", "STATUS"), ("erro", "ERRO / OBSERVACAO"), ("data", "DATA")):
-            if campo not in self.colunas:   # planilha antiga sem as colunas de resultado: cria no fim
+        for campo, titulo in (("status", "STATUS"), ("erro", "ERRO / OBSERVACAO"), ("data", "DATA"),
+                              ("drawing", "DRAWING CODE")):
+            if campo not in self.colunas:   # planilha antiga sem a coluna: cria no fim do cabecalho
                 self.aba.cell(row=self.linha_cabecalho, column=proxima, value=titulo)
                 self.colunas[campo] = proxima
                 proxima += 1
@@ -221,6 +231,13 @@ class Planilha(object):
             ultima = tarefa
             if "nivel" in self.colunas:
                 self._ler_nivel(tarefa, n, primeira=len(tarefa.linhas) == 1)
+            codigo = self._valor(n, "drawing")
+            if codigo:
+                if tarefa.drawing_code and tarefa.drawing_code.upper() != codigo.upper():
+                    tarefa.erro = tarefa.erro or "linha {}: DRAWING CODE {} diferente de {} da mesma montagem".format(
+                        n, codigo, tarefa.drawing_code)
+                else:
+                    tarefa.drawing_code = codigo
             if de or para:
                 if not de or not para:
                     tarefa.erro = tarefa.erro or "troca incompleta na linha {}: falta {}".format(
@@ -412,13 +429,35 @@ class RodarNoCiclo(object):
         return janelas_pendentes()
 
     def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None, trocas=None, depois_do_save_as=None,
-             vigiar=None) -> str:
+             vigiar=None, drawing_code: str = "", drawing_code_afetado: Optional[str] = None) -> str:
         if self._robo is not None:
             return self._robo(pn_antigo, pn_novo, conferir, trocas or [])
         from .robo_smarteam import executar
         return executar(self.config, pn_antigo, pn_novo, conferir=conferir, anotar=self.anotar,
                         checkin_feito=checkin_feito, trocas=trocas or [], depois_do_save_as=depois_do_save_as,
-                        vigiar=vigiar)
+                        vigiar=vigiar, drawing_code=drawing_code, drawing_code_afetado=drawing_code_afetado)
+
+    @staticmethod
+    def drawing_code(smarteam, tarefa: Tarefa) -> Tuple[Optional[str], str, str]:
+        """(Drawing Code do afetado no banco ou None se nao lido, erro que impede a montagem, texto para o resultado).
+        SmarTeam sem a leitura (simulador): nao confere."""
+        ler = getattr(smarteam, "drawing_code", None)
+        if ler is None:
+            return None, "", ""
+        try:
+            afetado = ler(tarefa.pn_afetado)
+        except Exception as e:
+            if tarefa.drawing_code:
+                return None, "", "Drawing Code {} (planilha; o do afetado nao foi lido: {})".format(tarefa.drawing_code, e)
+            return None, "nao li o Drawing Code de {} no SmarTeam ({}): preencha a coluna DRAWING CODE".format(
+                tarefa.pn_afetado, e), ""
+        if tarefa.drawing_code:
+            return afetado, "", "Drawing Code {} (planilha{})".format(
+                tarefa.drawing_code, "; o afetado tem {}".format(afetado) if afetado else "; o afetado nao tem")
+        if not afetado:
+            return afetado, ("Drawing Code vazio em {} no SmarTeam e na planilha: preencha a coluna DRAWING CODE (o "
+                             "Profile Card do Save As exige)".format(tarefa.pn_afetado)), ""
+        return afetado, "", "Drawing Code {} (do afetado)".format(afetado)
 
     def __call__(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         """Execucao real: foto da arvore do liberado antes e depois da montagem. Se o liberado mudou, ERRO e o lote
@@ -455,6 +494,9 @@ class RodarNoCiclo(object):
                 return ERRO, "nao comecei: janela do ciclo aberta na tela ({})".format(", ".join(abertas)), False
         pedido = PedidoMudanca(tarefa.pn_afetado, tarefa.pn_novo, REIDENTIFICACAO, origem="lote")
         smarteam = self.smarteam()
+        drawing_afetado, falta_drawing, texto_drawing = self.drawing_code(smarteam, tarefa)
+        if falta_drawing and robo:
+            return ERRO, "nao comecei: " + falta_drawing, True
         ciclo = Ciclo(self.config, smarteam, self.catia(), crf_itens=None, so_3d=True, trocas_manuais=tarefa.trocas,
                       trocas_pelo_robo=robo)
         resultado = ciclo.executar(pedido, ensaio=self.ensaio, preparar=robo)
@@ -473,11 +515,16 @@ class RodarNoCiclo(object):
                 aviso = " | {} ainda nao existe (criado no nivel de baixo deste lote): troca conferida na execucao".format(
                     ", ".join(tarefa.criados_no_lote))
         if resultado.montagens_fora_da_crf:
-            aviso = " | aviso: {} montagem(ns) fora do lote usam {}".format(len(resultado.montagens_fora_da_crf),
-                                                                             tarefa.pn_afetado)
+            aviso += " | aviso: {} montagem(ns) fora do lote usam {}".format(len(resultado.montagens_fora_da_crf),
+                                                                              tarefa.pn_afetado)
+        if texto_drawing:
+            aviso += " | " + texto_drawing
         if self.ensaio:
-            return (ENSAIO_OK, "validado, nada alterado" + aviso, True) if resultado.sucesso else \
-                (ENSAIO_ERRO, resultado.erro, True)
+            if not resultado.sucesso:
+                return ENSAIO_ERRO, resultado.erro + (" | " + falta_drawing if falta_drawing else ""), True
+            if falta_drawing:
+                return ENSAIO_ERRO, falta_drawing, True
+            return ENSAIO_OK, "validado, nada alterado" + aviso, True
         if not resultado.sucesso:
             return ERRO, resultado.erro + (" | ACOES MANUAIS: " + "; ".join(resultado.acoes_manuais)
                                            if resultado.acoes_manuais else ""), True
@@ -490,7 +537,8 @@ class RodarNoCiclo(object):
                               (lambda: smarteam.check_in_feito(tarefa.pn_novo)),
                               trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,
                               vigiar=(lambda: liberado_mudou(smarteam, tarefa.pn_afetado, self._foto))
-                              if self._foto is not None else None)
+                              if self._foto is not None else None,
+                              drawing_code=tarefa.drawing_code, drawing_code_afetado=drawing_afetado)
         except Exception as e:
             texto = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
             abertas = self.pendentes()

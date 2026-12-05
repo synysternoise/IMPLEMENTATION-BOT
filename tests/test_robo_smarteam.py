@@ -356,6 +356,82 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(escapar_teclas("A-1+(2)"), "A-1{+}{(}2{)}")
 
 
+class TesteDrawingCode(unittest.TestCase):
+    """Teste real de 2026-12-05: o Save As travou no Drawing Code vazio do Profile Card. O campo e o logo depois do
+    Project Code (espiao: "CATIAV5...", Project Code, "SA"); o valor vem da coluna DRAWING CODE da planilha."""
+
+    def rodar(self, tela, drawing_code="", afetado=None, anotacoes=None, conferir=None):
+        anotar = anotacoes.append if anotacoes is not None else (lambda t: None)
+        return Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotar, drawing_code=drawing_code,
+                    drawing_code_afetado=afetado).executar("P-501", "P-519", conferir)
+
+    def test_achar_campos_pega_o_drawing_code_logo_depois_do_project_code(self):
+        campos = ficha()
+        self.assertIs(achar_campos(campos, "P-501", "P-519")["drawing"], campos[8])
+
+    def test_valor_da_planilha_entra_no_lugar_do_copiado_do_afetado(self):
+        tela = TelaFalsa()
+        anotacoes = []
+        self.rodar(tela, drawing_code="IN", afetado="SA", anotacoes=anotacoes)
+        self.assertEqual(tela.campos_ficha[8].valor, "IN")
+        self.assertIn("clicar OK em Profile Card", tela.acoes)
+        self.assertLess(tela.acoes.index("digitar IN"), tela.acoes.index("clicar OK em Profile Card"))
+        self.assertIn("Drawing Code: IN (planilha), era SA", "\n".join(anotacoes))
+
+    def test_drawing_code_vazio_na_ficha_recebe_o_da_planilha(self):
+        tela = TelaFalsa()
+        tela.campos_ficha[8].valor = ""
+        final = self.rodar(tela, drawing_code="SA", afetado="", conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertEqual(tela.campos_ficha[8].valor, "SA")
+
+    def test_planilha_vazia_mantem_o_do_afetado(self):
+        tela = TelaFalsa()
+        self.rodar(tela)
+        self.assertEqual(tela.campos_ficha[8].valor, "SA")
+        self.assertNotIn("digitar SA", tela.acoes)
+
+    def test_vazio_na_ficha_e_na_planilha_deixa_a_ficha_para_o_usuario(self):
+        tela = TelaFalsa()
+        tela.campos_ficha[8].valor = ""
+        anotacoes = []
+        final = self.rodar(tela, anotacoes=anotacoes)
+        self.assertTrue(final.startswith("parcial"), final)
+        self.assertIn("escrever o Drawing Code", final)
+        self.assertNotIn("clicar OK em Profile Card", tela.acoes)
+        self.assertIn("FALTA VOCE: no Profile Card escreva o Drawing Code", "\n".join(anotacoes))
+
+    def test_campo_com_valor_diferente_do_afetado_nao_e_tocado(self):
+        tela = TelaFalsa()
+        tela.campos_ficha[8].valor = "XYZ"
+        final = self.rodar(tela, drawing_code="IN", afetado="SA")
+        self.assertTrue(final.startswith("parcial"), final)
+        self.assertEqual(tela.campos_ficha[8].valor, "XYZ")
+        self.assertNotIn("digitar IN", tela.acoes)
+
+    def test_ok_recusado_pelo_smarteam_fecha_a_mensagem_e_espera_o_usuario(self):
+        tela = TelaFalsa(erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",
+                                "Error No: 00042\r\nAttribute 'Drawing Code' is mandatory"),
+                         oks_ignorados=1, usuario_fecha_apos=4)
+        anotacoes = []
+        final = self.rodar(tela, anotacoes=anotacoes, conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual(final, "P-519 rev NC.00")
+        self.assertEqual(tela.acoes.count("clicar OK em Profile Card"), 1)   # sem novo OK por cima da recusa
+        self.assertEqual(tela.acoes.count("clicar btnOK em SmarTeam"), 2)
+        texto = "\n".join(anotacoes)
+        self.assertIn("o SmarTeam recusou o OK do Profile Card: Error No: 00042 Attribute 'Drawing Code'", texto)
+        self.assertIn("FALTA VOCE: preencha no Profile Card o campo que o SmarTeam pediu", texto)
+        self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+        self.assertIn("Profile Card recusado", tela.falhas[0])
+
+    def test_ok_recusado_sem_ninguem_vira_parada(self):
+        tela = TelaFalsa(erros=("Error No: 00042\r\nAttribute 'ECCN Prod Matl' is mandatory",
+                                "Error No: 00042\r\nAttribute 'Drawing Code' is mandatory"), oks_ignorados=99)
+        final = self.rodar(tela)
+        self.assertTrue(final.startswith("parcial - o SmarTeam recusou o Profile Card"), final)
+        self.assertFalse(any(a.startswith("menu SmarTeam > Life Cycle") for a in tela.acoes))
+
+
 class ElementoFalso(object):
     def __init__(self, handle, tipo, valor="", filhos=(), retangulo=(0, 0, 10, 10), pai=None):
         self.element_info = SimpleNamespace(handle=handle, control_type=tipo)

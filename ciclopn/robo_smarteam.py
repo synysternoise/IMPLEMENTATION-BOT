@@ -8,6 +8,9 @@ Telas (espiao de 2026-12-01):
   3. "Profile Card" (TfrmObjectAttribute): os campos nao tem nome na tela, so o valor. O robo acha:
        - Part Number: o campo cujo valor e o PN antigo;
        - Project Code: o campo logo depois do que mostra a versao do CATIA ("CATIAV5..."), preenchido so se vazio;
+       - Drawing Code: o campo logo depois do Project Code (espiao de 2026-12-01: "CATIAV5R27", "H24", "SA";
+         CN_DRAWING_CODE1 do par estudado = "SA"). Recebe o DRAWING CODE da planilha do lote; vazio nos dois (afetado
+         e planilha), o SmarTeam recusa a ficha (teste real de 2026-12-05): a ficha fica aberta para o usuario;
        - ECCN Prod Matl (obrigatoria) e ECCN Doc: as 2 listas antes da Phase na ordem dos campos (teste de clique);
          o valor e escrito no campo de texto da lista, como o usuario fez.
      Digita, confere lendo de volta e so entao clica "OK". ECCN que nao entrar: a ficha fica aberta, o usuario
@@ -78,18 +81,22 @@ def campos_do_profile_card(controles: List) -> List:
 
 
 def achar_campos(campos: List, pn_antigo: str, pn_novo: str) -> dict:
-    """{'pn': controle, 'projeto': controle ou None, 'eccn': controle} a partir dos valores e da ordem."""
+    """{'pn': controle, 'projeto': controle ou None, 'drawing': controle ou None, 'eccn': [controles]} a partir dos
+    valores e da ordem: versao do CATIA, Project Code e Drawing Code em seguida."""
     pn = [c for c in campos if c.tipo == "Edit" and (c.valor or "").strip().upper() in
           (pn_antigo.strip().upper(), pn_novo.strip().upper())]
     if len(pn) != 1:
         raise ErroRobo("Profile Card: achei {} campo(s) com o Part Number {} (esperado 1)".format(len(pn), pn_antigo))
-    projeto = None
+    projeto = drawing = None
     for i, c in enumerate(campos):
         if c.tipo == "Edit" and (c.valor or "").upper().startswith("CATIAV5"):
             if i + 1 < len(campos) and campos[i + 1].tipo == "Edit":
                 projeto = campos[i + 1]
+                if i + 2 < len(campos) and campos[i + 2].tipo == "Edit" and campos[i + 2].classe == "TNewMaskEdit" \
+                        and campos[i + 2] is not pn[0]:
+                    drawing = campos[i + 2]
             break
-    return {"pn": pn[0], "projeto": projeto, "eccn": achar_eccns(campos)}
+    return {"pn": pn[0], "projeto": projeto, "drawing": drawing, "eccn": achar_eccns(campos)}
 
 
 FASES = ("PRODUCTION RELEASE", "PRELIMINARY DESIGN", "UNVALIDATED RELEASE")
@@ -133,8 +140,12 @@ class Robo(object):
 
     def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print,
                  checkin_feito: Optional[Callable[[], bool]] = None,
-                 depois_do_save_as: Optional[Callable[[], str]] = None, vigiar: Optional[Callable[[], str]] = None):
+                 depois_do_save_as: Optional[Callable[[], str]] = None, vigiar: Optional[Callable[[], str]] = None,
+                 drawing_code: str = "", drawing_code_afetado: Optional[str] = None):
         self.tela, self.config, self.anotar = tela, config, anotar
+        # Drawing Code: o da planilha do lote (vazio = fica o que a ficha trouxer) e o do afetado no banco (None = nao
+        # lido), para conferir que o campo achado e mesmo o Drawing Code antes de escrever nele.
+        self.drawing_code, self.drawing_code_afetado = (drawing_code or "").strip(), drawing_code_afetado
         # depois_do_save_as: confere que o documento ativo e o novo e poe PN e ECCN nele (ciclo). vigiar: texto do
         # alerta se a arvore do liberado mudou desde a foto de antes (lote), vazio se esta igual.
         self.depois_do_save_as, self.vigiar = depois_do_save_as, vigiar
@@ -453,6 +464,10 @@ class Robo(object):
             if codigo:
                 self.tela.digitar(alvo["projeto"], codigo)
                 self._passo("Project Code vazio: preenchido com {}".format(codigo))
+        pendencias = []   # (pedido ao usuario no imperativo, no infinitivo)
+        falta_drawing = self._preencher_drawing_code(alvo.get("drawing"))
+        if falta_drawing:
+            pendencias.append(falta_drawing)
         eccn = self.config.get("PROFILE_ECCN_TEXTO", "EAR99")
         if not any((c.valor or "").strip().upper() in FASES for c in campos if c.tipo == "ComboBox"):
             self._passo("Phase nao reconhecida pelo valor; ECCN pela ordem das listas: {}".format(
@@ -471,13 +486,50 @@ class Robo(object):
         faltam = [i for i in range(1, len(alvo["eccn"]) + 1)
                   if (lido["eccn{}".format(i)] or "").strip().upper() != eccn.upper()]
         if faltam:
+            pendencias.insert(0, ("escolha {} na(s) ECCN ({} de {} que achei)".format(eccn, len(faltam), len(alvo["eccn"])),
+                                  "escolher {} na(s) ECCN".format(eccn)))
+        if pendencias:
             # 6o teste real: tecla mandada as cegas apagou o PN e o Esc fechou a ficha. Agora nada disso:
-            # a ficha fica aberta, preenchida no que deu, o usuario escolhe a lista e clica OK, e o robo segue.
-            self._esperar_usuario(janela, alvo["eccn"], eccn, len(faltam), pn_novo)
+            # a ficha fica aberta, preenchida no que deu, o usuario termina e clica OK, e o robo segue.
+            self._esperar_usuario(janela, alvo["eccn"], pendencias, pn_novo)
             return
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
         self._clicar_ok_ate_fechar(janela, alvo["pn"])
+
+    def _preencher_drawing_code(self, campo):
+        """Escreve o DRAWING CODE da planilha no campo logo abaixo do Project Code. Devolve o pedido ao usuario
+        (imperativo, infinitivo) se nao deu, ou None. So escreve se o campo estiver vazio ou com o Drawing Code do
+        afetado (o que o Save As copia): outro valor quer dizer que o campo achado pode nao ser o Drawing Code."""
+        quero = self.drawing_code
+        onde = "no Drawing Code (campo logo abaixo do Project Code)"
+        if campo is None:
+            self._passo("Drawing Code: nao achei o campo (logo abaixo do Project Code)")
+            if quero:
+                return "escreva {} {}".format(quero, onde), "escrever {} {}".format(quero, onde)
+            return None
+        atual = (self.tela.valor(campo) or "").strip()
+        if not quero:
+            if atual:
+                self._passo("Drawing Code: {} (o do afetado; planilha sem DRAWING CODE)".format(atual))
+                return None
+            self._passo("Drawing Code vazio na ficha e na planilha (coluna DRAWING CODE)")
+            return "escreva o Drawing Code {}".format(onde), "escrever o Drawing Code {}".format(onde)
+        if atual.upper() == quero.upper():
+            self._passo("Drawing Code: {} (igual a planilha)".format(atual))
+            return None
+        afetado = (self.drawing_code_afetado or "").strip()
+        if atual and self.drawing_code_afetado is not None and atual.upper() != afetado.upper():
+            self._passo("Drawing Code: o campo logo abaixo do Project Code mostra {!r} e o afetado tem {!r}: nao escrevi "
+                        "(pode nao ser o campo certo)".format(atual, afetado))
+            return "escreva {} {}".format(quero, onde), "escrever {} {}".format(quero, onde)
+        self.tela.digitar(campo, quero)
+        lido = (self.tela.valor(campo) or "").strip()
+        if lido.upper() != quero.upper():
+            self._passo("Drawing Code: escrevi {} e o campo ficou {!r}".format(quero, lido))
+            return "escreva {} {}".format(quero, onde), "escrever {} {}".format(quero, onde)
+        self._passo("Drawing Code: {} (planilha){}".format(quero, ", era {}".format(atual) if atual else ""))
+        return None
 
     def _clicar_ok_ate_fechar(self, janela, campo_pn=None) -> None:
         """Testes 8 e 9 (2026-12-03): tres cliques no OK e a ficha continuou aberta. Causa nas fotos: a ficha
@@ -491,34 +543,61 @@ class Robo(object):
                 self.tela.focar(campo_pn)
             except Exception as e:   # so ajuda a lista a confirmar; nao impede o OK
                 log.info("ROBO | foco no Part Number falhou: %s", e)
+        recusa = ""
         for tentativa, por_mensagem in enumerate((True, False, True), 1):
             self.tela.clicar(janela, "OK", por_mensagem=por_mensagem)
             if not self.tela.aberta(janela, 3):
                 return
+            # Teste real de 2026-12-05: o OK foi recusado por campo obrigatorio vazio (Drawing Code) e a mensagem do
+            # SmarTeam ficou na frente. Fecha a mensagem (so OK) e passa a ficha para o usuario, sem novo OK.
+            erro = self.tela.esperar(ident="ErrorForm", segundos=1, obrigatoria=False)
+            if erro is not None:
+                recusa = (self.tela.texto(erro, "txtLastError") or "").replace("\r\n", " ").strip()
+                self._passo("o SmarTeam recusou o OK do Profile Card: {} | fechando a mensagem".format(recusa))
+                self.tela.clicar(erro, "btnOK")
+                break
             self._passo("Profile Card continua aberto depois do OK ({}, tentativa {}); tentando de novo".format(
                 "clique pelo Windows" if por_mensagem else "clique de mouse", tentativa))
         limite = float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
-        self._passo("FALTA VOCE: clique OK no Profile Card. Eu espero ate {:.0f} s e sigo com o check-in.".format(limite))
+        if recusa:
+            try:
+                self.arquivo_tela = self.tela.registrar_falha(
+                    self.config, "Profile Card recusado pelo SmarTeam ({}); ficha deixada aberta para o usuario".format(
+                        recusa)) or ""
+            except Exception as e:   # o registro nunca atrapalha o ciclo
+                log.warning("ROBO | nao consegui registrar a tela: %s", e)
+            self._passo("FALTA VOCE: preencha no Profile Card o campo que o SmarTeam pediu ({}) e clique OK. Eu espero "
+                        "ate {:.0f} s e sigo com o check-in. Para as proximas: coluna DRAWING CODE da planilha.".format(
+                            recusa, limite))
+        else:
+            self._passo("FALTA VOCE: clique OK no Profile Card. Eu espero ate {:.0f} s e sigo com o check-in.".format(
+                limite))
         for _ in range(max(1, int(limite / 0.5))):
             if not self.tela.aberta(janela, 0.5):
                 self._passo("Profile Card fechado; seguindo para o check-in")
                 return
+        if recusa:
+            raise ParadaManual("o SmarTeam recusou o Profile Card ({}) e ele continua aberto depois de {:.0f} s: "
+                               "preencha o campo, clique OK e faca o check-in (SmarTeam > Life Cycle > Check In)".format(
+                                   recusa, limite))
         raise ParadaManual("o Profile Card nao fechou com OK em {:.0f} s; clique OK e faca o check-in (SmarTeam > "
                            "Life Cycle > Check In)".format(limite))
 
-    def _esperar_usuario(self, janela, listas: List, eccn: str, faltam: int, pn_novo: str) -> None:
+    def _esperar_usuario(self, janela, listas: List, pendencias: List, pn_novo: str) -> None:
         """Pedido do usuario em 2026-12-02 ("preciso finalizar esse ciclo"): a ECCN que o robo nao conseguiu escolher
         nao para mais o ciclo. A ficha fica aberta; o usuario escolhe a(s) ECCN e clica OK; o robo espera a ficha
-        fechar (tempo limite ROBO_ESPERA_USUARIO) e segue com o check-in. Sem tecla e sem clique do robo na ficha."""
+        fechar (tempo limite ROBO_ESPERA_USUARIO) e segue com o check-in. Sem tecla e sem clique do robo na ficha.
+        pendencias: (pedido no imperativo, no infinitivo) de cada coisa que falta (ECCN, Drawing Code)."""
         limite = float(self.config.get("ROBO_ESPERA_USUARIO", "300"))
         passo = 0.5
         try:
             self.arquivo_tela = self.tela.registrar_falha(
-                self.config, "ECCN nao escolhida pelo robo; ficha deixada aberta para o usuario") or ""
+                self.config, "falta {}; ficha deixada aberta para o usuario".format(
+                    " e ".join(p[1] for p in pendencias))) or ""
         except Exception as e:   # o registro nunca atrapalha o ciclo
             log.warning("ROBO | nao consegui registrar a tela: %s", e)
-        self._passo("FALTA VOCE: no Profile Card escolha {} na(s) ECCN ({} de {} que achei) e clique OK. Eu espero "
-                    "ate {:.0f} s e continuo sozinho com o check-in.".format(eccn, faltam, len(listas), limite))
+        self._passo("FALTA VOCE: no Profile Card {} e clique OK. Eu espero ate {:.0f} s e continuo sozinho com o "
+                    "check-in.".format(" e ".join(p[0] for p in pendencias), limite))
         ultimos = []
         for _ in range(max(1, int(limite / passo))):
             ultimos = [self.tela.valor(c) for c in listas]
@@ -527,8 +606,8 @@ class Robo(object):
                     ", ".join(repr(v or "") for v in ultimos)))
                 return
         raise ParadaManual("esperei {:.0f} s e o Profile Card continua aberto (Part Number {} e Project Code ja "
-                           "preenchidos). Falta voce: escolher {} na(s) ECCN, clicar OK e fazer o check-in (SmarTeam > "
-                           "Life Cycle > Check In)".format(limite, pn_novo, eccn))
+                           "preenchidos). Falta voce: {}, clicar OK e fazer o check-in (SmarTeam > Life Cycle > "
+                           "Check In)".format(limite, pn_novo, ", ".join(p[1] for p in pendencias)))
 
     def check_in(self) -> None:
         self._passo("menu SmarTeam > Life Cycle > Check In")
@@ -1155,9 +1234,11 @@ class TelaPywinauto(object):
 def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=None,
              anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None,
              trocas: Optional[List[TrocaRobo]] = None, depois_do_save_as: Optional[Callable[[], str]] = None,
-             vigiar: Optional[Callable[[], str]] = None) -> str:
+             vigiar: Optional[Callable[[], str]] = None, drawing_code: str = "",
+             drawing_code_afetado: Optional[str] = None) -> str:
     return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito,
-                depois_do_save_as=depois_do_save_as, vigiar=vigiar).executar(pn_antigo, pn_novo, conferir, trocas)
+                depois_do_save_as=depois_do_save_as, vigiar=vigiar, drawing_code=drawing_code,
+                drawing_code_afetado=drawing_code_afetado).executar(pn_antigo, pn_novo, conferir, trocas)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

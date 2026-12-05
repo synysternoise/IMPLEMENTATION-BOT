@@ -14,7 +14,7 @@ from ciclopn.lote import (CABECALHO, ERRO, OK, PARCIAL, Planilha, RodarNoCiclo, 
                           criar_modelo, executar_lote)
 from ciclopn.smarteam_real import SmarTeamReal
 
-from .test_smarteam_real import real
+from .test_smarteam_real import BancoFalso, real
 from .test_smarteam_real_gravacao import StoreFalso
 
 
@@ -66,6 +66,28 @@ class TesteModeloEPlanilha(BasePlanilha):
         self.assertEqual(dict(tarefas[1].trocas), {})
         self.assertIn("falta PN NOVO", tarefas[2].erro)
         self.assertIn("troca incompleta", tarefas[3].erro)
+
+    def test_drawing_code_na_ultima_coluna_vale_para_a_montagem(self):
+        self.preencher([
+            (1, "M-1", "M-2", "P-1", "P-2", None, None, None, "SA"),
+            (1, "M-1", "M-2", "S-1", "S-2"),
+            (1, "M-3", "M-4", None, None, None, None, None, "IN"),
+            (1, "M-3", "M-4", "P-1", "P-2", None, None, None, "KL"),
+        ])
+        tarefas = Planilha(self.arquivo).tarefas()
+        self.assertEqual((tarefas[0].drawing_code, tarefas[0].erro), ("SA", ""))
+        self.assertIn("DRAWING CODE KL diferente de IN da mesma montagem", tarefas[1].erro)
+
+    def test_planilha_antiga_ganha_a_coluna_drawing_code_no_fim(self):
+        from openpyxl import Workbook
+        antiga = self.tmp / "antiga.xlsx"
+        livro = Workbook()
+        livro.active.title = "LOTE"
+        livro.active.append(list(CABECALHO[:-1]))
+        livro.active.append([1, "M-1", "M-2"])
+        livro.save(str(antiga))
+        Planilha(antiga).gravar()
+        self.assertEqual(load_workbook(str(antiga))["LOTE"].cell(row=1, column=9).value, "DRAWING CODE")
 
     def test_planilha_que_nao_e_do_lote_para_com_explicacao(self):
         outra = self.tmp / "outra.xlsx"
@@ -270,6 +292,49 @@ class TesteRodarNoCiclo(unittest.TestCase):
         status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2]))
         self.assertEqual((status, seguir), (ERRO, False))
         self.assertIn("lote parado: janela aberta", texto)
+
+    def test_real_passa_o_drawing_code_da_planilha_e_o_do_afetado_ao_robo(self):
+        recebido = {}
+
+        class Rodar(RodarNoCiclo):
+            def robo(self_, a, n, conferir, checkin_feito=None, trocas=None, depois_do_save_as=None, vigiar=None,
+                     drawing_code="", drawing_code_afetado=None):
+                recebido.update(planilha=drawing_code, afetado=drawing_code_afetado)
+                return "M-2 rev NC.00"
+
+        banco = StoreFalso(self.work).banco
+        rodar = Rodar(self.config, real=True, ensaio=False, anotar=lambda t: None, catia=CatiaFalso(),
+                      criar_smarteam=lambda: SmarTeamReal(self.config, consulta=banco), pendentes=lambda: [])
+        status, texto, _ = rodar(Tarefa("M-1", "M-2", [2], drawing_code="SA"))
+        self.assertEqual(status, OK, texto)
+        self.assertEqual(recebido, {"planilha": "SA", "afetado": "IN"})
+        self.assertIn("Drawing Code SA (planilha; o afetado tem IN)", texto)
+
+    def test_real_sem_drawing_code_no_afetado_e_na_planilha_nem_comeca(self):
+        st = SmarTeamReal(self.config, consulta=BancoFalso(drawing={}))
+        rodar = RodarNoCiclo(self.config, real=True, ensaio=False, anotar=lambda t: None, catia=CatiaFalso(),
+                             criar_smarteam=lambda: st, robo=lambda *a, **k: self.fail("o robo nao pode rodar"),
+                             pendentes=lambda: [])
+        status, texto, seguir = rodar(Tarefa("M-1", "M-2", [2]))
+        self.assertEqual((status, seguir), (ERRO, True))
+        self.assertIn("nao comecei: Drawing Code vazio em M-1 no SmarTeam e na planilha", texto)
+
+    def test_ensaio_mostra_qual_drawing_code_vai_ser_usado(self):
+        st = SmarTeamReal(Config({}), consulta=BancoFalso(drawing={}))
+        rodar = RodarNoCiclo(Config({}), real=True, ensaio=True, anotar=lambda t: None, criar_smarteam=lambda: st,
+                             robo=lambda *a: self.fail("ensaio nao chama o robo"), pendentes=lambda: [])
+        status, texto, _ = rodar(Tarefa("M-1", "M-9", [2]))
+        self.assertEqual(status, "ENSAIO ERRO")
+        self.assertIn("preencha a coluna DRAWING CODE", texto)
+        status, texto, _ = rodar(Tarefa("M-1", "M-9", [2], drawing_code="SA"))
+        self.assertEqual(status, "ENSAIO OK", texto)
+        self.assertIn("Drawing Code SA (planilha; o afetado nao tem)", texto)
+        st2, _ = real()
+        rodar2 = RodarNoCiclo(Config({}), real=True, ensaio=True, anotar=lambda t: None, criar_smarteam=lambda: st2,
+                              robo=lambda *a: self.fail("ensaio nao chama o robo"), pendentes=lambda: [])
+        status, texto, _ = rodar2(Tarefa("M-1", "M-9", [2]))
+        self.assertEqual(status, "ENSAIO OK", texto)
+        self.assertIn("Drawing Code SA (do afetado)", texto)
 
     def test_ensaio_no_smarteam_real_so_le(self):
         st, _ = real()

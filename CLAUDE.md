@@ -310,6 +310,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   lote roda o nivel 1 inteiro, depois o 2... (ordem da planilha dentro do nivel). Montagem que recebe o PN NOVO de outra
   do lote tem que ter nivel maior (senao erro de preenchimento); se a de baixo deu erro, a de cima nao roda ("depende
   de"). No ensaio, troca para PN que o nivel de baixo vai criar e conferida sem a existencia (componente que sai sim).
+  **Coluna DRAWING CODE** (usuario, 2026-12-05: o Save As travou no Drawing Code do Profile Card): ultima coluna da aba
+  LOTE (criada sozinha em planilha antiga), uma por montagem. No Profile Card o Drawing Code e o campo de texto logo
+  depois do Project Code (espiao de 01/12: "CATIAV5R27", "H24", "SA"; = CN_DRAWING_CODE1 do afetado). Vazio na planilha =
+  fica o do afetado; vazio nos dois = ENSAIO ERRO / ERRO "nao comecei". O robo so escreve se o campo estiver vazio ou com
+  o do afetado; OK recusado pelo SmarTeam (ErrorForm depois do OK): fecha a mensagem e passa a ficha ao usuario.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

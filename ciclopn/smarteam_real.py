@@ -298,6 +298,14 @@ class SmarTeamReal(SmarTeam):
             TABELA_ARVORE, int(doc.id)), ("SON_OBJECT_ID", "CLASS_ID2"))
         return doc.id, sorted((str(v.get("SON_OBJECT_ID")), str(v.get("CLASS_ID2"))) for v in vinculos)
 
+    def drawing_code(self, pn: str) -> str:
+        """Drawing Code do 3D Liberado do PN (CN_DRAWING_CODE1 em TN_DOCUMENTATION; e o campo de texto logo abaixo
+        do Project Code no Profile Card: "SA" no par estudado em 2026-12-01). So leitura; vazio se nao tem."""
+        doc = self.pesquisar(pn, TIPO_3D)
+        linhas = self.sql.select("SELECT CN_DRAWING_CODE1 FROM {} WHERE OBJECT_ID = {}".format(
+            TABELA_DOCUMENTOS, int(doc.id)), ("CN_DRAWING_CODE1",))
+        return str((linhas[0].get("CN_DRAWING_CODE1") if linhas else "") or "").strip()
+
     def vinculos_ignorados(self, montagem: Documento) -> List[str]:
         """Vinculos da ultima leitura de componentes(montagem) que nao viraram componente."""
         return list(self._ignorados.get(montagem.id, []))
