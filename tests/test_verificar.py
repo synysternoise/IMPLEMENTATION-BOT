@@ -140,6 +140,39 @@ class TesteCRF(unittest.TestCase):
         self.assertIn("CATIA fechado", texto)
 
 
+class TesteSemPassosAntigos(unittest.TestCase):
+    """Foto de 2026-12-05: a sonda antiga do SmarTeam deu [ERRO] (sem peca aberta no CATIA) e assustou: nao e do lote."""
+
+    def rodar_main(self, argv):
+        with mock.patch.object(verificar, "conferir_python", return_value=True), \
+                mock.patch.object(verificar, "conferir_arquivos", return_value=[]), \
+                mock.patch.object(verificar, "conferir_bibliotecas", return_value=True), \
+                mock.patch.object(verificar, "diagnostico", return_value=True), \
+                mock.patch.object(verificar, "sonda_smarteam", return_value=False) as sonda, \
+                mock.patch.object(verificar, "ler_crfs", return_value=False) as crf, \
+                mock.patch.object(verificar, "gravar_relatorio"), \
+                mock.patch.object(verificar.sys, "argv", ["verificar.py"] + argv), \
+                contextlib.redirect_stdout(io.StringIO()):
+            verificar._saida.clear()
+            codigo = verificar.main()
+        texto = "\n".join(verificar._saida)
+        verificar._saida.clear()
+        return codigo, texto, sonda, crf
+
+    def test_sem_opcao_nao_roda_sonda_nem_crf_e_diz_tudo_certo(self):
+        codigo, texto, sonda, crf = self.rodar_main([])
+        self.assertEqual(codigo, 0)
+        self.assertIn("TUDO CERTO", texto)
+        sonda.assert_not_called()
+        crf.assert_not_called()
+
+    def test_sonda_e_crf_so_quando_pedidos(self):
+        codigo, texto, sonda, crf = self.rodar_main(["--sonda", "--crf"])
+        sonda.assert_called_once()
+        crf.assert_called_once()
+        self.assertEqual(codigo, 1)
+
+
 class TesteSaida(unittest.TestCase):
     def test_recuado_tira_a_hora_do_log_e_a_linha_de_inicio(self):
         texto = "12:00:00 | INFO  | INICIO | comando: x\n12:00:01 | INFO  | DIAG | CATIA: V5 R32\nPedido: y"

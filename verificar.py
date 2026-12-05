@@ -5,11 +5,10 @@ Uso:  python verificar.py        (ou no PyCharm: botao direito > Run 'verificar'
 So leitura: nao cria, nao salva e nao envia nada no CATIA nem no SmarTeam. Nao roda o ciclo.
 Pode rodar quantas vezes precisar. O resultado tambem fica em C:\\CicloPN\\relatorio_pc.txt.
 
-Passo 1: diagnostico do CATIA/SmarTeam e leitura do CRF que estiver em C:\\CicloPN\\crf\\.
-Passo 2: sonda do SmarTeam (so le): classes do banco e, para uma peca, uma montagem e um
-desenho abertos no CATIA, o objeto do SmarTeam com atributos, revisoes e onde e usado.
-Passo 3 (agora): estudo do Save As feito a mao (so le): python -m ciclopn estudo-save-as --crf <arquivo>,
-e Copy File de um PN para uma pasta de teste: python -m ciclopn copiar-pn <PN> --catia.
+Confere: arquivos (MANIFESTO), bibliotecas e diagnostico do CATIA/SmarTeam (conexao). E o que o lote precisa.
+Opcional (so le): --crf le o CRF que estiver em C:\\CicloPN\\crf\\; --sonda roda a sonda antiga do SmarTeam
+(Fase 0: classes do banco e o objeto de uma peca aberta no CATIA). Sem peca aberta a sonda nao acha objeto:
+isso nao e problema do lote.
 """
 import hashlib
 import os
@@ -346,8 +345,9 @@ def main() -> int:
     tudo_certo = not problemas and bibliotecas
     if tudo_certo:
         diag = diagnostico()
-        sonda = sonda_smarteam() if diag else False
-        crf = ler_crfs()
+        # Sonda (Fase 0) e CRF so quando pedidos: sem peca aberta a sonda "nao acha objeto" e o lote usa a planilha
+        sonda = sonda_smarteam() if diag and "--sonda" in sys.argv else True
+        crf = ler_crfs() if "--crf" in sys.argv else True
         tudo_certo = diag and sonda and crf
     mostrar()
     if tudo_certo:
