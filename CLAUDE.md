@@ -351,6 +351,14 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Replace), anota o texto nos avisos e a troca e conferida no CATIA. Fora da troca (Save As, gravacao, check-in) o
   mesmo relatorio para o robo sem clicar e segura o lote (janelas_pendentes). Texto completo da linha: a confirmar
   pelo log (o robo grava os controles da janela).
+  **Lote real seguinte (mesmo dia, 3 OK, 3 ERRO, 1 pulada):** montagem de nivel 7 parou na trava do Save As: o CATIA
+  avisou "documento liberado modificado na sessao", o robo deu Cancel, nada gravado. Causa ainda nao sabida. Achado: a
+  montagem que dava ERRO no robo ficava carregada no CATIA (so a OK era fechada) e podia sujar a sessao das proximas.
+  Agora: depois de ERRO sem janela aberta, o lote anota os documentos modificados da arvore e fecha a montagem se ela
+  ainda for o liberado (somente leitura); antes do Save As o ciclo anota se o liberado ja estava aberto na sessao e
+  quais documentos da arvore estao modificados (`na_sessao`, `modificados_na_arvore`: Saved False). So log, nao bloqueia
+  (VALIDAR no R32 se Saved acompanha o aviso). Hipotese a testar: o "Impacts On Replace" (OK = todas as instancias)
+  troca o componente tambem em outros documentos carregados na sessao.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

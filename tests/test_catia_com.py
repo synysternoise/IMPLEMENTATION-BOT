@@ -118,6 +118,29 @@ class TesteSessao(unittest.TestCase):
             self.catia([self.doc(str(alvo), salvo=False)])._conferir_sessao(alvo)
         self.catia([self.doc(str(alvo)), self.doc("C:/Outra/X.CATPart")])._conferir_sessao(alvo)   # ok
 
+    def test_na_sessao_diz_se_ja_esta_aberto_e_modificado(self):
+        catia = self.catia([self.doc("C:/Work/M-1.CATProduct", salvo=False), self.doc("C:/Work/M-2.CATProduct")])
+        self.assertEqual(catia.na_sessao(Path("C:/Work/M-1.CATProduct")), "aberto e modificado")
+        self.assertEqual(catia.na_sessao(Path("C:/Work/M-2.CATProduct")), "aberto")
+        self.assertEqual(catia.na_sessao(Path("C:/Work/M-3.CATProduct")), "")
+
+    def test_modificados_na_arvore_percorre_os_componentes_uma_vez_por_documento(self):
+        def no(caminho, salvo, filhos=()):
+            documento = self.doc(caminho, salvo)
+            referencia = type("Ref", (), {})()
+            referencia.Parent = documento
+            referencia.Products = Colecao(filhos)
+            documento.Product = referencia
+            return type("Inst", (), {"ReferenceProduct": referencia})(), documento
+
+        peca, _ = no("C:/Work/P-1.CATPart", False)
+        norma, _ = no("C:/Work/N-1.CATPart", True)
+        sub, _ = no("C:/Work/S-1.CATProduct", True, [peca, norma])
+        quebrado = type("Inst", (), {})()                 # componente nao carregado: sem ReferenceProduct
+        _, raiz = no("C:/Work/M-1.CATProduct", False, [sub, peca, quebrado])
+        self.assertEqual(self.catia([]).modificados_na_arvore(raiz), ["C:/Work/M-1.CATProduct", "C:/Work/P-1.CATPart"])
+        self.assertTrue(self.catia([]).somente_leitura(DocumentoCOM("x", somente_leitura=True)))
+
 
 class Colecao(object):
     def __init__(self, itens):

@@ -333,6 +333,22 @@ class TestePrepararComRobo(TesteProductDePontaAPonta):
         self.assertTrue(any("aberto sem nenhuma alteracao" in p for p in r.passos))
         self.assertIsNotNone(r.depois_do_save_as)
 
+    def test_liberado_ja_aberto_ou_modificado_na_sessao_fica_no_log_antes_do_save_as(self):
+        class CatiaSessao(CatiaFalso):
+            def na_sessao(self, caminho):
+                return "aberto e modificado"
+
+            def modificados_na_arvore(self, documento):
+                return ["C:\\Work\\M-1.CATProduct", "C:\\Work\\P-1.CATPart"]
+
+        ciclo = Ciclo(self.config, self.st, CatiaSessao(), crf_itens=itens_da_crf(), so_3d=True, trocas_pelo_robo=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        passos = " | ".join(r.passos)
+        self.assertIn("M-1.CATProduct ja estava aberto e modificado no CATIA antes do ciclo", passos)
+        self.assertIn("2 documento(s) da arvore de M-1 ja modificado(s) na sessao do CATIA antes do Save As (o Save As "
+                      "vai recusar): M-1.CATProduct, P-1.CATPart", passos)
+
     def test_nada_e_alterado_antes_de_conferir_o_documento_novo(self):
         from ciclopn.catia.base import ErroCatia
         from ciclopn.erros import ErroCicloPN

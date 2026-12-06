@@ -58,6 +58,18 @@ class Catia(ABC):
         ou no Part Number, e nao o arquivo do liberado). Senao ErroCatia: nada pode ser alterado."""
         raise ErroCatia("documento_novo_ativo nao existe neste CATIA")
 
+    def na_sessao(self, caminho: Any) -> str:
+        """O arquivo ja esta aberto nesta sessao do CATIA? "" (nao), "aberto" ou "aberto e modificado". So leitura."""
+        return ""
+
+    def modificados_na_arvore(self, documento: Any) -> List[str]:
+        """Documentos da arvore (raiz e componentes carregados) que o CATIA marca como modificados. So leitura."""
+        return []
+
+    def somente_leitura(self, documento: Any) -> bool:
+        """O documento esta aberto somente leitura (o liberado copiado do vault)?"""
+        return False
+
     def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
         """Troca os parametros do documento com 'filtro' no nome para 'valor'; devolve o que fez (uma linha por
         parametro, inclusive o que nao deu). Padrao: nada (CATIA falso sem parametros)."""

@@ -33,6 +33,12 @@ from .smarteam import SmarTeam
 log = logging.getLogger("ciclopn.ciclo")
 
 
+def _resumo_lista(nomes: List[str], limite: int = 8) -> str:
+    """Os primeiros nomes de arquivo (sem a pasta) e quantos sobraram."""
+    curtos = [Path(str(n)).name for n in nomes]
+    return ", ".join(curtos[:limite]) + (" (+{})".format(len(curtos) - limite) if len(curtos) > limite else "")
+
+
 @dataclass
 class ResultadoCiclo:
     sucesso: bool
@@ -321,7 +327,17 @@ class Ciclo:
     def _preparar(self, pedido: PedidoMudanca, plano: dict) -> None:
         doc3d: Documento = plano["doc3d"]
         arquivo = self.st.caminho(doc3d)
+        antes = self.catia.na_sessao(arquivo)
         documento = self._abrir(arquivo)
+        # Lote real de 2026-12-05: no Save As o CATIA avisou que o liberado estava modificado na sessao (o robo deu
+        # Cancel, nada gravado). Fica no log, antes do Save As, se ele ja estava aberto e o que esta modificado.
+        if antes:
+            self._passo("ATENCAO: {} ja estava {} no CATIA antes do ciclo (o ciclo usa o da sessao)".format(
+                arquivo.name, antes))
+        modificados = self.catia.modificados_na_arvore(documento)
+        if modificados:
+            self._passo("ATENCAO: {} documento(s) da arvore de {} ja modificado(s) na sessao do CATIA antes do Save As "
+                        "(o Save As vai recusar): {}".format(len(modificados), doc3d.pn, _resumo_lista(modificados)))
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
         # SmarTeam real (2026-12-05): nada muda no documento antes do Save As. Aberto, ele e o Liberado; um Save As
         # com o liberado alterado na sessao (componente trocado por arquivo) tirou o componente da arvore do liberado.

@@ -515,6 +515,26 @@ class RodarNoCiclo(object):
         self._dados["arvore_do_liberado"] = "igual antes e depois (ID {}, {} vinculo(s))".format(antes[0], len(antes[1]))
         return status, texto, continuar
 
+    def _limpar_depois_do_erro(self, documento: Any) -> str:
+        """Robo parou com erro e o lote segue. Lote real de 2026-12-05: no Save As o CATIA avisou que o liberado estava
+        modificado na sessao. Antes, so a montagem que deu OK era fechada; a que deu erro ficava carregada no CATIA e
+        podia sujar a sessao da proxima. Agora: anota os documentos modificados da arvore e fecha a montagem se ela
+        ainda for o liberado (somente leitura: nada dela pode ser gravado). Documento novo (gravavel) fica aberto."""
+        if documento is None or self._catia is None:
+            return ""
+        texto = ""
+        try:
+            modificados = self._catia.modificados_na_arvore(documento)
+            if modificados:
+                from .ciclo import _resumo_lista
+                texto = " | modificados na sessao do CATIA: {}".format(_resumo_lista(modificados))
+            if self._catia.somente_leitura(documento):
+                self._catia.fechar(documento)
+                self.anotar("    liberado fechado no CATIA sem salvar (a proxima montagem comeca limpa)")
+        except Exception as e:   # limpeza: nunca esconde o erro da montagem
+            log.warning("LOTE | limpeza depois do erro falhou: %s", e)
+        return texto
+
     def dados_do_relatorio(self, tarefa: Tarefa, status: str) -> Dict[str, Any]:
         """O que vai para o resultado_<PN NOVO>.json alem da planilha: lido de novo do banco depois da montagem
         (revisao liberada do afetado; revisao, ID, estado e componentes do novo se deu OK). So leitura."""
@@ -596,7 +616,7 @@ class RodarNoCiclo(object):
             abertas = self.pendentes()
             if abertas:
                 return ERRO, texto + " | lote parado: janela aberta na tela ({})".format(", ".join(abertas)), False
-            return ERRO, texto, True
+            return ERRO, texto + self._limpar_depois_do_erro(resultado.documento_aberto), True
         if final.startswith("parcial"):
             return PARCIAL, final[len("parcial - "):], False
         if resultado.documento_aberto is not None and self._catia is not None:

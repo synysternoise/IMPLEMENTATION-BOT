@@ -293,6 +293,32 @@ class TesteRodarNoCiclo(unittest.TestCase):
         self.assertEqual((status, seguir), (ERRO, False))
         self.assertIn("lote parado: janela aberta", texto)
 
+    def test_erro_do_robo_sem_janela_fecha_o_liberado_e_anota_os_modificados(self):
+        # Lote real de 2026-12-05: o CATIA avisou no Save As que o liberado estava modificado na sessao (Cancel). A
+        # montagem que da erro nao pode ficar carregada sujando a sessao da proxima.
+        class CatiaSessao(CatiaFalso):
+            leitura = True
+
+            def modificados_na_arvore(self, documento):
+                return ["C:\\Work\\M-1.CATProduct", "C:\\Work\\P-1.CATPart"]
+
+            def somente_leitura(self, documento):
+                return self.leitura
+
+        def robo(a, n, conferir, trocas=None):
+            raise ErroCicloPN("o CATIA avisou que o documento liberado esta modificado na sessao: cliquei Cancel")
+
+        catia = CatiaSessao()
+        status, texto, seguir = self.rodador(robo, catia=catia)(Tarefa("M-1", "M-2", [2]))
+        self.assertEqual((status, seguir), (ERRO, True))
+        self.assertIn("modificados na sessao do CATIA: M-1.CATProduct, P-1.CATPart", texto)
+        self.assertEqual(catia.abertos, [])                 # liberado fechado sem salvar
+        catia = CatiaSessao()
+        catia.leitura = False                               # documento novo (gravavel): fica aberto
+        status, texto, seguir = self.rodador(robo, catia=catia)(Tarefa("M-1", "M-2", [2]))
+        self.assertEqual((status, seguir), (ERRO, True))
+        self.assertEqual(len(catia.abertos), 1)
+
     def test_real_passa_o_drawing_code_da_planilha_e_o_do_afetado_ao_robo(self):
         recebido = {}
 

@@ -439,12 +439,70 @@ class CatiaCOM(Catia):
                 raise ErroCatia("{} esta aberto e modificado no CATIA: salve pelo SmarTeam ou feche sem salvar e rode "
                                 "de novo".format(caminho.name))
 
+    def na_sessao(self, caminho: Any) -> str:
+        doc = self._ja_aberto(Path(caminho))
+        if doc is None:
+            return ""
+        try:
+            return "aberto" if bool(doc.Saved) else "aberto e modificado"
+        except Exception:
+            return "aberto"
+
+    def modificados_na_arvore(self, documento: Any) -> List[str]:
+        """Lote real de 2026-12-05: o CATIA avisou no Save As que o liberado estava modificado na sessao (robo deu
+        Cancel). Lista os documentos da arvore com Saved False (raiz e componentes carregados), para saber qual. So
+        leitura; componente nao carregado ou que nao responde fica de fora. VALIDAR no R32 se Saved acompanha o aviso."""
+        vistos, saida = set(), []
+
+        def novo(doc: Any) -> bool:
+            try:
+                nome = str(doc.FullName)
+            except Exception:
+                return False
+            if nome.lower() in vistos:
+                return False
+            vistos.add(nome.lower())
+            try:
+                if not bool(doc.Saved):
+                    saida.append(nome)
+            except Exception:
+                pass
+            return True
+
+        novo(documento)
+        try:
+            pilha = [documento.Product]
+        except Exception:
+            return saida
+        while pilha and len(vistos) < 5000:
+            produto = pilha.pop()
+            try:
+                filhos = produto.Products
+                total = int(filhos.Count)
+            except Exception:
+                continue
+            for i in range(1, total + 1):
+                try:
+                    referencia = filhos.Item(i).ReferenceProduct
+                    doc = referencia.Parent
+                except Exception:
+                    continue
+                if novo(doc):
+                    pilha.append(referencia)
+        return saida
+
+    def somente_leitura(self, documento: Any) -> bool:
+        try:
+            return bool(documento.ReadOnly)
+        except Exception:
+            return False
+
     def _ja_aberto(self, caminho: Path) -> Any:
-        alvo = str(caminho).lower()
+        alvo = os.path.normcase(os.path.abspath(str(caminho)))
         for i in range(1, self.app.Documents.Count + 1):
             doc = self.app.Documents.Item(i)
             try:
-                if str(doc.FullName).lower() == alvo:
+                if os.path.normcase(os.path.abspath(str(doc.FullName))) == alvo:
                     return doc
             except Exception:
                 continue
