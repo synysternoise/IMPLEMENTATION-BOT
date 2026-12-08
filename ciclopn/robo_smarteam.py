@@ -39,6 +39,7 @@ e grava log; nada e clicado as cegas. Clique de mouse (quando o clique pelo Wind
 a janela da frente for a do proprio controle; nada e clicado em janela bloqueada por outra; tecla so com o foco
 conferido (2026-12-05: o clique no botao SmarTeam caiu na File Selection aberta por cima da Browse).
 """
+import contextlib
 import json
 import logging
 import re
@@ -666,6 +667,7 @@ class Robo(object):
         # Voltas seguidas sem a janela para dar a gravacao por terminada (cada volta ~2 s).
         voltas_quieto = max(3, int(float(self.config.get("ROBO_GRAVACAO_QUIETO", "6")) / 2))
         quieto, viu_gravacao = 0, False
+        inicio = time.monotonic()
         for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
             self._relatorio_de_operacoes("na gravacao do " + momento, continuar=False)
             self._save_interrompido(momento)
@@ -688,6 +690,8 @@ class Robo(object):
                 continue
             quieto += 1
             if quieto >= (voltas_quieto if viu_gravacao else 3) and (viu_gravacao or volta >= 5):
+                log.info("ROBO | tempo: gravacao do %s %.1f s em %d volta(s); janela SmarTeam Save %s", momento,
+                         time.monotonic() - inicio, volta + 1, "vista" if viu_gravacao else "NAO vista (titulo exato)")
                 return
             self.tela.pausa(1)
         raise ErroRobo("a gravacao do SmarTeam ({}, janela SmarTeam Save) nao terminou em {:.0f} s (ROBO_ESPERA_"
@@ -1025,9 +1029,13 @@ class Robo(object):
     def check_in(self) -> None:
         self._esperar_smarteam_livre("antes do check-in")
         self._passo("menu SmarTeam > Life Cycle > Check In")
+        inicio = time.monotonic()
         self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
+        depois_do_menu = time.monotonic()
         espera = self.espera if self.checkin_feito is None else min(self.espera, 20.0)
         janela = self._esperar_janela_check_in(espera)
+        log.info("ROBO | tempo: menu Check In %.1f s; janela do Check In %s %.1f s depois do menu",
+                 depois_do_menu - inicio, "vista" if janela is not None else "NAO vista", time.monotonic() - depois_do_menu)
         if janela is None:
             self._check_in_pelo_usuario("a janela do Check In abriu dentro do SmarTeam e o robo nao consegue achar "
                                         "o botao dela")
@@ -1039,11 +1047,13 @@ class Robo(object):
                     # A janela do check-in fica dentro do SmarTeam, que pode estar atras do CATIA: clique pelo
                     # Windows primeiro; se a operacao nao comecar e a janela continuar aberta, clique de mouse.
                     self._passo("janela '{}': clicando {} (pelo Windows)".format(janela.titulo, nome))
+                    clique = time.monotonic()
                     self.tela.clicar(janela, nome, por_mensagem=True)
                     if not self._esperar_fim_check_in() and self.tela.aberta(janela, 1) and self.tela.tem(janela, nome):
                         self._passo("check-in nao comecou; clicando {} com o mouse".format(nome))
                         self.tela.clicar(janela, nome)
                         self._esperar_fim_check_in()
+                    log.info("ROBO | tempo: do clique no %s ate o robo seguir %.1f s", nome, time.monotonic() - clique)
                     return
             self.tela.pausa(2)
         if self.checkin_feito is not None:
@@ -1117,6 +1127,21 @@ class Robo(object):
 
     def executar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None,
                  trocas: Optional[List[TrocaRobo]] = None) -> str:
+        inicio = time.monotonic()
+        try:
+            return self._executar_e_tratar(pn_antigo, pn_novo, conferir, trocas)
+        finally:
+            log.info("ROBO | tempo: robo inteiro %.1f s", time.monotonic() - inicio)
+            resumo = getattr(self.tela, "resumo_olhadas", None)
+            if resumo is not None:
+                try:
+                    for linha in resumo():
+                        log.info("ROBO | tempo das olhadas: %s", linha)
+                except Exception as e:   # so log: nunca muda o resultado
+                    log.info("ROBO | tempo das olhadas nao calculado: %s", e)
+
+    def _executar_e_tratar(self, pn_antigo: str, pn_novo: str, conferir: Optional[Callable[[], str]] = None,
+                           trocas: Optional[List[TrocaRobo]] = None) -> str:
         try:
             return self._executar(pn_antigo, pn_novo, conferir, trocas or [])
         except ParadaManual as e:
@@ -1147,27 +1172,51 @@ class Robo(object):
         A arvore do liberado e vigiada depois do Save As e depois do check-in."""
         self.pns_da_montagem = {pn_antigo.strip().upper(), pn_novo.strip().upper()}
         self.recriar_pendentes = set()
-        self.save_as(pn_novo)
-        self.ate_o_profile_card(pn_antigo)
-        self.profile_card(pn_antigo, pn_novo)
-        self.esperar_gravacao()
-        self.tratar_erros(aceitar_obrigatorio=False)
-        self._vigiar("depois do Save As")
+        # "ROBO | tempo: <etapa>" no log de cada etapa (pedido do usuario, 2026-12-08: acompanhar os tempos); so log.
+        with self._tempo("Save As (menu ate clicar Save)"):
+            self.save_as(pn_novo)
+        with self._tempo("Save ate o Profile Card"):
+            self.ate_o_profile_card(pn_antigo)
+        with self._tempo("Profile Card (preencher e OK)"):
+            self.profile_card(pn_antigo, pn_novo)
+        with self._tempo("gravacao do Save As"):
+            self.esperar_gravacao()
+        with self._tempo("espera de erro depois da gravacao"):
+            self.tratar_erros(aceitar_obrigatorio=False)
+        with self._tempo("vigia depois do Save As"):
+            self._vigiar("depois do Save As")
         if self.depois_do_save_as is not None:
-            try:
-                self._passo(self._no_catia(self.depois_do_save_as, "depois do Save As"))
-            except Exception as e:
-                raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
-        self.trocar_componentes(trocas or [])
-        self.check_in()
-        self._save_interrompido("check-in")
-        self._relatorio_de_operacoes("no check-in", continuar=False)
-        self.tratar_erros(aceitar_obrigatorio=False)
-        self._vigiar("depois do check-in")
-        final = conferir() if conferir is not None else ""
+            with self._tempo("PN e ECCN no CATIA"):
+                try:
+                    self._passo(self._no_catia(self.depois_do_save_as, "depois do Save As"))
+                except Exception as e:
+                    raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
+        with self._tempo("troca(s) de componente"):
+            self.trocar_componentes(trocas or [])
+        with self._tempo("check-in (menu ate o fim)"):
+            self.check_in()
+        with self._tempo("conferencias depois do check-in (janelas e espera de erro)"):
+            self._save_interrompido("check-in")
+            self._relatorio_de_operacoes("no check-in", continuar=False)
+            self.tratar_erros(aceitar_obrigatorio=False)
+        with self._tempo("vigia depois do check-in"):
+            self._vigiar("depois do check-in")
+        with self._tempo("conferencia final no banco"):
+            final = conferir() if conferir is not None else ""
         if self.avisos:
             final += " | avisos do SmarTeam na gravacao: " + "; ".join(self.avisos)
         return final
+
+    @contextlib.contextmanager
+    def _tempo(self, etapa: str):
+        """Mede a etapa e grava "ROBO | tempo: <etapa> X s" no log (tambem quando ela para com erro). So log."""
+        inicio = time.monotonic()
+        try:
+            yield
+        except BaseException:
+            log.info("ROBO | tempo: %s %.1f s (parou nesta etapa)", etapa, time.monotonic() - inicio)
+            raise
+        log.info("ROBO | tempo: %s %.1f s", etapa, time.monotonic() - inicio)
 
     def _vigiar(self, momento: str) -> None:
         """Arvore do liberado igual a foto de antes? Se mudou, para na hora (ErroRobo)."""
@@ -1311,12 +1360,41 @@ class TelaPywinauto(object):
 
     def esperar(self, classe: str = "", titulo: str = "", titulo_comeca: str = "", ident: str = "",
                 segundos: float = 60, obrigatoria: bool = True, rapido: bool = False):
+        """Espera a janela. Guarda quanto tempo cada procura levou (resumo_olhadas, so para o log)."""
+        inicio = time.monotonic()
+        nome = ident or classe or titulo or titulo_comeca
+        achou = False
+        try:
+            achada = self._esperar(classe, titulo, titulo_comeca, ident, segundos, obrigatoria, rapido, nome)
+            achou = achada is not None
+            return achada
+        finally:
+            conta = self.__dict__.setdefault("_olhadas", {}).setdefault(nome, [0, 0.0, 0.0, 0, 0])
+            gasto = time.monotonic() - inicio
+            conta[0] += 1
+            conta[1] += gasto
+            conta[2] = max(conta[2], gasto)
+            conta[4] += 1 if achou else 0
+
+    def resumo_olhadas(self) -> List[str]:
+        """Procuras de janela desde o ultimo resumo, da que mais gastou tempo para a que menos (no maximo 10), e zera."""
+        olhadas = self.__dict__.pop("_olhadas", {})
+        linhas = []
+        for nome, (vezes, total, maior, varreduras, achadas) in sorted(olhadas.items(), key=lambda i: -i[1][1])[:10]:
+            linhas.append("{}: {} procura(s), {:.1f} s no total, a mais lenta {:.1f} s, achada {} vez(es), {} "
+                          "varredura(s) da automacao".format(nome, vezes, total, maior, achadas, varreduras))
+        return linhas
+
+    def _esperar(self, classe: str, titulo: str, titulo_comeca: str, ident: str, segundos: float, obrigatoria: bool,
+                 rapido: bool, nome: str):
         fim = time.monotonic() + segundos
         while time.monotonic() < fim:
             achada = self._pelo_windows(classe, titulo, titulo_comeca)
             if achada is not None:
                 return achada
             varrer = self._varrer_automacao(rapido and not ident, (classe, titulo, titulo_comeca))
+            if varrer:
+                self.__dict__.setdefault("_olhadas", {}).setdefault(nome, [0, 0.0, 0.0, 0, 0])[3] += 1
             for w in (self.desktop.windows(visible_only=True) if varrer else []):
                 info = w.element_info
                 nome = str(info.name or "")

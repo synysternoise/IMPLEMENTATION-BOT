@@ -1209,3 +1209,48 @@ class TesteVarreduraDaAutomacao(unittest.TestCase):
                 self.assertEqual(tela.esperar(titulo="Save", segundos=1, obrigatoria=False, rapido=rapido),
                                  "pelo windows")
             self.assertEqual(varreduras, [])
+
+
+class TesteTemposNoLog(unittest.TestCase):
+    """Pedido do usuario (2026-12-08): acompanhar os tempos. O robo grava "ROBO | tempo: ..." de cada etapa e o
+    resumo das procuras de janela; nada disso muda o que o robo faz."""
+
+    def test_cada_etapa_e_o_robo_inteiro_no_log(self):
+        tela = TelaFalsa()
+        with self.assertLogs("ciclopn.robo", "INFO") as registro:
+            Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None).executar(
+                "P-501", "P-519", lambda: "ok")
+        texto = "\n".join(registro.output)
+        for etapa in ("Save As (menu ate clicar Save)", "Save ate o Profile Card", "Profile Card (preencher e OK)",
+                      "gravacao do Save As", "troca(s) de componente", "check-in (menu ate o fim)",
+                      "conferencia final no banco", "robo inteiro", "menu Check In"):
+            self.assertIn("tempo: " + etapa, texto)
+
+    def test_etapa_que_para_tambem_mede(self):
+        tela = TelaFalsa(aviso_catia=True)   # sem vigia: Cancel e para no Save As
+        with self.assertLogs("ciclopn.robo", "INFO") as registro:
+            with self.assertRaises(ErroRobo):
+                Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None).executar("P-501", "P-519")
+        texto = "\n".join(registro.output)
+        self.assertIn("tempo: Save As (menu ate clicar Save)", texto)
+        self.assertIn("(parou nesta etapa)", texto)
+        self.assertIn("tempo: robo inteiro", texto)
+
+    def test_resumo_das_procuras_de_janela(self):
+        relogio = RelogioFalso(0.0)
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        tela.desktop = SimpleNamespace(windows=lambda visible_only=True: [])
+
+        def pelo_windows(classe, titulo, titulo_comeca):
+            relogio.agora += 2.0   # cada olhada leva 2 s
+            return "achada" if titulo == "Profile Card" else None
+
+        tela._pelo_windows = pelo_windows
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            tela.esperar(titulo="Error", segundos=0.3, obrigatoria=False)
+            tela.esperar(titulo="Error", segundos=0.3, obrigatoria=False)
+            tela.esperar(titulo="Profile Card", segundos=1)
+        linhas = tela.resumo_olhadas()
+        self.assertTrue(linhas[0].startswith("Error: 2 procura(s), 4.0 s no total, a mais lenta 2.0 s, achada 0"))
+        self.assertIn("Profile Card: 1 procura(s), 2.0 s no total", linhas[1])
+        self.assertEqual(tela.resumo_olhadas(), [])   # zera depois do resumo

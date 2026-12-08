@@ -123,12 +123,15 @@ def main(argv=None) -> int:
 
     sub.add_parser("janela", help="janela (interface) para rodar o lote")
 
+    p = sub.add_parser("tempos", help="tempo de cada etapa por montagem, lido de um log (so leitura)")
+    p.add_argument("log", nargs="?", type=Path, help="arquivo de log (padrao: o mais recente com montagem)")
+
     p = sub.add_parser("espiar", help="espiao de telas (so le): grava as janelas do Save As/Profile Card/check-in")
     p.add_argument("--minutos", type=float, default=20.0)
 
     args = parser.parse_args(argv)
     config = Config.carregar(args.raiz)
-    configurar_log(config, "comando: {}".format(" ".join(sys.argv[1:] if argv is None else argv)))
+    args.arquivo_log = configurar_log(config, "comando: {}".format(" ".join(sys.argv[1:] if argv is None else argv)))
 
     try:
         return _executar(args, config)
@@ -309,6 +312,17 @@ def _executar(args, config: Config) -> int:
     if args.comando == "janela":
         from .janela import abrir
         abrir(config)
+        return 0
+
+    if args.comando == "tempos":
+        from .tempos import executar as tempos
+        try:
+            lido, texto = tempos(Path(str(config.raiz)), args.log, getattr(args, "arquivo_log", None))
+        except (FileNotFoundError, OSError) as e:
+            print("ERRO: {}".format(e))
+            return 1
+        print(texto)
+        print("\nGravado em {} (me mande esse arquivo ou cole o texto)".format(Path(str(config.raiz)) / "tempos.txt"))
         return 0
 
     if args.comando == "espiar":

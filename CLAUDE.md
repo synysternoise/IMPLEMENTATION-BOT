@@ -396,6 +396,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   vista e PN escrito. **NAO aplicar na gravacao/check-in sem antes resolver o titulo:** `esperar(titulo="SmarTeam
   Save")` e igualdade exata e a janela real chama "SmarTeam Save 1/5 - ..." (nenhum "SmarTeam gravando" no log):
   hoje so a lentidao das voltas segura o robo enquanto o SmarTeam grava; voltas rapidas soltariam o robo antes.
+  **Acompanhar tempos (usuario, mesmo dia: "vamos trackeando os tempos"):** o robo grava "ROBO | tempo: <etapa> X s"
+  de cada etapa (Save As, ate a ficha, ficha, gravacao com voltas e se viu a janela, espera de erro, vigias, PN/ECCN no
+  CATIA, trocas, check-in com menu/janela/clique, conferencia, robo inteiro) e, no fim, "tempo das olhadas" (procuras
+  de janela que mais gastaram: vezes, total, mais lenta, varreduras da automacao). `python -m ciclopn tempos [log]`
+  (ciclopn/tempos.py, so leitura) le o log mais recente com montagem e mostra/grava <raiz>\tempos.txt: etapas por
+  montagem pela hora das linhas, a maior marcada, media do lote e as linhas do robo. Ciclo de melhoria: lote ->
+  tempos.txt -> atacar a maior etapa com mudanca que nao muda decisao -> lote de novo.
   Velocidade (usuario, mesmo dia: "so se tiver muita certeza de que nao afeta o resto"): `TelaPywinauto.esperar` nao
   dorme mais 0,5 s depois da ultima olhada (mesmas olhadas, mesmo resultado; teste compara com o laco antigo). Ganho
   de ate 0,5 s por espera opcional (sao dezenas por montagem). NAO mexido sem medir no real: pausas depois de
@@ -484,6 +491,7 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
 | `ciclopn/smarteam_regras.py` | Regras sobre as linhas da pesquisa por PN (liberado, iteracao, desenho principal), sem COM |
 | `ciclopn/profile_card.py` | Campos do Profile Card do documento novo na reidentificacao (copia do afetado, PN novo, aprovacao apagada, EAR99) |
 | `ciclopn/lote.py` | Lote pela planilha modelo: le as montagens, roda o ciclo + robo, grava STATUS/ERRO e pinta a linha |
+| `ciclopn/tempos.py` | Tempo de cada etapa por montagem lido do log (`tempos`), grava `<raiz>\tempos.txt` |
 | `ciclopn/relatorio.py` | Relatorio JSON de cada montagem do lote: `resultados\resultado_<PN NOVO>.json` ao lado da planilha |
 | `ciclopn/janela.py` | Janela (tkinter) do lote: escolher planilha, conferir ou executar, acompanhar; CicloPN.bat abre |
 | `ciclopn/sonda_smarteam.py` | Sonda do SmarTeam real, so leitura (`python -m ciclopn sonda-smarteam`) |
