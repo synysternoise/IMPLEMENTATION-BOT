@@ -21,7 +21,7 @@ Modo ensaio: so valida e mostra o plano, nao cria nada.
 """
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
 from .catia.base import Catia
@@ -35,7 +35,7 @@ log = logging.getLogger("ciclopn.ciclo")
 
 def _resumo_lista(nomes: List[str], limite: int = 8) -> str:
     """Os primeiros nomes de arquivo (sem a pasta) e quantos sobraram."""
-    curtos = [Path(str(n)).name for n in nomes]
+    curtos = [PureWindowsPath(str(n)).name for n in nomes]
     return ", ".join(curtos[:limite]) + (" (+{})".format(len(curtos) - limite) if len(curtos) > limite else "")
 
 
