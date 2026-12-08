@@ -478,21 +478,36 @@ class Robo(object):
 
     def save_as(self, pn_novo: str) -> None:
         """Save As antes de qualquer mudanca. Se o CATIA perguntar (janela "Save") se continua com documento modificado
-        em modo somente leitura, o liberado foi alterado na sessao: Cancel e para. O campo File Name (ultimo SMTEdit
-        da janela) pode vir vazio: recebe o PN novo."""
+        em modo somente leitura: OK, como o usuario faz (2026-12-08), com o texto da janela no log e so com a arvore do
+        liberado vigiada (vigiar); sem vigia, ou ROBO_AVISO_SAVE_AS=CANCEL, Cancel e para. O campo File Name (ultimo
+        SMTEdit da janela) pode vir vazio: recebe o PN novo."""
         self._passo("menu SmarTeam > Save As...")
         self.tela.menu_catia(["SmarTeam", "Save As..."])
         janela = None
+        oks_no_aviso = 0
         for _ in range(max(1, int(self.espera / 2))):
             self._relatorio_de_operacoes("no Save As", continuar=False)
             aviso = self.tela.esperar(titulo="Save", segundos=1, obrigatoria=False)
             if aviso is not None:
-                # 2026-12-05: com o Save As primeiro nada foi alterado; esse aviso ("modified but in read-only mode")
-                # quer dizer que o liberado esta modificado na sessao. Foi com ele que o liberado perdeu um componente.
+                # Aviso "modified but in read-only mode". 2026-12-05: virou trava (Cancel), porque um Save As com o
+                # liberado alterado tirou um componente da arvore dele. Lote real de 2026-12-08: apareceu sem nada
+                # alterado pelo ciclo (montagens de baixo ja com Save As e check-in na mesma sessao); o usuario sempre
+                # clica OK e da certo. Agora OK, com a arvore do liberado conferida logo depois do Save As (_vigiar).
+                self._registrar_janela(aviso, "aviso do CATIA no Save As")
+                if self._ok_no_aviso_do_save_as() and oks_no_aviso < 2 and self.tela.tem(aviso, "OK"):
+                    oks_no_aviso += 1
+                    self._passo("aviso do CATIA no Save As (documento somente leitura modificado): OK, como voce faz; "
+                                "a arvore do liberado e conferida depois do Save As")
+                    self.avisos.append("aviso do CATIA no Save As (somente leitura modificado): OK")
+                    self.tela.clicar(aviso, "OK")
+                    continue
                 if self.tela.tem(aviso, "Cancel"):
                     self.tela.clicar(aviso, "Cancel")
+                motivo = ("sem a vigia da arvore do liberado" if self.vigiar is None and self._ok_configurado()
+                          else "ROBO_AVISO_SAVE_AS=CANCEL" if not self._ok_configurado()
+                          else "o aviso voltou depois de 2 OK")
                 raise ErroRobo("o CATIA avisou que o documento liberado esta modificado na sessao: cliquei Cancel e "
-                               "parei sem Save As (nada gravado)")
+                               "parei sem Save As (nada gravado; {})".format(motivo))
             janela = self.tela.esperar(classe="TfrmSaveAsDialog", segundos=1, obrigatoria=False)
             if janela is not None:
                 break
@@ -517,6 +532,13 @@ class Robo(object):
         self._registrar_janela(janela, "Configuration Manager antes do Save")
         self._passo("janela '{}': File Name = {}, clicando Save".format(janela.titulo, lido))
         self.tela.clicar(janela, "Save")
+
+    def _ok_configurado(self) -> bool:
+        return (self.config.get("ROBO_AVISO_SAVE_AS", "OK") or "OK").strip().upper() != "CANCEL"
+
+    def _ok_no_aviso_do_save_as(self) -> bool:
+        """OK no aviso do CATIA so com a arvore do liberado vigiada: se o Save As mexer nela, o robo para logo depois."""
+        return self._ok_configurado() and self.vigiar is not None
 
     def _registrar_janela(self, janela, motivo: str) -> None:
         """Grava no log todos os controles da janela (tipo, nome, classe, valor), sem clicar em nada. Teste de

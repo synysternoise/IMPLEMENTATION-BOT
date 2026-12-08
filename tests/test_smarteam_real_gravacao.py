@@ -346,8 +346,8 @@ class TestePrepararComRobo(TesteProductDePontaAPonta):
         self.assertTrue(r.sucesso, r.erro)
         passos = " | ".join(r.passos)
         self.assertIn("M-1.CATProduct ja estava aberto e modificado no CATIA antes do ciclo", passos)
-        self.assertIn("2 documento(s) da arvore de M-1 ja modificado(s) na sessao do CATIA antes do Save As (o Save As "
-                      "vai recusar): M-1.CATProduct, P-1.CATPart", passos)
+        self.assertIn("2 documento(s) da arvore de M-1 ja modificado(s) na sessao do CATIA antes do Save As (o CATIA "
+                      "vai avisar no Save As): M-1.CATProduct, P-1.CATPart", passos)
 
     def test_nada_e_alterado_antes_de_conferir_o_documento_novo(self):
         from ciclopn.catia.base import ErroCatia

@@ -297,8 +297,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   no real o ciclo so abre o liberado, sem alterar nada; o robo faz SmarTeam > Save As + Profile Card; so depois
   `depois_do_save_as` confere que o documento ativo e o novo (`CatiaCOM.documento_novo_ativo`: gravavel, PN novo no
   nome ou no Part Number, nao o arquivo do liberado) e poe PN e ECCN nele; as trocas pelo SmarTeam so com o documento
-  novo conferido; check-in pelo robo. Aviso do CATIA "modified but in read-only mode" antes do Save As = liberado
-  alterado na sessao: Cancel e para. (3) foto da arvore do liberado antes e depois (lote e `ciclo --real`) e vigia
+  novo conferido; check-in pelo robo. Aviso do CATIA "modified but in read-only mode" no Save As: **OK**
+  (usuario, 2026-12-08: "e uma msg normal do smarteam, sempre clico em ok"; apareceu no lote sem nada alterado pelo
+  ciclo), texto da janela no log, so com a vigia da arvore do liberado ligada; sem vigia ou ROBO_AVISO_SAVE_AS=CANCEL:
+  Cancel e para. (3) foto da arvore do liberado antes e depois (lote e `ciclo --real`) e vigia
   dentro do robo depois do Save As e do check-in (`arvore_do_liberado`); se mudou, ERRO e o lote para. Para rodar de
   noite (pedido do usuario): passo que o robo nao faz espera ROBO_ESPERA_USUARIO e vira PARCIAL, e o lote para.
   **Lote (pedido do usuario, 2026-12-03): a CRF direto nao serve; planilha modelo** (`modelo-lote`, aba LOTE: NIVEL, PN AFETADO,

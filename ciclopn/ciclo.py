@@ -337,7 +337,7 @@ class Ciclo:
         modificados = self.catia.modificados_na_arvore(documento)
         if modificados:
             self._passo("ATENCAO: {} documento(s) da arvore de {} ja modificado(s) na sessao do CATIA antes do Save As "
-                        "(o Save As vai recusar): {}".format(len(modificados), doc3d.pn, _resumo_lista(modificados)))
+                        "(o CATIA vai avisar no Save As): {}".format(len(modificados), doc3d.pn, _resumo_lista(modificados)))
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
         # SmarTeam real (2026-12-05): nada muda no documento antes do Save As. Aberto, ele e o Liberado; um Save As
         # com o liberado alterado na sessao (componente trocado por arquivo) tirou o componente da arvore do liberado.

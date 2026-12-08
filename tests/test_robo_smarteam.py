@@ -231,13 +231,42 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(tela.campos_ficha[12].valor, "")          # lista depois da Phase nao e tocada
         self.assertEqual(tela.campos_ficha[9].valor, "P-519")
 
-    def test_aviso_de_liberado_modificado_clica_cancel_e_para_sem_save_as(self):
+    def test_aviso_de_liberado_modificado_sem_vigia_clica_cancel_e_para_sem_save_as(self):
         tela = TelaFalsa(aviso_catia=True)
-        with self.assertRaisesRegex(ErroRobo, "modificado na sessao: cliquei Cancel e parei sem Save As"):
+        with self.assertRaisesRegex(ErroRobo, "cliquei Cancel e parei sem Save As .*sem a vigia"):
             self.rodar(tela)
         self.assertIn("clicar Cancel em Save", tela.acoes)
         self.assertNotIn("clicar OK em Save", tela.acoes)
         self.assertNotIn("clicar Save em TfrmSaveAsDialog", tela.acoes)
+
+    def test_aviso_de_liberado_modificado_com_vigia_clica_ok_e_segue(self):
+        # Lote real de 2026-12-08: o aviso veio sem nada alterado pelo ciclo; o usuario sempre clica OK e da certo.
+        tela = TelaFalsa(aviso_catia=True)
+        vigias = []
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None,
+                    vigiar=lambda: vigias.append(1) or "")
+        final = robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertIn("P-519 rev NC.00", final)
+        self.assertIn("aviso do CATIA no Save As", final)
+        self.assertNotIn("clicar Cancel em Save", tela.acoes)
+        self.assertLess(tela.acoes.index("clicar OK em Save"), tela.acoes.index("clicar Save em TfrmSaveAsDialog"))
+        self.assertTrue(vigias)   # a arvore do liberado foi conferida depois do Save As
+
+    def test_aviso_com_cancel_configurado_para_mesmo_com_vigia(self):
+        tela = TelaFalsa(aviso_catia=True)
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3", "ROBO_AVISO_SAVE_AS": "cancel"}),
+                    anotar=lambda t: None, vigiar=lambda: "")
+        with self.assertRaisesRegex(ErroRobo, "ROBO_AVISO_SAVE_AS=CANCEL"):
+            robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertNotIn("clicar OK em Save", tela.acoes)
+
+    def test_arvore_do_liberado_mudou_depois_do_ok_no_aviso_para(self):
+        tela = TelaFalsa(aviso_catia=True)
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None,
+                    vigiar=lambda: "arvore do liberado P-501 mudou")
+        with self.assertRaisesRegex(ErroRobo, "depois do Save As: arvore do liberado P-501 mudou"):
+            robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
 
     def test_relatorio_do_smarteam_fora_da_troca_para_sem_clicar_e_fica_aberto(self):
         # Na troca o robo clica Continue (como o usuario). No Save As ainda nao foi visto: para, nao clica nada e a
