@@ -52,7 +52,10 @@ from .erros import ErroCicloPN
 log = logging.getLogger("ciclopn.robo")
 
 BOTOES_CHECK_IN = ("OK", "Check In", "CheckIn", "Run", "Apply")
-JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "SmarTeam Save")
+# Gravacao do SmarTeam que falhou (foto de 2026-12-08: "Error during Save operation", botao OK, com "SmarTeam Save 4/5 -
+# Updating links" de um componente da arvore ainda na tela).
+SAVE_INTERROMPIDO = "SmarTeam Save Interrupted"
+JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "SmarTeam Save", SAVE_INTERROMPIDO)
 # Relatorio do SmarTeam com avisos/erros de operacao de arquivo (foto de 2026-12-05: "Warning No: 00373 File '<peca de
 # norma>.CATPart' of object ...", no Copy File do componente que entra na troca). Botoes Continue e Cancel.
 RELATORIO_SMARTEAM = "Life Cycle and File Operations Report"
@@ -612,6 +615,7 @@ class Robo(object):
         quieto, viu_gravacao = 0, False
         for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
             self._relatorio_de_operacoes("na gravacao do Save As", continuar=False)
+            self._save_interrompido("Save As")
             caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
@@ -694,6 +698,17 @@ class Robo(object):
                 self._passo("Profile Card do componente {} fechado com Esc; a gravacao segue".format(pn))
                 return
         raise ErroRobo("ficha do componente {} continua aberta depois de 2 Esc (deixada aberta para voce)".format(pn))
+
+    def _save_interrompido(self, momento: str) -> None:
+        """Janela "SmarTeam Save Interrupted" ("Error during Save operation"): a gravacao do SmarTeam falhou. O robo nao
+        clica: grava os controles no log e para com a janela aberta (o lote para: janelas_pendentes)."""
+        janela = self.tela.esperar(titulo=SAVE_INTERROMPIDO, segundos=0.3, obrigatoria=False)
+        if janela is None:
+            return
+        texto = " ".join(self.tela.textos(janela)).strip() or "(sem texto)"
+        self._registrar_janela(janela, SAVE_INTERROMPIDO)
+        raise ErroRobo("o SmarTeam interrompeu a gravacao ({}): '{}'. Nao cliquei, a janela ficou aberta para voce. A "
+                       "gravacao nao terminou: confira no SmarTeam o que foi criado".format(momento, texto))
 
     def _gravando(self) -> bool:
         return self.tela.esperar(titulo="SmarTeam Save", segundos=0.3, obrigatoria=False) is not None
@@ -1035,6 +1050,7 @@ class Robo(object):
                 raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
         self.trocar_componentes(trocas or [])
         self.check_in()
+        self._save_interrompido("check-in")
         self._relatorio_de_operacoes("no check-in", continuar=False)
         self.tratar_erros(aceitar_obrigatorio=False)
         self._vigiar("depois do check-in")

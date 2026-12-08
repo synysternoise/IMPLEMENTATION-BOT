@@ -29,7 +29,8 @@ class TelaFalsa(object):
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
                  gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None, caixa_parece_aberta=False,
                  relatorio_no_save_as=False, ficha_componente_atrasa=0, foco_na_ficha=True, esc_fecha=True,
-                 pn_na_ficha_componente=None):
+                 pn_na_ficha_componente=None, save_interrompido=0):
+        self.save_interrompido = save_interrompido   # consultas ate a janela "SmarTeam Save Interrupted" aparecer (0: nunca)
         # Fichas de componente que o SmarTeam abre depois do OK na caixa "already exists: <componente>" (2026-12-08)
         self.fichas_componente = []
         self.ficha_componente_atrasa = ficha_componente_atrasa   # consultas antes de a ficha do componente aparecer
@@ -79,6 +80,12 @@ class TelaFalsa(object):
         if titulo_comeca == "Life Cycle and File Operations Report":
             if self.relatorio_no_save_as and any(a.startswith("menu SmarTeam > Save As") for a in self.acoes):
                 return JanelaTela("Life Cycle and File Operations Report", "Error No: 99999 teste")
+            return None
+        if titulo == "SmarTeam Save Interrupted":
+            if self.save_interrompido:
+                self.save_interrompido -= 1
+                if not self.save_interrompido:
+                    return JanelaTela("SmarTeam Save Interrupted", "Error during Save operation")
             return None
         if titulo == "Save":
             if self.aviso_catia:
@@ -492,6 +499,33 @@ class TesteRobo(unittest.TestCase):
         self.assertIn("a ficha do componente P-11 nao abriu em 15 s", "\n".join(anotacoes))
         self.assertIn("tecla {ESC} em componente:P-11", tela.acoes)
         self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_save_interrompido_depois_do_esc_para_sem_clicar(self):
+        # Foto de 2026-12-08: depois da ficha do componente veio "SmarTeam Save Interrupted / Error during Save
+        # operation". O robo para com a janela aberta (o lote para) e nao segue para o check-in.
+        tela = TelaFalsa(gravando=3, caixas_erro=("This part number already exists: P-11",), save_interrompido=2)
+        with self.assertRaisesRegex(ErroRobo, r"interrompeu a gravacao \(Save As\): 'Error during Save operation'\. "
+                                              "Nao cliquei"):
+            self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertIn("SmarTeam Save Interrupted", tela.descritas)
+        self.assertNotIn("clicar OK em SmarTeam Save Interrupted", tela.acoes)
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_save_interrompido_no_check_in_para(self):
+        tela = TelaFalsa()
+
+        def depois():
+            tela.save_interrompido = 1   # aparece na 1a consulta, logo depois do check-in
+            return "documento novo conferido"
+
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None, depois_do_save_as=depois)
+        with self.assertRaisesRegex(ErroRobo, r"interrompeu a gravacao \(check-in\)"):
+            robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_janela_de_save_interrompido_segura_o_lote(self):
+        from ciclopn.robo_smarteam import JANELAS_DO_CICLO
+        self.assertIn("SmarTeam Save Interrupted", JANELAS_DO_CICLO)
 
     def test_dois_componentes_cada_um_com_seu_esc(self):
         tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",

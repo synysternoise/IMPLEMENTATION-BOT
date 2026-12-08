@@ -72,6 +72,9 @@ class RoboRegistra(Robo):
     def _gravando(self):
         return False
 
+    def _save_interrompido(self, momento):
+        pass
+
     def trocar_componentes(self, trocas):
         self.ordem.append("trocas")
 

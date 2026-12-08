@@ -401,6 +401,14 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   2 Esc sem fechar, sem foco ou ficha estranha: para com a ficha aberta. ROBO_FICHA_COMPONENTE=PARAR: nao clica e para.
   A conferencia final (componentes da montagem nova no banco) e a vigia do liberado continuam. Ideal ainda: abrir pelo
   Open For como o usuario (sem a caixa nem a ficha); falta o espiao. A confirmar: "copiado do vault para o Work" no log.
+  **Esc nao bastou (usuario, mesmo dia, foto das 15:46: "o ciclo nao esta indo desse jeito"):** montagem do nivel de cima
+  (titulo do CATIA ja do SmarTeam: PN, ID, NC.00, ou seja Save As feito); na tela "SmarTeam Save 4/5 - Updating links"
+  de um componente de uma submontagem (com ID ja existente: o SmarTeam conhece, mas quer salva-lo) e a caixa "SmarTeam
+  Save Interrupted / Error during Save operation" (OK). Feito: o robo para nessa janela sem clicar (`_save_interrompido`,
+  na gravacao e depois do check-in) e ela segura o lote (JANELAS_DO_CICLO). Hipoteses, decidir pelo log antes de mexer:
+  (a) componentes ja carregados e modificados na sessao do CATIA (montagens anteriores do lote ou trabalho do usuario):
+  log "ATENCAO: ... ja modificado(s) na sessao do CATIA antes do Save As"; (b) "Impacts On Replace" = todas as instancias
+  modificando outros documentos carregados; (c) abrir pelo arquivo do Work em vez do Open For.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
