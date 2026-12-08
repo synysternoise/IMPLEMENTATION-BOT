@@ -17,8 +17,9 @@ Telas (espiao de 2026-12-01):
      Digita, confere lendo de volta e so entao clica "OK". ECCN que nao entrar: a ficha fica aberta, o usuario
      escolhe e clica OK, e o robo espera a ficha fechar e segue (ROBO_ESPERA_USUARIO, padrao 300 s).
   3b. Depois do OK da ficha o SmarTeam grava a arvore (janela "SmarTeam Save", n/5). Teste de 2026-12-03: no meio dela
-     veio a caixa "Error" com "This part number already exists: <PN do componente trocado>". O robo anota o texto,
-     clica OK (so tem OK) e espera a gravacao acabar; a conferencia no banco diz se a montagem ficou certa.
+     veio a caixa "Error" com "This part number already exists: <PN do componente trocado>". Desde 2026-12-08 (fotos:
+     o OK abriu o Profile Card do componente com Revision -.000, criando duplicado) essa caixa com PN que nao e o da
+     montagem PARA o robo sem clicar. Outras caixas: anota o texto, clica OK e espera a gravacao acabar.
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
      "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
   0. Antes do Save As, cada componente trocado entra pelo SmarTeam, como o usuario faz (espiao e fotos de 2026-12-05):
@@ -88,6 +89,12 @@ class JanelaBloqueada(ErroRobo):
 
 class ParadaManual(ErroRobo):
     """O robo parou de proposito, deixando a tela pronta para o usuario terminar (nao e falha)."""
+
+
+def pn_que_ja_existe(texto: str) -> str:
+    """PN da caixa "This part number already exists: <PN>" do SmarTeam (maiusculo), ou vazio se o texto nao for esse."""
+    achado = re.search(r"already exists:\s*(\S+)", texto or "", re.IGNORECASE)
+    return achado.group(1).strip(".,;'\"").upper() if achado else ""
 
 
 def escapar_teclas(texto: str) -> str:
@@ -178,6 +185,7 @@ class Robo(object):
         self.espera = float(config.get("ROBO_ESPERA_SEGUNDOS", "60"))
         self.arquivo_tela = ""   # robo_falha.txt ja gravado nesta execucao (nao grava de novo)
         self.avisos: List[str] = []   # textos das caixas de erro fechadas durante a gravacao
+        self.pns_da_montagem: set = set()   # PN afetado e PN novo da montagem em andamento (maiusculos)
 
     def _passo(self, texto: str) -> None:
         log.info("ROBO | %s", texto)
@@ -593,9 +601,9 @@ class Robo(object):
 
     def esperar_gravacao(self) -> None:
         """Depois do OK do Profile Card: espera a janela "SmarTeam Save" acabar. Caixa "Error" que aparecer no meio
-        (ex.: "This part number already exists: X", o SmarTeam tentando criar de novo um componente que ja existe)
-        tem o texto anotado em self.avisos e e fechada com OK, para nao travar. Nao decide nada: quem diz se a
-        montagem ficou certa e a conferencia no banco (componentes da montagem nova)."""
+        tem o texto anotado em self.avisos e e fechada com OK, para nao travar; a de "This part number already exists"
+        com um PN que nao e o da montagem para o robo sem clicar (_parar_componente_recriado). Quem diz se a montagem
+        ficou certa e a conferencia no banco (componentes da montagem nova)."""
         limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "600"))
         # Voltas seguidas sem a janela para dar a gravacao por terminada (cada volta ~2 s).
         voltas_quieto = max(3, int(float(self.config.get("ROBO_GRAVACAO_QUIETO", "6")) / 2))
@@ -605,6 +613,9 @@ class Robo(object):
             caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
+                outro = pn_que_ja_existe(texto)
+                if outro and outro not in self.pns_da_montagem:
+                    self._parar_componente_recriado(caixa, outro, texto)
                 self.avisos.append(texto)
                 self._passo("caixa de erro durante a gravacao: {} | clicando OK".format(texto))
                 if self.tela.tem(caixa, "OK"):
@@ -624,6 +635,18 @@ class Robo(object):
                 return
             self.tela.pausa(1)
         raise ErroRobo("a gravacao do SmarTeam (janela SmarTeam Save) nao terminou em {:.0f} s".format(limite))
+
+    def _parar_componente_recriado(self, caixa, pn: str, texto: str) -> None:
+        """Lote real de 2026-12-08 (fotos, 2 montagens): na gravacao do Save As veio "This part number already exists:
+        <componente da arvore que o ciclo nao muda>"; o OK nessa caixa abriu o Profile Card DO COMPONENTE com Revision
+        "-.000", o SmarTeam tentando cria-lo de novo como documento novo. O robo nao clica: deixa a caixa aberta, grava
+        os controles no log e para (o lote para com a janela aberta). Nada de duplicado nem de mexer em liberado."""
+        self._registrar_janela(caixa, "caixa do componente que o SmarTeam quer recriar")
+        raise ErroRobo("o SmarTeam quer criar de novo o componente {} como documento novo ('{}'): ele nao reconheceu "
+                       "como dele o arquivo desse componente aberto do Work. Nao cliquei OK (o OK abre o Profile Card "
+                       "do componente com Revision -.000, para criar um duplicado); a caixa ficou aberta para voce "
+                       "decidir. Causa provavel: a montagem foi aberta pelo arquivo do Work, nao pelo Open For do "
+                       "SmarTeam".format(pn, texto))
 
     def _gravando(self) -> bool:
         return self.tela.esperar(titulo="SmarTeam Save", segundos=0.3, obrigatoria=False) is not None
@@ -683,8 +706,7 @@ class Robo(object):
             caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
-                achado = re.search(r"already exists:\s*(\S+)", texto, re.IGNORECASE)
-                pn = achado.group(1).strip(".,;'\"").upper() if achado else ""
+                pn = pn_que_ja_existe(texto)
                 if pn != pn_antigo.strip().upper() or not self.tela.tem(caixa, "OK"):
                     raise ErroRobo("caixa de erro antes do Profile Card que nao e a esperada (deixada aberta para voce "
                                    "ver): {}".format(texto))
@@ -951,6 +973,7 @@ class Robo(object):
         """Ordem do usuario (2026-12-05), para rodar de noite: o Save As vem ANTES de qualquer mudanca (o documento
         novo nasce igual ao liberado); PN, ECCN e trocas so no documento novo, conferido; o check-in salva e sobe.
         A arvore do liberado e vigiada depois do Save As e depois do check-in."""
+        self.pns_da_montagem = {pn_antigo.strip().upper(), pn_novo.strip().upper()}
         self.save_as(pn_novo)
         self.ate_o_profile_card(pn_antigo)
         self.profile_card(pn_antigo, pn_novo)

@@ -391,13 +391,13 @@ class TesteRobo(unittest.TestCase):
         tela = TelaFalsa()
 
         def depois():
-            tela.gravando, tela.caixas_erro = 2, ["This part number already exists: H-1"]
+            tela.gravando, tela.caixas_erro = 2, ["Error No: 12345 aviso de teste"]
             return "documento novo conferido"
 
         anotacoes = []
         robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotacoes.append, depois_do_save_as=depois)
         final = robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
-        self.assertIn("This part number already exists: H-1", final)
+        self.assertIn("Error No: 12345 aviso de teste", final)
         self.assertIn("SmarTeam ainda gravando (antes do check-in)", "\n".join(anotacoes))
         self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
 
@@ -432,13 +432,50 @@ class TesteRobo(unittest.TestCase):
         self.assertEqual(len(chamadas), 1)
 
     def test_caixa_de_erro_na_gravacao_e_fechada_e_vira_aviso(self):
-        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",))
+        tela = TelaFalsa(gravando=2, caixas_erro=("Error No: 12345 aviso de teste",))
         anotacoes = []
         final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes)
-        self.assertEqual(final, "P-519 rev NC.00 | avisos do SmarTeam na gravacao: This part number already exists: P-11")
+        self.assertEqual(final, "P-519 rev NC.00 | avisos do SmarTeam na gravacao: Error No: 12345 aviso de teste")
         self.assertIn("clicar OK em Error", tela.acoes)
         self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
         self.assertIn("SmarTeam gravando", " ".join(anotacoes))
+
+    def test_componente_que_o_smarteam_quer_recriar_para_sem_clicar_ok(self):
+        # Lote real de 2026-12-08 (fotos): "This part number already exists: <componente da arvore>" na gravacao; o OK
+        # abriu o Profile Card do componente com Revision -.000 (o SmarTeam criando um duplicado). O robo nao clica.
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",))
+        with self.assertRaisesRegex(ErroRobo, "quer criar de novo o componente P-11 como documento novo.*Nao cliquei OK"):
+            self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertNotIn("clicar OK em Error", tela.acoes)
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+        self.assertIn("Error", tela.descritas)                  # controles da caixa no log
+        self.assertEqual(len(tela.falhas), 1)                   # robo_falha.txt gravado
+
+    def test_componente_recriado_tambem_para_antes_do_check_in(self):
+        tela = TelaFalsa()
+
+        def depois():
+            tela.gravando, tela.caixas_erro = 2, ["This part number already exists: H-1"]
+            return "documento novo conferido"
+
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None, depois_do_save_as=depois)
+        with self.assertRaisesRegex(ErroRobo, "componente H-1"):
+            robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertNotIn("clicar OK em Error", tela.acoes)
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_caixa_de_ja_existe_com_o_pn_da_propria_montagem_continua_com_ok(self):
+        for pn in ("P-501", "p-519"):
+            with self.subTest(pn=pn):
+                tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: {}.".format(pn),))
+                self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+                self.assertIn("clicar OK em Error", tela.acoes)
+                self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_pn_que_ja_existe(self):
+        from ciclopn.robo_smarteam import pn_que_ja_existe
+        self.assertEqual(pn_que_ja_existe("Error: This part number already exists: h-1."), "H-1")
+        self.assertEqual(pn_que_ja_existe("Error No: 12345 outra coisa"), "")
 
     def test_configuration_manager_vai_para_o_log_antes_do_save(self):
         tela = TelaFalsa()

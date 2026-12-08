@@ -387,6 +387,16 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   dorme mais 0,5 s depois da ultima olhada (mesmas olhadas, mesmo resultado; teste compara com o laco antigo). Ganho
   de ate 0,5 s por espera opcional (sao dezenas por montagem). NAO mexido sem medir no real: pausas depois de
   clique/tecla/menu, `aberta()` (a pausa dela da tempo a tela assentar), ROBO_ESPERA_ERRO (erro pode vir tarde).
+  **Mesma caixa em outra montagem do lote (usuario, 2026-12-08 tarde, 3 fotos):** na gravacao do Save As o SmarTeam pediu
+  para salvar componentes da arvore que o ciclo nao muda: caixa "already exists: <componente>" e, depois do OK, o Profile
+  Card DO COMPONENTE com Revision "-.000" (documento novo; ECCN/Minor Rev vindos do arquivo); barra de status do CATIA
+  "Loading data in document <Work>\<componente>.CATProduct"; titulo do CATIA depois do Save As = caminho do Work com "_"
+  (C:_Users_..._Work_<PN novo>.CATProduct). Leitura: o SmarTeam nao reconhece como dele os arquivos que o ciclo abre
+  do Work (o ciclo copia do vault com CopyFileFromVault para uma pasta temporaria e depois para o Work, e o CATIA abre
+  pelo arquivo; `_no_work` tambem reaproveita qualquer arquivo que ja estava no Work). O usuario abre pelo Open For do
+  SmarTeam. Feito: o robo NAO clica mais OK nessa caixa quando o PN nao e o da montagem (`_parar_componente_recriado`):
+  caixa aberta, controles no log, ERRO e o lote para. Solucao de verdade: o robo abrir a montagem pelo Open For como o
+  usuario (falta o espiao do Open For). A confirmar no log: se o componente da caixa teve "copiado do vault para o Work".
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
