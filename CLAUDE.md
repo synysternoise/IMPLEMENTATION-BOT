@@ -373,6 +373,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   para o Work e abrem pelo arquivo, nao pelo "Open For" do SmarTeam como o usuario faz. Usuario (mesmo dia): titulo do
   CATIA mostrava o caminho do Work; a mao a caixa nao costuma aparecer; "parece que desconectou, mas nao desconectou".
   Proximo: foto do titulo com a montagem aberta a mao pelo Open For e espiao do Open For (robo abrir como o usuario).
+  **Parametros da montagem nova (usuario, 2026-12-08, foto do no Parameters):** ECCN_Tech_Data, ECCN_Prod_Matl, CAGE_CODE
+  (=56135) e o subconjunto Signatories. Os ECCN que existirem = EAR99 (montagem sem eles fica sem); CAGE_CODE = o texto
+  "CAGE CODE" (PARAMETRO_CAGE_VALOR/_FILTRO). `CatiaCOM.definir_parametros` le so o conjunto Parameters da raiz
+  (RootParameterSet; senao SubList(raiz, False); senao a lista inteira com os de outro caminho como "ignorado" no log).
+  VALIDAR no R32 qual dos tres o CATIA aceita e se o CAGE_CODE aceita texto (se for numerico: "NAO TROQUEI" no log).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

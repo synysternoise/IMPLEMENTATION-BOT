@@ -248,28 +248,67 @@ class TesteTrocaPeloSmarTeamCOM(unittest.TestCase):
         self.assertIn("ainda ha 1 instancia(s) de P-1", str(ctx.exception))
 
 
+class Conjunto(object):
+    """ParameterSet do CATIA: parametros diretos e subconjuntos (ex.: Signatories)."""
+    def __init__(self, params=(), subs=()):
+        self.DirectParameters = Colecao(params)
+        self.ParameterSets = Colecao(subs)
+
+
+class ParametrosComConjunto(Colecao):
+    def __init__(self, todos, conjunto):
+        Colecao.__init__(self, todos)
+        self.RootParameterSet = conjunto
+
+
 class TesteEccnParametros(unittest.TestCase):
-    def test_troca_so_os_do_3d_e_conta_o_que_nao_deu(self):
+    def test_lista_inteira_so_os_da_raiz_e_mostra_os_ignorados(self):
+        # Sem RootParameterSet nem SubList (CATIA que nao aceita): lista inteira filtrada pelo caminho.
         filho = Prod("inst.1", "P-1")
         raiz = Prod("M-2", "M-2", filhos=[filho],
                     params=[Param("ECCN Product", "9A991.d"), Param(r"inst.1\ECCN Product", "9A991"),
                             Param("Massa", "1"), Param("ECCN Document", "9E991", aceita=False)],
                     props=[Param("ECCN Product", "9A991.d")])
         feitos = CatiaCOM(app=AppTroca()).definir_eccn_parametros(DocTroca(raiz), "EAR99")
-        texto = " | ".join(feitos)
-        self.assertIn("ECCN Product (propriedades): 9A991.d -> EAR99", texto)
-        self.assertIn("ECCN Document (parametros): NAO TROQUEI", texto)
+        self.assertEqual(feitos, [
+            "ECCN Product (propriedades): 9A991.d -> EAR99",
+            r"inst.1\ECCN Product (parametros, lista inteira): ignorado (de um componente)",
+            "ECCN Document (parametros, lista inteira): NAO TROQUEI (ficou 9E991, queria EAR99)"])
         self.assertEqual(raiz.Parameters.Item(2).valor, "9A991")   # do componente: nao mexe
-        self.assertEqual(len(feitos), 2)                             # ECCN Product so uma vez
 
-    def test_parametro_de_neto_nao_e_tocado_nem_contado(self):
-        # Lote real de 2026-12-08: "NAS514P832-5\ECCN_Prod_Matl" era de uma peca dentro de uma submontagem.
-        sub = Prod("HW.1", "HW-1")
-        raiz = Prod("M-2", "M-2", filhos=[sub],
+    def test_lista_inteira_ignora_parametro_de_neto(self):
+        # Lote real de 2026-12-08: "NAS514P832-5\ECCN_Prod_Matl" (peca de dentro de uma submontagem).
+        raiz = Prod("M-2", "M-2", filhos=[Prod("HW.1", "HW-1")],
                     params=[Param(r"NAS-5\ECCN_Prod_Matl", "9A991"), Param(r"M-2\ECCN_Doc", "9E991")])
         feitos = CatiaCOM(app=AppTroca()).definir_eccn_parametros(DocTroca(raiz), "EAR99")
         self.assertEqual(raiz.Parameters.Item(1).valor, "9A991")
-        self.assertEqual(feitos, [r"M-2\ECCN_Doc (parametros): 9E991 -> EAR99"])
+        self.assertEqual(feitos, [r"NAS-5\ECCN_Prod_Matl (parametros, lista inteira): ignorado (caminho de outro "
+                                  "documento)", r"M-2\ECCN_Doc (parametros, lista inteira): 9E991 -> EAR99"])
+
+    def test_conjunto_parameters_da_raiz_eccn_e_cage_code(self):
+        # Foto do usuario (2026-12-08): no Parameters da montagem: ECCN_Tech_Data, ECCN_Prod_Matl, CAGE_CODE=56135 e
+        # o subconjunto Signatories. ECCN -> EAR99, CAGE_CODE -> "CAGE CODE". O nome pode vir com o caminho de outro
+        # documento (modelo): pelo conjunto da raiz, vale mesmo assim.
+        tech, prod = Param(r"NAS-5\ECCN_Tech_Data", "EAR99"), Param(r"NAS-5\ECCN_Prod_Matl", "9A991")
+        cage, assinatura = Param("CAGE_CODE", "56135"), Param("Signatories\\Prepared_By", "FULANO")
+        do_filho = Param(r"P-1\ECCN_Prod_Matl", "9A991")
+        conjunto = Conjunto([tech, prod, cage], subs=[Conjunto([assinatura])])
+        raiz = Prod("M-2", "M-2", filhos=[Prod("inst.1", "P-1")])
+        raiz.Parameters = ParametrosComConjunto([do_filho, tech, prod, cage, assinatura], conjunto)
+        feitos = CatiaCOM(app=AppTroca()).definir_parametros(DocTroca(raiz), [("ECCN", "EAR99"),
+                                                                                 ("CAGE_CODE", "CAGE CODE")])
+        self.assertEqual(feitos, [r"NAS-5\ECCN_Tech_Data (parametros): ja EAR99",
+                                  r"NAS-5\ECCN_Prod_Matl (parametros): 9A991 -> EAR99",
+                                  "CAGE_CODE (parametros): 56135 -> CAGE CODE"])
+        self.assertEqual((do_filho.valor, assinatura.valor), ("9A991", "FULANO"))   # componente e Signatories: nada
+
+    def test_montagem_sem_o_parametro_diz_que_nao_tem(self):
+        raiz = Prod("M-2", "M-2")
+        raiz.Parameters = ParametrosComConjunto([], Conjunto([Param("CAGE_CODE", "56135")]))
+        feitos = CatiaCOM(app=AppTroca()).definir_parametros(DocTroca(raiz), [("ECCN", "EAR99"),
+                                                                                 ("CAGE_CODE", "CAGE CODE")])
+        self.assertEqual(feitos, ["CAGE_CODE (parametros): 56135 -> CAGE CODE",
+                                  "ECCN: nenhum parametro com esse nome na montagem (nada trocado)"])
 
 
 class TestePartNumber(unittest.TestCase):

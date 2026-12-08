@@ -376,7 +376,7 @@ class TestePrepararComRobo(TesteProductDePontaAPonta):
         self.assertEqual(novos, [("M-2", "M-1.CATProduct")])
         self.assertEqual(catia.abertos[0].dados["part_number"], "M-2")
         self.assertIn("Part Number no CATIA: M-2", texto)
-        self.assertIn("parametro ECCN no CATIA: nenhum", texto)
+        self.assertIn("parametro no CATIA: nenhum parametro de ECCN ou CAGE_CODE", texto)
 
 
 class TesteTrocarManual(unittest.TestCase):

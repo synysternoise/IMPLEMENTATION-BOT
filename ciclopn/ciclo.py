@@ -391,12 +391,17 @@ class Ciclo:
     def _pn_e_eccn(self, documento: Any, pn_novo: str) -> List[str]:
         self.catia.definir_part_number(documento, pn_novo)
         textos = ["Part Number no CATIA: {}".format(pn_novo)]
-        # Pedido do usuario (2026-12-05): o ECCN dos parametros do 3D novo tambem muda (o mesmo do Profile Card).
+        # Pedidos do usuario: os ECCN dos parametros do 3D novo = EAR99, o mesmo do Profile Card (2026-12-05; a
+        # montagem que nao tem, fica sem); CAGE_CODE = o texto "CAGE CODE" no lugar do numero (2026-12-08).
         eccn = self.config.get("PARAMETRO_ECCN_VALOR", self.config.get("PROFILE_ECCN_TEXTO", "EAR99"))
-        feitos = self.catia.definir_eccn_parametros(documento, eccn, self.config.get("PARAMETRO_ECCN_FILTRO", "ECCN"))
-        textos.extend("parametro ECCN no CATIA: {}".format(f) for f in feitos)
+        regras = [(self.config.get("PARAMETRO_ECCN_FILTRO", "ECCN"), eccn)]
+        cage = self.config.get("PARAMETRO_CAGE_VALOR", "CAGE CODE")
+        if cage.strip():
+            regras.append((self.config.get("PARAMETRO_CAGE_FILTRO", "CAGE_CODE"), cage))
+        feitos = self.catia.definir_parametros(documento, regras)
+        textos.extend("parametro no CATIA: {}".format(f) for f in feitos)
         if not feitos:
-            textos.append("parametro ECCN no CATIA: nenhum parametro com ECCN no nome no 3D (nada trocado)")
+            textos.append("parametro no CATIA: nenhum parametro de ECCN ou CAGE_CODE na montagem (nada trocado)")
         return textos
 
     def _depois_do_save_as(self, estado: Dict[str, Any], arquivo_liberado: Path, pn_novo: str):

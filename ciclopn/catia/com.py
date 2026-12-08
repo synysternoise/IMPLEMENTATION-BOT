@@ -11,6 +11,7 @@ Decisoes de robustez:
   - A troca de componente so atua nos filhos diretos da montagem. Se o PN estiver dentro de
     uma submontagem, para com erro: a submontagem tambem precisaria de nova versao.
 """
+import logging
 import os
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple
@@ -18,6 +19,8 @@ from typing import Any, List, Optional, Sequence, Tuple
 from ..config import Config
 from ..modelos import Posicao, ResultadoDesenho, ResultadoSubstituicao
 from .base import Catia, ErroCatia, posicao_confere
+
+log = logging.getLogger("ciclopn.catia")
 
 _VBS_LER_POSICAO = (
     "Function CATMain(oProduto)\n"
@@ -239,65 +242,106 @@ class CatiaCOM(Catia):
             resultados.append(ResultadoSubstituicao(str(filho.Name), str(raiz.PartNumber), pos_antes, depois, restaurada))
         return resultados
 
-    def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
-        """Pedido do usuario (2026-12-05): o ECCN nos parametros do 3D novo tambem muda. Procura nas propriedades do
-        usuario (UserRefProperties) e nos parametros do produto raiz os que tem 'filtro' no nome, sem os dos
-        componentes (nome com o caminho de um filho), e grava 'valor'. VALIDAR no R32: nome do parametro."""
+    def definir_parametros(self, documento: Any, regras: List[Tuple[str, str]]) -> List[str]:
+        """Pedidos do usuario: ECCN dos parametros do 3D novo = EAR99 (2026-12-05) e CAGE_CODE = "CAGE CODE"
+        (2026-12-08, foto do no Parameters da montagem: ECCN_Tech_Data, ECCN_Prod_Matl, CAGE_CODE, Signatories).
+        regras: (texto no nome do parametro, valor). So os parametros da propria raiz (o no "Parameters" dela) e as
+        propriedades do usuario; nunca os dos componentes. Uma linha por parametro (inclusive o que nao deu e o que foi
+        ignorado) e uma por regra sem nenhum parametro. VALIDAR no R32: RootParameterSet/SubList em produto."""
         raiz = documento.Product
-        filhos = set()
-        for i in range(1, raiz.Products.Count + 1):
-            f = raiz.Products.Item(i)
-            filhos.update({str(f.Name).upper(), str(f.PartNumber).upper()})
-        # Lote real de 2026-12-08: veio "NAS514P832-5\ECCN_Prod_Matl", parametro de uma peca de dentro de uma
-        # submontagem (neto, nao filho direto). Com caminho, so vale se o caminho comeca pela propria raiz.
-        da_raiz = set()
+        feitos: List[str] = []
+        vistos = set()
+        achou = set()
+        for nome_fonte, p, ignorar in self._parametros_da_raiz(raiz, feitos):
+            try:
+                nome = str(p.Name)
+            except Exception:
+                continue
+            ultimo = nome.split("\\")[-1]
+            regra = next(((f, v) for f, v in regras if f.strip() and f.strip().upper() in ultimo.upper()), None)
+            if regra is None:
+                continue
+            if ignorar:
+                feitos.append("{} ({}): ignorado ({})".format(nome, nome_fonte, ignorar))
+                continue
+            achou.add(regra[0])
+            chave = ultimo.upper()
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            feitos.append(self._valorar(p, nome, nome_fonte, regra[1]))
+        for filtro, _ in regras:
+            if filtro not in achou:
+                feitos.append("{}: nenhum parametro com esse nome na montagem (nada trocado)".format(filtro))
+        return feitos
+
+    def _parametros_da_raiz(self, raiz: Any, feitos: List[str]) -> List[Tuple[str, Any, str]]:
+        """(fonte, parametro, motivo para ignorar). Parametros: 1o o conjunto "Parameters" da raiz (RootParameterSet,
+        so os diretos e os dos subconjuntos dela); 2o SubList(raiz, False); 3o a lista inteira (que traz os dos
+        componentes), so com o caminho da propria raiz: o resto vai como ignorado, para aparecer no log."""
+        saida: List[Tuple[str, Any, str]] = []
+        try:
+            saida.extend(("propriedades", p, "") for p in _itens(raiz.ReferenceProduct.UserRefProperties))
+        except Exception as e:
+            feitos.append("propriedades: nao li ({})".format(e))
+        try:
+            conjunto = raiz.Parameters.RootParameterSet
+            saida.extend(("parametros", p, "") for p in _parametros_do_conjunto(conjunto))
+            log.info("CATIA | parametros da raiz pelo conjunto Parameters (RootParameterSet)")
+            return saida
+        except Exception as e:
+            log.info("CATIA | RootParameterSet nao deu (%s); tento SubList", e)
+        try:
+            saida.extend(("parametros", p, "") for p in _itens(raiz.Parameters.SubList(raiz, False)))
+            log.info("CATIA | parametros da raiz pelo SubList(raiz, False)")
+            return saida
+        except Exception as e:
+            log.info("CATIA | SubList nao deu (%s); uso a lista inteira filtrada pelo caminho", e)
+        filhos, da_raiz = set(), set()
+        try:
+            for f in _itens(raiz.Products):
+                filhos.update({str(f.Name).upper(), str(f.PartNumber).upper()})
+        except Exception:
+            pass
         for atributo in ("Name", "PartNumber"):
             try:
                 da_raiz.add(str(getattr(raiz, atributo)).upper())
             except Exception:
                 pass
-        feitos: List[str] = []
-        vistos = set()
-        for nome_fonte, pegar in (("propriedades", lambda: raiz.ReferenceProduct.UserRefProperties),
-                                  ("parametros", lambda: raiz.Parameters)):
+        try:
+            todos = list(_itens(raiz.Parameters))
+        except Exception as e:
+            feitos.append("parametros: nao li ({})".format(e))
+            return saida
+        for p in todos:
             try:
-                colecao = pegar()
-                total = int(colecao.Count)
-            except Exception as e:
-                feitos.append("{}: nao li ({})".format(nome_fonte, e))
+                partes = str(p.Name).split("\\")
+            except Exception:
                 continue
-            for i in range(1, total + 1):
-                p = colecao.Item(i)
-                nome = str(p.Name)
-                partes = nome.split("\\")
-                if filtro.upper() not in partes[-1].upper():
-                    continue
-                if any(parte.upper() in filhos for parte in partes[:-1]):
-                    continue   # parametro de um componente, nao do 3D novo
-                if len(partes) > 1 and partes[0].upper() not in da_raiz:
-                    continue   # parametro de um componente mais abaixo na arvore
-                chave = partes[-1].upper()
-                if chave in vistos:
-                    continue
-                vistos.add(chave)
-                antes = _texto_parametro(p)
-                if antes.strip().upper() == valor.strip().upper():
-                    feitos.append("{} ({}): ja {}".format(nome, nome_fonte, antes))
-                    continue
-                try:
-                    try:
-                        p.ValuateFromString(valor)
-                    except Exception:
-                        p.Value = valor
-                    depois = _texto_parametro(p)
-                except Exception as e:
-                    feitos.append("{} ({}): NAO TROQUEI ({} -> {}): {}".format(nome, nome_fonte, antes, valor, e))
-                    continue
-                if depois.strip().upper() != valor.strip().upper():
-                    feitos.append("{} ({}): NAO TROQUEI (ficou {}, queria {})".format(nome, nome_fonte, depois, valor))
-                    continue
-                feitos.append("{} ({}): {} -> {}".format(nome, nome_fonte, antes, depois))
-        return feitos
+            motivo = ""
+            if any(parte.upper() in filhos for parte in partes[:-1]):
+                motivo = "de um componente"
+            elif len(partes) > 1 and partes[0].upper() not in da_raiz:
+                motivo = "caminho de outro documento"
+            saida.append(("parametros, lista inteira", p, motivo))
+        return saida
+
+    @staticmethod
+    def _valorar(p: Any, nome: str, fonte: str, valor: str) -> str:
+        antes = _texto_parametro(p)
+        if antes.strip().upper() == valor.strip().upper():
+            return "{} ({}): ja {}".format(nome, fonte, antes)
+        try:
+            try:
+                p.ValuateFromString(valor)
+            except Exception:
+                p.Value = valor
+            depois = _texto_parametro(p)
+        except Exception as e:
+            return "{} ({}): NAO TROQUEI ({} -> {}): {}".format(nome, fonte, antes, valor, e)
+        if depois.strip().upper() != valor.strip().upper():
+            return "{} ({}): NAO TROQUEI (ficou {}, queria {})".format(nome, fonte, depois, valor)
+        return "{} ({}): {} -> {}".format(nome, fonte, antes, depois)
 
     def _instancias(self, raiz: Any, pn: str) -> Tuple[List[Any], List[str]]:
         diretos: List[Any] = []
@@ -524,6 +568,22 @@ class CatiaCOM(Catia):
             except Exception:
                 continue
         return None
+
+
+def _itens(colecao: Any) -> List[Any]:
+    return [colecao.Item(i) for i in range(1, int(colecao.Count) + 1)]
+
+
+def _parametros_do_conjunto(conjunto: Any) -> List[Any]:
+    """Parametros diretos do conjunto e dos subconjuntos dele (ex.: Signatories)."""
+    saida = list(_itens(conjunto.DirectParameters))
+    try:
+        subs = _itens(conjunto.ParameterSets)
+    except Exception:
+        subs = []
+    for sub in subs:
+        saida.extend(_parametros_do_conjunto(sub))
+    return saida
 
 
 def _texto_parametro(p: Any) -> str:

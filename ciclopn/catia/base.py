@@ -7,7 +7,7 @@ O ciclo so conversa com esta interface. Existem duas implementacoes:
 """
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, List, Sequence
+from typing import Any, List, Sequence, Tuple
 
 from ..erros import ErroCicloPN
 from ..modelos import Posicao, ResultadoDesenho, ResultadoSubstituicao
@@ -70,10 +70,14 @@ class Catia(ABC):
         """O documento esta aberto somente leitura (o liberado copiado do vault)?"""
         return False
 
-    def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
-        """Troca os parametros do documento com 'filtro' no nome para 'valor'; devolve o que fez (uma linha por
-        parametro, inclusive o que nao deu). Padrao: nada (CATIA falso sem parametros)."""
+    def definir_parametros(self, documento: Any, regras: List[Tuple[str, str]]) -> List[str]:
+        """Para cada (texto no nome, valor) de 'regras', troca os parametros da raiz do documento com esse texto no
+        nome para o valor; devolve o que fez (uma linha por parametro, inclusive o que nao deu). Padrao: nada (CATIA
+        falso sem parametros)."""
         return []
+
+    def definir_eccn_parametros(self, documento: Any, valor: str, filtro: str = "ECCN") -> List[str]:
+        return self.definir_parametros(documento, [(filtro, valor)])
 
 
 def posicao_confere(antes: Posicao, depois: Posicao, tolerancia: float) -> bool:
