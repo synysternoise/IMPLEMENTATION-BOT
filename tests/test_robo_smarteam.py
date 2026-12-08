@@ -723,3 +723,27 @@ class TesteCliqueConferido(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TesteMemoriaRobo(unittest.TestCase):
+    def test_grava_le_e_ignora_arquivo_ruim(self):
+        import tempfile
+        from pathlib import Path
+        from ciclopn.robo_smarteam import MemoriaRobo
+        with tempfile.TemporaryDirectory() as pasta:
+            config = Config({}, raiz=pasta)
+            MemoriaRobo(config).gravar("linha da busca ALL DOCUMENTS", 3)
+            self.assertEqual(MemoriaRobo(config).ler("linha da busca ALL DOCUMENTS"), 3)
+            (Path(pasta) / "robo_memoria.json").write_text("{quebrado", encoding="utf-8")
+            self.assertIsNone(MemoriaRobo(config).ler("linha da busca ALL DOCUMENTS"))
+
+    def test_sem_a_pasta_raiz_nao_grava_nada(self):
+        import tempfile
+        from pathlib import Path
+        from ciclopn.robo_smarteam import MemoriaRobo
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta) / "nao_existe"
+            memoria = MemoriaRobo(Config({}, raiz=raiz))
+            memoria.gravar("x", 1)
+            self.assertEqual(memoria.ler("x"), 1)
+            self.assertFalse(raiz.exists())

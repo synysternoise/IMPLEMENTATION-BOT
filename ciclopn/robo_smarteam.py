@@ -37,9 +37,11 @@ e grava log; nada e clicado as cegas. Clique de mouse (quando o clique pelo Wind
 a janela da frente for a do proprio controle; nada e clicado em janela bloqueada por outra; tecla so com o foco
 conferido (2026-12-05: o clique no botao SmarTeam caiu na File Selection aberta por cima da Browse).
 """
+import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable, List, Optional
 
 from .config import Config
@@ -159,8 +161,10 @@ class Robo(object):
     def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print,
                  checkin_feito: Optional[Callable[[], bool]] = None,
                  depois_do_save_as: Optional[Callable[[], str]] = None, vigiar: Optional[Callable[[], str]] = None,
-                 drawing_code: str = "", drawing_code_afetado: Optional[str] = None):
+                 drawing_code: str = "", drawing_code_afetado: Optional[str] = None, memoria: Optional[Any] = None):
         self.tela, self.config, self.anotar = tela, config, anotar
+        # O que o robo aprendeu da tela e vale para as proximas execucoes (ex.: linha da busca no Search Editor).
+        self.memoria = memoria if memoria is not None else MemoriaRobo(config)
         # Drawing Code: o da planilha do lote (vazio = fica o que a ficha trouxer) e o do afetado no banco (None = nao
         # lido), para conferir que o campo achado e mesmo o Drawing Code antes de escrever nele.
         self.drawing_code, self.drawing_code_afetado = (drawing_code or "").strip(), drawing_code_afetado
@@ -311,16 +315,47 @@ class Robo(object):
                 self._titulo_atual(janela) if janela is not None else None, alvo))
             return janela, e_a_certa, True
 
-        busca, e_a_certa, clicou = modificar()
-        if e_a_certa:
-            return busca
-        na_lista = False
-        if (busca is None and not clicou) or (busca is not None and self._fechar_busca(busca)):
-            na_lista = self._primeira_linha(editor, "Modify")
-        if na_lista:
-            for _ in range(int(self.config.get("ROBO_BUSCAS_MAX", "15"))):
+        chave = "linha da busca " + " ".join(alvo.split()).upper()
+
+        def ir_para(linha: int) -> bool:
+            """1a linha da lista e depois 'linha' setas para baixo (tecla so com o foco conferido na lista)."""
+            if not self._primeira_linha(editor, "Modify"):
+                return False
+            for _ in range(linha):
+                if not self._descer(editor, "Modify"):
+                    return False
+            return True
+
+        # Lote real de 2026-12-08 (foto): o robo abria as buscas uma por uma (All CATIA Documents duas vezes, Reporting
+        # Tools...) ate chegar na All Documents, ~8 s cada. A lista nao aparece para o robo, mas a linha nao muda:
+        # guarda a linha em que achou e, da proxima vez, vai direto nela. O titulo da janela continua conferido.
+        lembrada = self.memoria.ler(chave)
+        if isinstance(lembrada, int) and lembrada >= 0:
+            if ir_para(lembrada):
                 busca, e_a_certa, clicou = modificar()
                 if e_a_certa:
+                    self._passo("Search Editor: '{}' direto na linha {} (lembrada)".format(alvo, lembrada + 1))
+                    return busca
+                self._passo("Search Editor: a linha lembrada ({}) nao e mais '{}'; procuro de novo".format(
+                    lembrada + 1, alvo))
+                if busca is not None and not self._fechar_busca(busca):
+                    busca, clicou = None, False   # nao fechou: cai no pedido ao usuario
+                    lembrada = None
+            primeira = None
+        else:
+            # Sem linha lembrada: 1o a que ja esta selecionada (o SmarTeam costuma lembrar a ultima usada).
+            primeira = modificar()
+            busca, e_a_certa, clicou = primeira
+            if e_a_certa:
+                return busca
+        na_lista = False
+        if primeira is None or (busca is None and not clicou) or (busca is not None and self._fechar_busca(busca)):
+            na_lista = self._primeira_linha(editor, "Modify")
+        if na_lista:
+            for linha in range(int(self.config.get("ROBO_BUSCAS_MAX", "15"))):
+                busca, e_a_certa, clicou = modificar()
+                if e_a_certa:
+                    self.memoria.gravar(chave, linha)
                     return busca
                 if busca is None or not self._fechar_busca(busca):
                     break
@@ -945,6 +980,38 @@ class Robo(object):
         if alerta:
             raise ErroRobo("{}: {}".format(momento, alerta))
         self._passo("{}: arvore do liberado igual a de antes".format(momento))
+
+
+class MemoriaRobo(object):
+    """O que o robo aprende da tela entre execucoes, em <raiz>/robo_memoria.json (ex.: em que linha do Search Editor
+    fica a busca "All Documents"). So grava se a pasta raiz existir; arquivo ruim ou sem acesso = memoria vazia (o
+    robo procura como antes). Apagar o arquivo faz o robo reaprender."""
+
+    def __init__(self, config: Config):
+        self.arquivo = Path(str(getattr(config, "raiz", ""))) / "robo_memoria.json"
+        self.dados: dict = {}
+        try:
+            if self.arquivo.is_file():
+                self.dados = json.loads(self.arquivo.read_text(encoding="utf-8")) or {}
+        except Exception as e:
+            log.info("ROBO | memoria do robo ilegivel (%s): comeco sem", e)
+            self.dados = {}
+
+    def ler(self, chave: str) -> Any:
+        return self.dados.get(chave) if isinstance(self.dados, dict) else None
+
+    def gravar(self, chave: str, valor: Any) -> None:
+        if not isinstance(self.dados, dict):
+            self.dados = {}
+        if self.dados.get(chave) == valor:
+            return
+        self.dados[chave] = valor
+        try:
+            if self.arquivo.parent.is_dir():
+                self.arquivo.write_text(json.dumps(self.dados, ensure_ascii=False, indent=2), encoding="utf-8")
+                log.info("ROBO | memoria: %s = %s (%s)", chave, valor, self.arquivo)
+        except Exception as e:   # memoria e so atalho: nunca atrapalha o robo
+            log.info("ROBO | nao gravei a memoria do robo (%s)", e)
 
 
 class ControleTela(object):

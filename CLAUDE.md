@@ -378,6 +378,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   "CAGE CODE" (PARAMETRO_CAGE_VALOR/_FILTRO). `CatiaCOM.definir_parametros` le so o conjunto Parameters da raiz
   (RootParameterSet; senao SubList(raiz, False); senao a lista inteira com os de outro caminho como "ignorado" no log).
   VALIDAR no R32 qual dos tres o CATIA aceita e se o CAGE_CODE aceita texto (se for numerico: "NAO TROQUEI" no log).
+  **Search Editor uma por uma (usuario, 2026-12-08, foto):** a lista tem All CATIA Documents (1), Reporting Tools (2),
+  Parts Lists (3), All Documents (4)...; o robo abria cada uma (~8 s) ate a certa. Agora `MemoriaRobo`
+  (<raiz>\robo_memoria.json, "linha da busca ALL DOCUMENTS" = 3, contada de 0) guarda a linha achada e o robo vai
+  direto nela (titulo ainda conferido); se mudou, procura de novo e corrige. Apagar o arquivo = reaprender.
+  Usuario: o check-in "esta demorando muito"; ver no log onde vai o tempo (horas das linhas) antes de mexer.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

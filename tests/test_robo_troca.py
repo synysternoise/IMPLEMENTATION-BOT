@@ -6,6 +6,17 @@ from ciclopn.config import Config
 from ciclopn.robo_smarteam import (ControleTela, ErroRobo, JanelaTela, Robo, TrocaRobo, classe_do_arquivo)
 
 
+class MemoriaFalsa(object):
+    def __init__(self, dados=None):
+        self.dados = dict(dados or {})
+
+    def ler(self, chave):
+        return self.dados.get(chave)
+
+    def gravar(self, chave, valor):
+        self.dados[chave] = valor
+
+
 class TelaTroca(object):
     """Imita as janelas da troca. linhas: (classe, PN) de cada linha do resultado da busca, na ordem da lista."""
 
@@ -295,6 +306,33 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 4)   # 1a, topo, Down, Down
         self.assertIn("clicar Close em Search by Attribute - All CATIA Documents", tela.acoes)
         self.assertIn("clicar Run em Search by Attribute - All Documents", tela.acoes)
+
+    def test_busca_achada_fica_lembrada_e_na_proxima_vai_direto(self):
+        # Lote real de 2026-12-08 (foto): abria as buscas uma por uma ate a All Documents (linha 4 da lista).
+        buscas = ("All CATIA Documents", "Reporting Tools - Smarteam", "Parts Lists", "All Documents")
+        memoria = MemoriaFalsa()
+        tela = TelaTroca(buscas=buscas)
+        Robo(tela, self.config, anotar=lambda t: None, memoria=memoria).trocar_componentes([self.troca()])
+        self.assertEqual(memoria.dados, {"linha da busca ALL DOCUMENTS": 3})
+        self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 5)   # 1a selecionada, topo, 3 abaixo
+
+        tela = TelaTroca(buscas=buscas)
+        textos = []
+        Robo(tela, self.config, anotar=textos.append, memoria=memoria).trocar_componentes([self.troca()])
+        self.assertEqual(tela.acoes.count("clicar Modify em Search Editor"), 1)
+        self.assertNotIn("clicar Close em Search by Attribute - All CATIA Documents", tela.acoes)
+        self.assertIn("clicar Run em Search by Attribute - All Documents", tela.acoes)
+        self.assertTrue(any("'All Documents' direto na linha 4 (lembrada)" in t for t in textos))
+
+    def test_linha_lembrada_que_mudou_procura_de_novo_e_corrige(self):
+        memoria = MemoriaFalsa({"linha da busca ALL DOCUMENTS": 3})
+        tela = TelaTroca(buscas=("All CATIA Documents", "All Documents", "Parts Lists", "Workflow"))
+        textos = []
+        Robo(tela, self.config, anotar=textos.append, memoria=memoria).trocar_componentes([self.troca()])
+        self.assertIn("clicar Run em Search by Attribute - All Documents", tela.acoes)
+        self.assertEqual(memoria.dados, {"linha da busca ALL DOCUMENTS": 1})
+        self.assertTrue(any("a linha lembrada (4) nao e mais 'All Documents'" in t for t in textos))
+        self.assertFalse(any("FALTA VOCE" in t for t in textos))
 
     def test_ok_desabilitado_seleciona_a_1a_linha_pelo_teclado_e_confere(self):
         tela = TelaTroca(ok_habilitado=False)
