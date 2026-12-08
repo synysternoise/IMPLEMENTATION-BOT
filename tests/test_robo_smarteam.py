@@ -67,6 +67,9 @@ class TelaFalsa(object):
         self.campos_ficha = ficha(projeto=projeto)
         self.eccn_aceita = eccn_aceita
         self.motivos_lista = []
+        self.olhadas = []   # (o que procurou, rapido) de cada esperar
+        self.fecha_apos = {}   # janela (titulo) -> consultas a aberta() antes de ela fechar (aviso/erro)
+        self.conferidas = []   # aviso/erro que o robo conferiu se fechou depois do OK
 
     def trazer_para_tela(self, janela):
         self.acoes.append("trazer {} para a tela".format(janela.titulo))
@@ -85,7 +88,8 @@ class TelaFalsa(object):
             self.caixas_erro.extend(caixas)
             self.gravacao_no_check_in = None
 
-    def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True):
+    def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True, rapido=False):
+        self.olhadas.append((classe or titulo or titulo_comeca or ident, rapido))
         if titulo_comeca == "Life Cycle and File Operations Report":
             if self.relatorio_no_save_as and any(a.startswith("menu SmarTeam > Save As") for a in self.acoes):
                 return JanelaTela("Life Cycle and File Operations Report", "Error No: 99999 teste")
@@ -219,6 +223,11 @@ class TelaFalsa(object):
         return controle.valor
 
     def aberta(self, janela, segundos=0.5):
+        if janela.titulo in ("Save", "SmarTeam"):   # aviso do CATIA e janela de erro do SmarTeam
+            restam = self.fecha_apos.get(janela.titulo, 0)
+            self.fecha_apos[janela.titulo] = restam - 1
+            self.conferidas.append(janela.titulo)
+            return restam > 0
         if str(janela.wrapper or "").startswith("componente:"):
             return janela.wrapper.split(":", 1)[1] in self.fichas_componente
         if janela.titulo == "Error":
@@ -1070,3 +1079,133 @@ class TesteTeclarNaJanela(unittest.TestCase):
         with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
             self.assertFalse(tela.teclar_na_janela(janela, "{ESC}"))
         self.assertEqual(tela.teclado, [])
+
+
+class TesteProcuraRapida(unittest.TestCase):
+    """Log real de 2026-12-08: menu Save As -> Configuration Manager 10-16 s e OK da caixa -> Profile Card 12-18 s.
+    No trecho Save As -> Profile Card a janela procurada por titulo/classe vai so pelo Windows (EnumWindows), sem a
+    varredura da automacao (UIA) a cada olhada. Nenhuma decisao muda: mesmas janelas, mesmos cliques, mesma ordem."""
+
+    def rodar(self, tela, config=None, vigiar=None):
+        config = config or Config({"ROBO_ESPERA_USUARIO": "3"})
+        return Robo(tela, config, anotar=lambda t: None, vigiar=vigiar).executar("P-501", "P-519",
+                                                                                 lambda: "P-519 rev NC.00")
+
+    def test_mesmos_cliques_com_e_sem_procura_rapida(self):
+        cenarios = [dict(), dict(caixas_antes=["Error: This part number already exists: P-501"]),
+                    dict(aviso_catia=True), dict(projeto="H24")]
+        for kw in cenarios:
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                rapida, antiga = TelaFalsa(**kw), TelaFalsa(**kw)
+                vigiar = (lambda: "") if kw.get("aviso_catia") else None
+                self.assertEqual(self.rodar(rapida, vigiar=vigiar), self.rodar(
+                    antiga, Config({"ROBO_ESPERA_USUARIO": "3", "ROBO_PROCURA_RAPIDA": "NAO"}), vigiar=vigiar))
+                self.assertEqual(rapida.acoes, antiga.acoes)
+                self.assertTrue(any(r for _, r in rapida.olhadas))
+                self.assertFalse(any(r for _, r in antiga.olhadas))
+
+    def test_so_o_trecho_save_as_ate_a_ficha_usa_a_procura_rapida(self):
+        tela = TelaFalsa(gravando=2, splash=1)
+        self.rodar(tela)
+        rapidas = {o for o, r in tela.olhadas if r}
+        self.assertEqual(rapidas, {"Life Cycle and File Operations Report", "Save", "TfrmSaveAsDialog", "Error",
+                                   "Profile Card"})
+        # a janela de erro (pelo id) nunca vai pela procura rapida: so a automacao a acha
+        self.assertFalse(any(r for o, r in tela.olhadas if o in ("ErrorForm", "FrmSplashMovie")))
+        # gravacao, check-in e o resto continuam do jeito antigo (o tempo deles nao muda nesta entrega)
+        ultima_ficha = max(i for i, (o, r) in enumerate(tela.olhadas) if o == "Profile Card" and r)
+        self.assertFalse(any(r for _, r in tela.olhadas[ultima_ficha + 1:]))
+
+    def test_janela_de_erro_espera_fechar_depois_do_ok(self):
+        tela = TelaFalsa()
+        tela.fecha_apos["SmarTeam"] = 2   # a janela de erro ainda aparece aberta nas 2 primeiras conferencias
+        self.rodar(tela)
+        self.assertEqual(tela.conferidas, ["SmarTeam"] * 3)
+        self.assertEqual(tela.acoes.count("clicar btnOK em SmarTeam"), 1)
+
+    def test_aviso_do_save_as_espera_fechar_antes_de_olhar_de_novo(self):
+        tela = TelaFalsa(aviso_catia=True)
+        tela.fecha_apos["Save"] = 1
+        self.rodar(tela, vigiar=lambda: "")
+        self.assertEqual(tela.conferidas.count("Save"), 2)
+        self.assertEqual(tela.acoes.count("clicar OK em Save"), 1)
+
+    def test_configuration_manager_que_nao_abre_espera_o_mesmo_que_antes(self):
+        class SemSaveAs(TelaFalsa):
+            def esperar(self, classe="", **kw):
+                if classe == "TfrmSaveAsDialog":
+                    self.olhadas.append((classe, kw.get("rapido", False)))
+                    return None
+                return TelaFalsa.esperar(self, classe=classe, **kw)
+
+        for config, voltas in ((Config({}), 120), (Config({"ROBO_ESPERA_SAVE_AS": "100"}), 50),
+                               (Config({"ROBO_PROCURA_RAPIDA": "NAO"}), 30)):
+            tela = SemSaveAs()
+            with self.assertRaisesRegex(ErroRobo, "Configuration Manager .* nao abriu"):
+                Robo(tela, config, anotar=lambda t: None).save_as("P-519")
+            self.assertEqual(sum(1 for o, _ in tela.olhadas if o == "TfrmSaveAsDialog"), voltas)
+
+
+class TesteVarreduraDaAutomacao(unittest.TestCase):
+    """TelaPywinauto.esperar(rapido=True): o Windows (EnumWindows) olha toda vez; a varredura da automacao so a
+    cada intervalo_uia s para a mesma procura. Procura pelo id (ident) e rapido=False varrem sempre."""
+
+    def montar(self, achar_pela_automacao=True):
+        relogio = RelogioFalso(0.0)
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        varreduras = []
+        janela = SimpleNamespace(element_info=SimpleNamespace(name="Save", class_name="#32770", automation_id="X"),
+                                 children=lambda: [])
+
+        def janelas(visible_only=True):
+            varreduras.append(relogio.agora)
+            return [janela] if achar_pela_automacao else []
+
+        tela._pelo_windows = lambda classe, titulo, titulo_comeca: None
+        tela.desktop = SimpleNamespace(windows=janelas)
+        return tela, relogio, varreduras
+
+    def test_sem_rapido_varre_toda_olhada_como_antes(self):
+        tela, relogio, varreduras = self.montar()
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            with self.assertLogs("ciclopn.robo", "WARNING"):
+                self.assertIsNotNone(tela.esperar(titulo="Save", segundos=0.3, obrigatoria=False))
+        self.assertEqual(len(varreduras), 1)
+
+    def test_rapido_varre_so_a_cada_intervalo(self):
+        tela, relogio, varreduras = self.montar(achar_pela_automacao=False)
+        tela.intervalo_uia = 15.0
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            for _ in range(10):   # 10 olhadas curtas, uma a cada 2 s
+                tela.esperar(titulo="Save", segundos=0.3, obrigatoria=False, rapido=True)
+                relogio.agora += 2
+        self.assertEqual(varreduras, [1016.0])   # 1a olhada marca o relogio; varre de novo so 15 s depois
+
+    def test_rapido_ainda_acha_pela_automacao_e_avisa_no_log(self):
+        tela, relogio, varreduras = self.montar()
+        tela.intervalo_uia = 15.0
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            self.assertIsNone(tela.esperar(titulo="Save", segundos=0.3, obrigatoria=False, rapido=True))
+            relogio.agora += 15
+            with self.assertLogs("ciclopn.robo", "WARNING") as registro:
+                self.assertIsNotNone(tela.esperar(titulo="Save", segundos=0.3, obrigatoria=False, rapido=True))
+        self.assertIn("achada so pela automacao", registro.output[0])
+
+    def test_intervalo_zero_e_procura_pelo_id_varrem_sempre(self):
+        tela, relogio, varreduras = self.montar(achar_pela_automacao=False)
+        tela.intervalo_uia = 0
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            tela.esperar(titulo="Save", segundos=0.3, obrigatoria=False, rapido=True)
+            tela.intervalo_uia = 15.0
+            tela.esperar(ident="ErrorForm", segundos=0.3, obrigatoria=False, rapido=True)
+            tela.esperar(ident="ErrorForm", segundos=0.3, obrigatoria=False, rapido=True)
+        self.assertEqual(len(varreduras), 3)
+
+    def test_janela_achada_pelo_windows_volta_igual_com_ou_sem_rapido(self):
+        for rapido in (False, True):
+            tela, relogio, varreduras = self.montar()
+            tela._pelo_windows = lambda classe, titulo, titulo_comeca: "pelo windows"
+            with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+                self.assertEqual(tela.esperar(titulo="Save", segundos=1, obrigatoria=False, rapido=rapido),
+                                 "pelo windows")
+            self.assertEqual(varreduras, [])

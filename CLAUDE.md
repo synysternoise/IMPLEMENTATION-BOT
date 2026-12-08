@@ -383,6 +383,19 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (<raiz>\robo_memoria.json, "linha da busca ALL DOCUMENTS" = 3, contada de 0) guarda a linha achada e o robo vai
   direto nela (titulo ainda conferido); se mudou, procura de novo e corrige. Apagar o arquivo = reaprender.
   Usuario: o check-in "esta demorando muito"; ver no log onde vai o tempo (horas das linhas) antes de mexer.
+  **Tempo, log do lote de 2026-12-08 16:10 (3 montagens, ~4 min 50 s cada):** menu Save As -> Configuration Manager
+  10-16 s; Save -> caixa 6-9 s; OK da caixa -> ficha 12-18 s; ficha preenchida 10-11 s; OK da ficha -> "arvore igual"
+  ~90 s; troca ~100 s; check-in ~45 s. Leitura: toda olhada que NAO acha a janela varria pela automacao (UIA) todas
+  as janelas abertas, e com SmarTeam/CATIA ocupados isso leva segundos (a gravacao faz so 6 voltas e levou ~70 s).
+  Feito (so o trecho Save As -> Profile Card): `Robo._olhar` / `esperar(rapido=True)`: janela procurada por titulo
+  ou classe so pelo Windows (EnumWindows ja olhava antes e acha as mesmas janelas de primeiro nivel); varredura UIA
+  so a cada ROBO_INTERVALO_UIA s (15) por procura e, se ela achar o que o Windows nao achou, ATENCAO no log.
+  ErrorForm (pelo id) varre sempre. Voltas do Save As por ROBO_ESPERA_SAVE_AS (240 s, o que as 30 voltas lentas
+  davam); depois do OK no aviso "Save" e na janela de erro o robo espera ela fechar (a volta lenta dava esse tempo).
+  ROBO_PROCURA_RAPIDA=NAO volta ao jeito antigo. Log "ROBO | tempo: ..." mede menu, Configuration Manager, ficha
+  vista e PN escrito. **NAO aplicar na gravacao/check-in sem antes resolver o titulo:** `esperar(titulo="SmarTeam
+  Save")` e igualdade exata e a janela real chama "SmarTeam Save 1/5 - ..." (nenhum "SmarTeam gravando" no log):
+  hoje so a lentidao das voltas segura o robo enquanto o SmarTeam grava; voltas rapidas soltariam o robo antes.
   Velocidade (usuario, mesmo dia: "so se tiver muita certeza de que nao afeta o resto"): `TelaPywinauto.esperar` nao
   dorme mais 0,5 s depois da ultima olhada (mesmas olhadas, mesmo resultado; teste compara com o laco antigo). Ganho
   de ate 0,5 s por espera opcional (sao dezenas por montagem). NAO mexido sem medir no real: pausas depois de

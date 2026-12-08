@@ -208,6 +208,13 @@ class Robo(object):
         self.avisos: List[str] = []   # textos das caixas de erro fechadas durante a gravacao
         self.pns_da_montagem: set = set()   # PN afetado e PN novo da montagem em andamento (maiusculos)
         self.recriar_pendentes: set = set()   # componentes com OK na caixa "already exists" e ficha ainda nao fechada
+        # Procura rapida no trecho Save As -> Profile Card (log real de 2026-12-08: menu -> Configuration Manager 10-16 s,
+        # OK da caixa -> ficha 12-18 s): janela procurada por titulo/classe so pelo Windows (EnumWindows), sem a
+        # varredura da automacao (UIA) em toda olhada. ROBO_PROCURA_RAPIDA=NAO volta ao jeito antigo.
+        self.procura_rapida = (config.get("ROBO_PROCURA_RAPIDA", "SIM") or "SIM").strip().upper() != "NAO"
+        if hasattr(tela, "intervalo_uia"):
+            tela.intervalo_uia = float(config.get("ROBO_INTERVALO_UIA", "15"))
+        self._ficha_vista: Optional[float] = None   # quando o robo viu o Profile Card (so para o log de tempo)
 
     def _passo(self, texto: str) -> None:
         log.info("ROBO | %s", texto)
@@ -498,11 +505,21 @@ class Robo(object):
             if not self._relatorio_de_operacoes("depois do Impacts On Replace", continuar=True):
                 self.tela.pausa(1)
 
-    def _relatorio_de_operacoes(self, momento: str, continuar: bool) -> bool:
+    def _olhar(self, **kw):
+        """Olhada do trecho Save As -> Profile Card. Com a procura rapida, janela procurada por titulo ou classe vai
+        so pelo Windows (TelaPywinauto.esperar rapido=True); janela procurada pelo id da automacao (ErrorForm) segue
+        como sempre, porque so a automacao a acha."""
+        if self.procura_rapida and not kw.get("ident"):
+            kw["rapido"] = True
+        return self.tela.esperar(**kw)
+
+    def _relatorio_de_operacoes(self, momento: str, continuar: bool, rapido: bool = False) -> bool:
         """Relatorio do SmarTeam (RELATORIO_SMARTEAM) na tela? Anota o texto e os controles no log. continuar=True (so na
         troca, onde o usuario clica Continue): clica Continue e devolve True. continuar=False (Save As, gravacao,
-        check-in: ainda nao visto ali): para com a janela aberta para o usuario ver, sem clicar nada."""
-        janela = self.tela.esperar(titulo_comeca=RELATORIO_SMARTEAM, segundos=0.3, obrigatoria=False)
+        check-in: ainda nao visto ali): para com a janela aberta para o usuario ver, sem clicar nada. rapido=True: so
+        no trecho Save As -> Profile Card (_olhar)."""
+        procurar = self._olhar if rapido else self.tela.esperar
+        janela = procurar(titulo_comeca=RELATORIO_SMARTEAM, segundos=0.3, obrigatoria=False)
         if janela is None:
             return False
         try:
@@ -547,12 +564,20 @@ class Robo(object):
         liberado vigiada (vigiar); sem vigia, ou ROBO_AVISO_SAVE_AS=CANCEL, Cancel e para. O campo File Name (ultimo
         SMTEdit da janela) pode vir vazio: recebe o PN novo."""
         self._passo("menu SmarTeam > Save As...")
+        inicio = time.monotonic()
         self.tela.menu_catia(["SmarTeam", "Save As..."])
+        depois_do_menu = time.monotonic()
         janela = None
         oks_no_aviso = 0
-        for _ in range(max(1, int(self.espera / 2))):
-            self._relatorio_de_operacoes("no Save As", continuar=False)
-            aviso = self.tela.esperar(titulo="Save", segundos=1, obrigatoria=False)
+        # Com a procura rapida cada volta leva ~2 s em vez de ~8 s: o numero de voltas sai de ROBO_ESPERA_SAVE_AS
+        # (padrao 240 s, o que as 30 voltas lentas davam), para o robo nao desistir antes do que desistia.
+        if self.procura_rapida:
+            voltas = max(1, int(float(self.config.get("ROBO_ESPERA_SAVE_AS", "240")) / 2))
+        else:
+            voltas = max(1, int(self.espera / 2))
+        for _ in range(voltas):
+            self._relatorio_de_operacoes("no Save As", continuar=False, rapido=True)
+            aviso = self._olhar(titulo="Save", segundos=1, obrigatoria=False)
             if aviso is not None:
                 # Aviso "modified but in read-only mode". 2026-12-05: virou trava (Cancel), porque um Save As com o
                 # liberado alterado tirou um componente da arvore dele. Lote real de 2026-12-08: apareceu sem nada
@@ -565,6 +590,11 @@ class Robo(object):
                                 "a arvore do liberado e conferida depois do Save As")
                     self.avisos.append("aviso do CATIA no Save As (somente leitura modificado): OK")
                     self.tela.clicar(aviso, "OK")
+                    # A volta agora e rapida: espera este aviso fechar (ate 3 s) para nao conta-lo de novo como
+                    # um 2o aviso (antes a volta lenta dava esse tempo sem querer).
+                    for _ in range(3):
+                        if not self.tela.aberta(aviso, 1):
+                            break
                     continue
                 if self.tela.tem(aviso, "Cancel"):
                     self.tela.clicar(aviso, "Cancel")
@@ -573,11 +603,14 @@ class Robo(object):
                           else "o aviso voltou depois de 2 OK")
                 raise ErroRobo("o CATIA avisou que o documento liberado esta modificado na sessao: cliquei Cancel e "
                                "parei sem Save As (nada gravado; {})".format(motivo))
-            janela = self.tela.esperar(classe="TfrmSaveAsDialog", segundos=1, obrigatoria=False)
+            janela = self._olhar(classe="TfrmSaveAsDialog", segundos=1, obrigatoria=False)
             if janela is not None:
                 break
         if janela is None:
             raise ErroRobo("a janela Configuration Manager (Save As) nao abriu")
+        log.info("ROBO | tempo: menu Save As %.1f s; Configuration Manager visto %.1f s depois do menu%s",
+                 depois_do_menu - inicio, time.monotonic() - depois_do_menu,
+                 " (procura rapida)" if self.procura_rapida else "")
         edits = self.tela.campos_classe(janela, "SMTEdit")
         if not edits:
             raise ErroRobo("Configuration Manager sem o campo File Name")
@@ -594,7 +627,10 @@ class Robo(object):
         lido = (self.tela.valor(nome) or "").strip()
         if lido.upper() != pn_novo.strip().upper():
             raise ErroRobo("File Name ficou {!r} (esperado {}); nao cliquei Save".format(lido, pn_novo))
+        antes_do_registro = time.monotonic()
         self._registrar_janela(janela, "Configuration Manager antes do Save")
+        log.info("ROBO | tempo: controles do Configuration Manager lidos para o log em %.1f s",
+                 time.monotonic() - antes_do_registro)
         self._passo("janela '{}': File Name = {}, clicando Save".format(janela.titulo, lido))
         self.tela.clicar(janela, "Save")
 
@@ -776,18 +812,28 @@ class Robo(object):
           - caixa "Error" com "This part number already exists: <PN afetado>": normal, o usuario clica OK e o Profile
             Card abre (foto de 2026-12-05; a ficha ainda traz o PN antigo).
         Qualquer outro erro (outro texto, ou "already exists" com outro PN) para o robo com a janela aberta."""
-        limite = time.monotonic() + self.espera
+        inicio = time.monotonic()
+        limite = inicio + self.espera
+        voltas, olhada_erro = 0, 0.0   # para o log: quantas voltas e a olhada mais lenta da janela de erro
         while True:
-            self._relatorio_de_operacoes("antes do Profile Card", continuar=False)
+            voltas += 1
+            self._relatorio_de_operacoes("antes do Profile Card", continuar=False, rapido=True)
+            antes = time.monotonic()
             erro = self.tela.esperar(ident="ErrorForm", segundos=0.5, obrigatoria=False)
+            olhada_erro = max(olhada_erro, time.monotonic() - antes)
             if erro is not None:
                 texto = self.tela.texto(erro, "txtLastError") or ""
                 self._passo("janela de erro do SmarTeam: {}".format(texto.replace("\r\n", " ")))
                 if "mandatory" not in texto.lower():
                     raise ErroRobo("o SmarTeam mostrou erro (janela deixada aberta para voce ver): {}".format(texto))
                 self.tela.clicar(erro, "btnOK")
+                # A volta agora e rapida: espera a janela de erro fechar (ate 3 s) para nao ve-la de novo enquanto
+                # fecha (antes a volta lenta dava esse tempo sem querer).
+                for _ in range(3):
+                    if not self.tela.aberta(erro, 1):
+                        break
                 continue
-            caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
+            caixa = self._olhar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
                 pn = pn_que_ja_existe(texto)
@@ -797,7 +843,11 @@ class Robo(object):
                 self._passo("caixa 'Error' antes do Profile Card: {} (normal, o PN afetado) | clicando OK".format(texto))
                 self._clicar_ate_fechar(caixa, "OK")
                 continue
-            if self.tela.esperar(titulo="Profile Card", segundos=0.5, obrigatoria=False) is not None:
+            if self._olhar(titulo="Profile Card", segundos=0.5, obrigatoria=False) is not None:
+                log.info("ROBO | tempo: Profile Card visto %.1f s depois do Save (%d volta(s); olhada mais lenta da "
+                         "janela de erro %.1f s)%s", time.monotonic() - inicio, voltas, olhada_erro,
+                         " (procura rapida)" if self.procura_rapida else "")
+                self._ficha_vista = time.monotonic()
                 return
             if time.monotonic() > limite:
                 raise ErroRobo("o Profile Card nao abriu em {:.0f} s depois do Save As".format(self.espera))
@@ -808,8 +858,13 @@ class Robo(object):
         # Teste 9 (2026-12-03): a ficha abriu atravessando os dois monitores, com o OK fora da tela.
         self._passo("Profile Card: " + (self.tela.trazer_para_tela(janela) or "posicao nao mudada"))
         campos = campos_do_profile_card(self.tela.campos(janela))
+        lida = time.monotonic()
         alvo = achar_campos(campos, pn_antigo, pn_novo)
         self.tela.digitar(alvo["pn"], pn_novo)
+        vista = self._ficha_vista
+        if vista is not None:
+            log.info("ROBO | tempo: ficha lida %.1f s e PN escrito %.1f s depois de o robo ver a ficha", lida - vista,
+                     time.monotonic() - vista)
         if alvo["projeto"] is not None and not (alvo["projeto"].valor or "").strip():
             codigo = codigo_de_projeto(pn_novo, self.config)
             if codigo:
@@ -1233,19 +1288,44 @@ class TelaPywinauto(object):
                     return it
         return None
 
+    # Procura rapida (log real de 2026-12-08): toda olhada sem achar varria pela automacao (UIA) todas as janelas
+    # abertas, e com o SmarTeam/CATIA ocupados cada varredura levava segundos. Para janela procurada por titulo ou
+    # classe, a varredura repete o que o Windows (EnumWindows, feito antes e instantaneo) ja olhou: as janelas de
+    # primeiro nivel da automacao sao as mesmas janelas do Windows, com o mesmo titulo e a mesma classe. Com
+    # rapido=True a varredura so roda a cada intervalo_uia s para a mesma procura (seguro extra; 0 = sempre) e,
+    # se um dia ela achar o que o Windows nao achou, o log avisa. Procura pelo id (ident) varre sempre.
+    intervalo_uia = 15.0
+
+    def _varrer_automacao(self, rapido: bool, chave) -> bool:
+        if not rapido or self.intervalo_uia <= 0:
+            return True
+        ultimas = self.__dict__.setdefault("_ultima_varredura", {})
+        agora = time.monotonic()
+        if chave not in ultimas:
+            ultimas[chave] = agora
+            return False
+        if agora - ultimas[chave] >= self.intervalo_uia:
+            ultimas[chave] = agora
+            return True
+        return False
+
     def esperar(self, classe: str = "", titulo: str = "", titulo_comeca: str = "", ident: str = "",
-                segundos: float = 60, obrigatoria: bool = True):
+                segundos: float = 60, obrigatoria: bool = True, rapido: bool = False):
         fim = time.monotonic() + segundos
         while time.monotonic() < fim:
             achada = self._pelo_windows(classe, titulo, titulo_comeca)
             if achada is not None:
                 return achada
-            for w in self.desktop.windows(visible_only=True):
+            varrer = self._varrer_automacao(rapido and not ident, (classe, titulo, titulo_comeca))
+            for w in (self.desktop.windows(visible_only=True) if varrer else []):
                 info = w.element_info
                 nome = str(info.name or "")
                 if ((classe and info.class_name == classe) or (titulo and nome == titulo) or
                         (titulo_comeca and nome.startswith(titulo_comeca)) or
                         (ident and str(info.automation_id or "") == ident)):
+                    if not ident:
+                        log.warning("ROBO | ATENCAO: janela %r (classe %s) achada so pela automacao, nao pelo Windows "
+                                    "(me avise: a procura rapida depende disso)", nome, info.class_name)
                     return JanelaTela(nome, w)
                 if ident:   # janela de erro pode vir como filha de outra janela
                     try:

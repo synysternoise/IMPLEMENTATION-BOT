@@ -71,7 +71,7 @@ class TelaTroca(object):
     def pausa(self, segundos):
         pass
 
-    def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True):
+    def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True, rapido=False):
         if titulo == "File Selection":
             if self.file_selection and self.replace_aberto:
                 return JanelaTela("File Selection")
