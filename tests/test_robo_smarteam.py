@@ -747,3 +747,79 @@ class TesteMemoriaRobo(unittest.TestCase):
             memoria.gravar("x", 1)
             self.assertEqual(memoria.ler("x"), 1)
             self.assertFalse(raiz.exists())
+
+
+class RelogioFalso:
+    """Relogio para medir a espera sem esperar: sleep avanca o tempo; cada olhada custa 'custo' segundos."""
+
+    def __init__(self, custo):
+        self.agora = 1000.0
+        self.custo = custo
+        self.pausas = []
+
+    def monotonic(self):
+        return self.agora
+
+    def sleep(self, segundos):
+        self.pausas.append(segundos)
+        self.agora += segundos
+
+
+class TesteEsperaSemPausaMorta(unittest.TestCase):
+    """Pedido do usuario (2026-12-08): reagir mais rapido sem mudar nenhuma decisao. A espera da janela olha as
+    mesmas vezes que antes e da o mesmo resultado; so deixa de dormir 0,5 s depois da ultima olhada."""
+
+    def montar(self, custo, achar_na_olhada=None):
+        relogio = RelogioFalso(custo)
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        olhadas = []
+
+        def pelo_windows(classe, titulo, titulo_comeca):
+            olhadas.append(relogio.agora)
+            relogio.agora += custo
+            if achar_na_olhada is not None and len(olhadas) == achar_na_olhada:
+                return "achada"
+            return None
+
+        tela._pelo_windows = pelo_windows
+        tela.desktop = SimpleNamespace(windows=lambda visible_only=True: [])
+        return tela, relogio, olhadas
+
+    @staticmethod
+    def olhadas_do_jeito_antigo(segundos, custo):
+        """O laco de antes (olha, dorme 0,5 s, enquanto o tempo nao acabou), para comparar."""
+        agora, fim, olhadas = 1000.0, 1000.0 + segundos, 0
+        while agora < fim:
+            olhadas += 1
+            agora += custo + 0.5
+        return olhadas
+
+    def test_mesmas_olhadas_que_antes_e_sem_pausa_depois_da_ultima(self):
+        for segundos in (0.1, 0.3, 0.5, 1, 1.2, 3, 5, 8, 15, 20, 60):
+            for custo in (0.0, 0.01, 0.05, 0.3, 0.7):
+                with self.subTest(segundos=segundos, custo=custo):
+                    tela, relogio, olhadas = self.montar(custo)
+                    with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+                        self.assertIsNone(tela.esperar(classe="X", segundos=segundos, obrigatoria=False))
+                    self.assertEqual(len(olhadas), self.olhadas_do_jeito_antigo(segundos, custo))
+                    # toda pausa que sobrou e seguida de mais uma olhada: nenhuma espera morta no fim
+                    self.assertEqual(len(relogio.pausas), len(olhadas) - 1)
+
+    def test_espera_curta_de_janela_opcional_nao_dorme(self):
+        tela, relogio, olhadas = self.montar(0.02)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            tela.esperar(classe="X", segundos=0.3, obrigatoria=False)
+        self.assertEqual((len(olhadas), relogio.pausas), (1, []))   # antes: 1 olhada e 0,5 s parado
+
+    def test_janela_achada_volta_na_hora(self):
+        tela, relogio, olhadas = self.montar(0.02, achar_na_olhada=3)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            self.assertEqual(tela.esperar(classe="X", segundos=60), "achada")
+        self.assertEqual((len(olhadas), len(relogio.pausas)), (3, 2))
+
+    def test_janela_obrigatoria_que_nao_abre_continua_parando(self):
+        tela, relogio, olhadas = self.montar(0.02)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time", relogio):
+            with self.assertRaisesRegex(ErroRobo, r"a janela esperada nao abriu em 20 s \(Check In\)"):
+                tela.esperar(titulo="Check In", segundos=20)
+        self.assertEqual(len(olhadas), self.olhadas_do_jeito_antigo(20, 0.02))

@@ -383,6 +383,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (<raiz>\robo_memoria.json, "linha da busca ALL DOCUMENTS" = 3, contada de 0) guarda a linha achada e o robo vai
   direto nela (titulo ainda conferido); se mudou, procura de novo e corrige. Apagar o arquivo = reaprender.
   Usuario: o check-in "esta demorando muito"; ver no log onde vai o tempo (horas das linhas) antes de mexer.
+  Velocidade (usuario, mesmo dia: "so se tiver muita certeza de que nao afeta o resto"): `TelaPywinauto.esperar` nao
+  dorme mais 0,5 s depois da ultima olhada (mesmas olhadas, mesmo resultado; teste compara com o laco antigo). Ganho
+  de ate 0,5 s por espera opcional (sao dezenas por montagem). NAO mexido sem medir no real: pausas depois de
+  clique/tecla/menu, `aberta()` (a pausa dela da tempo a tela assentar), ROBO_ESPERA_ERRO (erro pode vir tarde).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

@@ -1112,6 +1112,11 @@ class TelaPywinauto(object):
                                 return JanelaTela(str(f.element_info.name or ""), f)
                     except Exception:
                         pass
+            # Pedido do usuario (2026-12-08): reagir mais rapido sem mudar decisao. Se a proxima olhada ja cairia
+            # depois do prazo, a pausa de 0,5 s nao leva a mais nenhuma olhada (o laco terminaria sem olhar): sai
+            # agora. Mesmas olhadas e mesmo resultado; so some a espera morta do fim (toda espera opcional).
+            if time.monotonic() + 0.5 >= fim:
+                break
             time.sleep(0.5)
         if obrigatoria:
             raise ErroRobo("a janela esperada nao abriu em {:.0f} s ({})".format(
