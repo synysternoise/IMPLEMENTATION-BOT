@@ -105,6 +105,13 @@ class CatiaCOM(Catia):
         return str(documento.Product.PartNumber)
 
     def definir_part_number(self, documento: Any, novo_pn: str) -> None:
+        # Lote real de 2026-12-08: depois do Save As o PN ja vem certo. Gravar o mesmo valor so marca o documento como
+        # alterado (e o CATIA pode estar ocupado com a gravacao do SmarTeam): igual, nao mexe.
+        try:
+            if str(documento.Product.PartNumber).strip().upper() == novo_pn.strip().upper():
+                return
+        except Exception:
+            pass
         try:
             documento.Product.PartNumber = novo_pn
         except Exception as e:
@@ -241,6 +248,14 @@ class CatiaCOM(Catia):
         for i in range(1, raiz.Products.Count + 1):
             f = raiz.Products.Item(i)
             filhos.update({str(f.Name).upper(), str(f.PartNumber).upper()})
+        # Lote real de 2026-12-08: veio "NAS514P832-5\ECCN_Prod_Matl", parametro de uma peca de dentro de uma
+        # submontagem (neto, nao filho direto). Com caminho, so vale se o caminho comeca pela propria raiz.
+        da_raiz = set()
+        for atributo in ("Name", "PartNumber"):
+            try:
+                da_raiz.add(str(getattr(raiz, atributo)).upper())
+            except Exception:
+                pass
         feitos: List[str] = []
         vistos = set()
         for nome_fonte, pegar in (("propriedades", lambda: raiz.ReferenceProduct.UserRefProperties),
@@ -259,6 +274,8 @@ class CatiaCOM(Catia):
                     continue
                 if any(parte.upper() in filhos for parte in partes[:-1]):
                     continue   # parametro de um componente, nao do 3D novo
+                if len(partes) > 1 and partes[0].upper() not in da_raiz:
+                    continue   # parametro de um componente mais abaixo na arvore
                 chave = partes[-1].upper()
                 if chave in vistos:
                     continue

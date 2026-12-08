@@ -69,6 +69,9 @@ class RoboRegistra(Robo):
     def esperar_gravacao(self):
         pass
 
+    def _gravando(self):
+        return False
+
     def trocar_componentes(self, trocas):
         self.ordem.append("trocas")
 

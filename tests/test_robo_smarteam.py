@@ -385,6 +385,52 @@ class TesteRobo(unittest.TestCase):
         # 5 da espera da gravacao (sem janela SmarTeam Save), 2 esperando o botao, 3 ate a janela sumir
         self.assertEqual(tela.pausas, 5 + 2 + 3)
 
+    def test_gravacao_que_volta_depois_do_save_as_e_esperada_antes_do_check_in(self):
+        # Lote real de 2026-12-08: "SmarTeam Save" e a caixa "This part number already exists" de um componente na
+        # tela enquanto o ciclo mexia no CATIA. O robo espera a gravacao (e fecha a caixa) antes de seguir.
+        tela = TelaFalsa()
+
+        def depois():
+            tela.gravando, tela.caixas_erro = 2, ["This part number already exists: H-1"]
+            return "documento novo conferido"
+
+        anotacoes = []
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotacoes.append, depois_do_save_as=depois)
+        final = robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertIn("This part number already exists: H-1", final)
+        self.assertIn("SmarTeam ainda gravando (antes do check-in)", "\n".join(anotacoes))
+        self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
+
+    def test_catia_recusa_com_o_smarteam_gravando_espera_e_tenta_de_novo(self):
+        tela = TelaFalsa()
+        chamadas = []
+
+        def depois():
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                tela.gravando = 2
+                raise RuntimeError("The method PartNumber failed")
+            return "documento novo conferido"
+
+        anotacoes = []
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotacoes.append, depois_do_save_as=depois)
+        self.assertEqual(robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00"), "P-519 rev NC.00")
+        self.assertEqual(len(chamadas), 2)
+        self.assertIn("o CATIA recusou (The method PartNumber failed) com o SmarTeam gravando", "\n".join(anotacoes))
+
+    def test_catia_recusa_sem_gravacao_na_tela_para_na_hora(self):
+        tela = TelaFalsa()
+        chamadas = []
+
+        def depois():
+            chamadas.append(1)
+            raise RuntimeError("The method PartNumber failed")
+
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None, depois_do_save_as=depois)
+        with self.assertRaisesRegex(ErroRobo, "depois do Save As: The method PartNumber failed"):
+            robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertEqual(len(chamadas), 1)
+
     def test_caixa_de_erro_na_gravacao_e_fechada_e_vira_aviso(self):
         tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",))
         anotacoes = []

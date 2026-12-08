@@ -361,6 +361,16 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   quais documentos da arvore estao modificados (`na_sessao`, `modificados_na_arvore`: Saved False). So log, nao bloqueia
   (VALIDAR no R32 se Saved acompanha o aviso). Hipotese a testar: o "Impacts On Replace" (OK = todas as instancias)
   troca o componente tambem em outros documentos carregados na sessao.
+  **Lote real de 2026-12-08 (nivel 5, fotos):** Save As 10:52-10:55 ok, vigia ok; depois_do_save_as levou 3,5 min; na
+  troca o CATIA recusou ("The method PartNumber failed", 0x8000FFFF) com a janela "SmarTeam Save 1/5" (montagem nova,
+  ja com ID) e a caixa "This part number already exists: <componente da arvore>" na tela. O que disparou essa 2a
+  gravacao (ou se e a 1a que voltou depois de sumir) ainda nao se sabe: pedir log de 10:55 a 10:59 e robo_falha.txt.
+  Feito: o robo nao mexe no CATIA com "SmarTeam Save" na tela (`_esperar_smarteam_livre` antes do depois_do_save_as,
+  de cada troca e do check-in; `_no_catia` espera e tenta de novo uma vez se o CATIA recusar com a gravacao na tela);
+  ROBO_GRAVACAO_QUIETO (s sem a janela para dar a gravacao por terminada, padrao 6); PN igual nao e regravado; ECCN
+  dos parametros pegava parametro de neto ("NAS514P832-5\ECCN_Prod_Matl"): com caminho, so se comeca pela raiz.
+  Hipotese da caixa (do usuario): o SmarTeam acha que os filhos nao estao salvos nele; os filhos vem do Copy File
+  para o Work e abrem pelo arquivo, nao pelo "Open For" do SmarTeam como o usuario faz.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

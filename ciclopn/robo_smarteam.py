@@ -40,7 +40,7 @@ conferido (2026-12-05: o clique no botao SmarTeam caiu na File Selection aberta 
 import logging
 import re
 import time
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from .config import Config
 from .erros import ErroCicloPN
@@ -194,7 +194,7 @@ class Robo(object):
         if trazer is not None:
             trazer()
         try:
-            t.iniciar()
+            self._no_catia(t.iniciar, "antes da troca {} -> {}".format(t.de, t.para))
         except Exception as e:
             raise ErroRobo("troca {} -> {}: nao consegui selecionar o componente e abrir o Replace Component no CATIA: "
                            "{}".format(t.de, t.para, e))
@@ -562,6 +562,8 @@ class Robo(object):
         tem o texto anotado em self.avisos e e fechada com OK, para nao travar. Nao decide nada: quem diz se a
         montagem ficou certa e a conferencia no banco (componentes da montagem nova)."""
         limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "600"))
+        # Voltas seguidas sem a janela para dar a gravacao por terminada (cada volta ~2 s).
+        voltas_quieto = max(3, int(float(self.config.get("ROBO_GRAVACAO_QUIETO", "6")) / 2))
         quieto, viu_gravacao = 0, False
         for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
             self._relatorio_de_operacoes("na gravacao do Save As", continuar=False)
@@ -583,10 +585,35 @@ class Robo(object):
                 self.tela.pausa(1)
                 continue
             quieto += 1
-            if quieto >= 3 and (viu_gravacao or volta >= 5):
+            if quieto >= (voltas_quieto if viu_gravacao else 3) and (viu_gravacao or volta >= 5):
                 return
             self.tela.pausa(1)
         raise ErroRobo("a gravacao do SmarTeam (janela SmarTeam Save) nao terminou em {:.0f} s".format(limite))
+
+    def _gravando(self) -> bool:
+        return self.tela.esperar(titulo="SmarTeam Save", segundos=0.3, obrigatoria=False) is not None
+
+    def _esperar_smarteam_livre(self, momento: str) -> None:
+        """Lote real de 2026-12-08: a janela "SmarTeam Save" (com a caixa "This part number already exists" de um
+        componente) estava na tela enquanto o ciclo mexia no CATIA, e o CATIA recusou ("The method PartNumber failed").
+        Antes de mexer no CATIA: se o SmarTeam esta gravando, espera acabar (caixas Error tratadas como na gravacao)."""
+        if not self._gravando():
+            return
+        self._passo("SmarTeam ainda gravando ({}): espero terminar antes de mexer no CATIA".format(momento))
+        self.esperar_gravacao()
+
+    def _no_catia(self, acao: Callable[[], Any], momento: str) -> Any:
+        """Chamada ao CATIA com o SmarTeam livre. Se falhar e a gravacao do SmarTeam estiver na tela (o CATIA recusa
+        enquanto o SmarTeam grava), espera a gravacao e tenta mais uma vez. Outra falha sobe como esta."""
+        self._esperar_smarteam_livre(momento)
+        try:
+            return acao()
+        except Exception as e:
+            if not self._gravando():
+                raise
+            self._passo("o CATIA recusou ({}) com o SmarTeam gravando; espero a gravacao e tento de novo".format(e))
+            self.esperar_gravacao()
+            return acao()
 
     def tratar_erros(self, aceitar_obrigatorio: bool) -> None:
         """Fecha a janela de erro do SmarTeam se ela aparecer. 'is mandatory' e esperado antes do Profile Card."""
@@ -800,6 +827,7 @@ class Robo(object):
                            "Check In)".format(limite, pn_novo, ", ".join(p[1] for p in pendencias)))
 
     def check_in(self) -> None:
+        self._esperar_smarteam_livre("antes do check-in")
         self._passo("menu SmarTeam > Life Cycle > Check In")
         self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
         espera = self.espera if self.checkin_feito is None else min(self.espera, 20.0)
@@ -896,7 +924,7 @@ class Robo(object):
         self._vigiar("depois do Save As")
         if self.depois_do_save_as is not None:
             try:
-                self._passo(self.depois_do_save_as())
+                self._passo(self._no_catia(self.depois_do_save_as, "depois do Save As"))
             except Exception as e:
                 raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
         self.trocar_componentes(trocas or [])

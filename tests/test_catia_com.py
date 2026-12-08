@@ -261,3 +261,36 @@ class TesteEccnParametros(unittest.TestCase):
         self.assertIn("ECCN Document (parametros): NAO TROQUEI", texto)
         self.assertEqual(raiz.Parameters.Item(2).valor, "9A991")   # do componente: nao mexe
         self.assertEqual(len(feitos), 2)                             # ECCN Product so uma vez
+
+    def test_parametro_de_neto_nao_e_tocado_nem_contado(self):
+        # Lote real de 2026-12-08: "NAS514P832-5\ECCN_Prod_Matl" era de uma peca dentro de uma submontagem.
+        sub = Prod("HW.1", "HW-1")
+        raiz = Prod("M-2", "M-2", filhos=[sub],
+                    params=[Param(r"NAS-5\ECCN_Prod_Matl", "9A991"), Param(r"M-2\ECCN_Doc", "9E991")])
+        feitos = CatiaCOM(app=AppTroca()).definir_eccn_parametros(DocTroca(raiz), "EAR99")
+        self.assertEqual(raiz.Parameters.Item(1).valor, "9A991")
+        self.assertEqual(feitos, [r"M-2\ECCN_Doc (parametros): 9E991 -> EAR99"])
+
+
+class TestePartNumber(unittest.TestCase):
+    def test_pn_igual_nao_e_regravado(self):
+        class Raiz(object):
+            def __init__(self):
+                self.gravacoes = 0
+                self._pn = "M-2"
+
+            @property
+            def PartNumber(self):
+                return self._pn
+
+            @PartNumber.setter
+            def PartNumber(self, valor):
+                self.gravacoes += 1
+                self._pn = valor
+
+        raiz = Raiz()
+        doc = type("Doc", (), {"Product": raiz})()
+        CatiaCOM(app=AppTroca()).definir_part_number(doc, "m-2 ")
+        self.assertEqual(raiz.gravacoes, 0)
+        CatiaCOM(app=AppTroca()).definir_part_number(doc, "M-3")
+        self.assertEqual((raiz.gravacoes, raiz.PartNumber), (1, "M-3"))
