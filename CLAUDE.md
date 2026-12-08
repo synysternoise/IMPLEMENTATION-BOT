@@ -409,6 +409,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (a) componentes ja carregados e modificados na sessao do CATIA (montagens anteriores do lote ou trabalho do usuario):
   log "ATENCAO: ... ja modificado(s) na sessao do CATIA antes do Save As"; (b) "Impacts On Replace" = todas as instancias
   modificando outros documentos carregados; (c) abrir pelo arquivo do Work em vez do Open For.
+  Usuario (mesmo dia): "quando eu clico em save pelo smarteam ele recupera o link com o smarteam e parece dar certo".
+  Antes de o robo fazer SmarTeam > Save: saber o momento (depois do Save As / do Save Interrupted?), em qual documento,
+  as janelas (espiao) e se o Save cria revisao/iteracao em componente fora da planilha (a CRF manda: nao pode).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
