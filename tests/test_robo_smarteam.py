@@ -5,7 +5,7 @@ import unittest.mock
 from ciclopn.config import Config
 from types import SimpleNamespace
 
-from ciclopn.robo_smarteam import pn_que_ja_existe
+from ciclopn.robo_smarteam import janela_do_registro, pn_que_ja_existe
 from ciclopn.robo_smarteam import (ControleTela, ErroRobo, JanelaTela, Robo, TelaPywinauto, achar_campos, achar_eccns,
                                    escapar_teclas)
 
@@ -29,7 +29,9 @@ class TelaFalsa(object):
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
                  gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None, caixa_parece_aberta=False,
                  relatorio_no_save_as=False, ficha_componente_atrasa=0, foco_na_ficha=True, esc_fecha=True,
-                 pn_na_ficha_componente=None, save_interrompido=0):
+                 pn_na_ficha_componente=None, save_interrompido=0, gravacao_no_check_in=None):
+        # (consultas da janela SmarTeam Save, caixas Error) que o menu Check In dispara antes da janela do Check In
+        self.gravacao_no_check_in = gravacao_no_check_in
         self.save_interrompido = save_interrompido   # consultas ate a janela "SmarTeam Save Interrupted" aparecer (0: nunca)
         # Fichas de componente que o SmarTeam abre depois do OK na caixa "already exists: <componente>" (2026-12-08)
         self.fichas_componente = []
@@ -75,6 +77,13 @@ class TelaFalsa(object):
 
     def menu_catia(self, caminho):
         self.acoes.append("menu " + " > ".join(caminho))
+        if caminho[-1] == "Check In" and self.gravacao_no_check_in:
+            voltas, caixas = self.gravacao_no_check_in[:2]
+            if len(self.gravacao_no_check_in) > 2:
+                self.save_interrompido = self.gravacao_no_check_in[2]
+            self.gravando += voltas
+            self.caixas_erro.extend(caixas)
+            self.gravacao_no_check_in = None
 
     def esperar(self, classe="", titulo="", titulo_comeca="", ident="", segundos=60, obrigatoria=True):
         if titulo_comeca == "Life Cycle and File Operations Report":
@@ -123,6 +132,8 @@ class TelaFalsa(object):
             return None
         if titulo == "Profile Card":
             self.ficha_vista = True
+        if titulo_comeca == "Check In" and (self.gravando or self.caixas_erro):
+            return None   # o SmarTeam ainda grava (ou parou numa caixa): a janela do Check In nao abriu
         if titulo_comeca == "Check In" and not self.janela_check_in:
             if obrigatoria:
                 raise ErroRobo("a janela esperada nao abriu em 60 s (Check In)")
@@ -421,6 +432,50 @@ class TesteRobo(unittest.TestCase):
         self.assertIn("check-in em andamento no SmarTeam; esperando terminar", "\n".join(anotacoes))
         # 5 da espera da gravacao (sem janela SmarTeam Save), 2 esperando o botao, 3 ate a janela sumir
         self.assertEqual(tela.pausas, 5 + 2 + 3)
+
+    def test_check_in_que_comeca_gravando_trata_a_caixa_e_espera_a_janela(self):
+        # Lote real de 2026-12-08 (robo_falha.txt): o menu Check In disparou "SmarTeam Save 1/5 - Saving objects" e uma
+        # caixa "Error" parou a gravacao; a janela do Check In nao abriu e o robo so olhava o banco ate desistir.
+        tela = TelaFalsa(gravacao_no_check_in=(12, ["This part number already exists: P-11"]))
+        anotacoes = []
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes,
+                           checkin_feito=lambda: False)
+        self.assertTrue(final.startswith("P-519 rev NC.00"), final)
+        texto = "\n".join(anotacoes)
+        self.assertIn("o check-in comecou gravando no SmarTeam", texto)
+        self.assertNotIn("FALTA VOCE", texto)
+        menu = tela.acoes.index("menu SmarTeam > Life Cycle > Check In")
+        self.assertLess(menu, tela.acoes.index("clicar OK em Error"))
+        self.assertLess(tela.acoes.index("tecla {ESC} em componente:P-11"), tela.acoes.index("clicar OK em Check In"))
+
+    def test_check_in_gravando_com_caixa_de_outro_erro_leva_ok_e_fica_nos_avisos(self):
+        tela = TelaFalsa(gravacao_no_check_in=(3, ["Error No: 12345 aviso de teste"]))
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", checkin_feito=lambda: False)
+        self.assertIn("Error No: 12345 aviso de teste", final)
+        self.assertIn("Error", tela.descritas)   # controles da caixa no log
+        self.assertIn("clicar OK em Check In", tela.acoes)
+
+    def test_check_in_gravando_e_save_interrompido_para_sem_clicar(self):
+        tela = TelaFalsa(gravacao_no_check_in=(6, [], 4))
+        with self.assertRaisesRegex(ErroRobo, r"interrompeu a gravacao \(check-in\)"):
+            self.rodar(tela, conferir=lambda: self.fail("nao confere"), checkin_feito=lambda: False)
+        self.assertNotIn("clicar OK em Check In", tela.acoes)
+        self.assertNotIn("clicar OK em SmarTeam Save Interrupted", tela.acoes)
+
+    def test_esperando_o_usuario_a_caixa_da_gravacao_do_check_in_e_tratada(self):
+        tela = TelaFalsa(janela_check_in=False)
+        respostas = [False, False, True]
+
+        def feito():
+            if tela.acoes[-1] == "menu SmarTeam > Life Cycle > Check In" and not tela.caixas_erro:
+                tela.gravando, tela.caixas_erro = 2, ["This part number already exists: P-11"]
+            return respostas.pop(0)
+
+        anotacoes = []
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes,
+                           config=Config({"ROBO_ESPERA_USUARIO": "30"}), checkin_feito=feito)
+        self.assertEqual(final.split(" | ")[0], "P-519 rev NC.00")
+        self.assertIn("tecla {ESC} em componente:P-11", tela.acoes)
 
     def test_gravacao_que_volta_depois_do_save_as_e_esperada_antes_do_check_in(self):
         # Lote real de 2026-12-08: "SmarTeam Save" e a caixa "This part number already exists" de um componente na
@@ -971,6 +1026,23 @@ class TesteEsperaSemPausaMorta(unittest.TestCase):
             with self.assertRaisesRegex(ErroRobo, r"a janela esperada nao abriu em 20 s \(Check In\)"):
                 tela.esperar(titulo="Check In", segundos=20)
         self.assertEqual(len(olhadas), self.olhadas_do_jeito_antigo(20, 0.02))
+
+
+class TesteJanelaDoRegistro(unittest.TestCase):
+    def test_so_janelas_do_ciclo_entram_no_robo_falha(self):
+        self.assertTrue(janela_do_registro("Error", "#32770"))
+        self.assertTrue(janela_do_registro("SmarTeam Save", "#32770"))
+        self.assertTrue(janela_do_registro("Check In: CATIA Product", "TMDIChildForm"))
+        self.assertTrue(janela_do_registro("ENOVIA SmarTeam - [Projects: ]", "TSmarTeamMainForm"))
+        self.assertTrue(janela_do_registro("CATIA V5 - [P-519 NC.00]", "CATDlgDocument"))
+        self.assertTrue(janela_do_registro("Replace a Component", "TfrmOpenDialog"))
+        self.assertTrue(janela_do_registro("Search by Attribute - All Documents", "TfrmSearchDetails"))
+        # Lote real de 2026-12-08: o Teams (classe com "T") entrou no arquivo com as conversas
+        self.assertFalse(janela_do_registro("Chat | Grupo | Microsoft Teams", "TeamsWebView"))
+        self.assertFalse(janela_do_registro("Ciclo de PN - lote", "TkTopLevel"))
+        self.assertFalse(janela_do_registro("Email - Fulano - Outlook", "Outlook Host"))
+        self.assertFalse(janela_do_registro("SmartBox ", "TfrmSmartFlowInbox"))
+        self.assertFalse(janela_do_registro("", "Qt6120QWindowIcon"))
 
 
 class TesteTeclarNaJanela(unittest.TestCase):

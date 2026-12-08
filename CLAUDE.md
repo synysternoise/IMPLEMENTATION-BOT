@@ -412,6 +412,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Usuario (mesmo dia): "quando eu clico em save pelo smarteam ele recupera o link com o smarteam e parece dar certo".
   Antes de o robo fazer SmarTeam > Save: saber o momento (depois do Save As / do Save Interrupted?), em qual documento,
   as janelas (espiao) e se o Save cria revisao/iteracao em componente fora da planilha (a CRF manda: nao pode).
+  **Check-in parado numa caixa (robo_falha.txt, 2026-12-08):** depois do menu Check In o SmarTeam primeiro grava a
+  montagem ("SmarTeam Save 1/5 - Saving objects", 9%, tempo restante congelado) e uma caixa "Error" (texto nao lido)
+  parou a gravacao; a janela do Check In nao abriu e o robo so olhava o banco por 300 s. Agora, esperando a janela do
+  Check In ou o usuario, o robo trata essa gravacao como a do Save As (caixa Error com controles no log, componente
+  recriado OK+Esc, Save Interrupted para) e o tempo dela nao conta. O robo_falha.txt lista so janelas do ciclo
+  (`janela_do_registro`): a regra antiga (classe com "T") gravou conversas do Teams e deixou de fora a caixa Error.
+  A confirmar: texto da caixa Error do check-in (log) e se a gravacao do check-in passa de ROBO_ESPERA_GRAVACAO (600 s).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

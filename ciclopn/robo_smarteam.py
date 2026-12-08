@@ -60,6 +60,23 @@ JANELAS_DO_CICLO = ("Save", "Configuration Manager", "Profile Card", "Error", "S
 # norma>.CATPart' of object ...", no Copy File do componente que entra na troca). Botoes Continue e Cancel.
 RELATORIO_SMARTEAM = "Life Cycle and File Operations Report"
 
+# Janelas que entram no robo_falha.txt. Lote real de 2026-12-08: a regra antiga (classe comecando com "T") pegou o
+# Teams (TeamsWebView) e gravou conversas no arquivo, e deixou de fora a caixa "Error" (#32770) que importava.
+# Janela de outro programa nao e listada nem pelo titulo (titulos do Outlook/Teams levam nomes de pessoas).
+TITULOS_DO_REGISTRO = JANELAS_DO_CICLO + ("Impacts On Replace", "File Selection", "Browse", "Replace a Component",
+                                          "Search Editor")
+COMECOS_DO_REGISTRO = ("Check In", "Search by Attribute", RELATORIO_SMARTEAM, "CATIA V5")
+CLASSES_DO_REGISTRO = ("Tfrm", "TSmarTeam", "TMDIChildForm", "THostMDIChild", "FrmSplashMovie")
+
+
+def janela_do_registro(titulo: str, classe: str) -> bool:
+    """A janela e do ciclo (CATIA, SmarTeam ou caixa que o robo trata) e entra no robo_falha.txt?"""
+    titulo, classe = (titulo or "").strip(), classe or ""
+    if classe == "TfrmSmartFlowInbox":   # caixa de entrada do workflow: nao ajuda e pode trazer nomes
+        return False
+    return (titulo in TITULOS_DO_REGISTRO or titulo.startswith(COMECOS_DO_REGISTRO) or
+            "smarteam" in titulo.lower() or classe.startswith(CLASSES_DO_REGISTRO))
+
 
 CLASSES_POR_EXTENSAO = {".CATPART": "CATIA Part", ".CATPRODUCT": "CATIA Product"}
 CODIGOS_DAS_CLASSES = {"CATIA Part": 687, "CATIA Product": 688}   # CLASS_ID no banco
@@ -604,7 +621,7 @@ class Robo(object):
         for linha in linhas:
             log.info("ROBO |     %s", linha)
 
-    def esperar_gravacao(self) -> None:
+    def esperar_gravacao(self, momento: str = "Save As") -> None:
         """Depois do OK do Profile Card: espera a janela "SmarTeam Save" acabar. Caixa "Error" que aparecer no meio
         tem o texto anotado em self.avisos e e fechada com OK, para nao travar; a de "This part number already exists"
         com um PN que nao e o da montagem leva OK e Esc na ficha do componente (_componente_recriado). Quem diz se a
@@ -614,22 +631,11 @@ class Robo(object):
         voltas_quieto = max(3, int(float(self.config.get("ROBO_GRAVACAO_QUIETO", "6")) / 2))
         quieto, viu_gravacao = 0, False
         for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
-            self._relatorio_de_operacoes("na gravacao do Save As", continuar=False)
-            self._save_interrompido("Save As")
+            self._relatorio_de_operacoes("na gravacao do " + momento, continuar=False)
+            self._save_interrompido(momento)
             caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
-                texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
-                outro = pn_que_ja_existe(texto)
-                if outro and outro not in self.pns_da_montagem:
-                    self._componente_recriado(caixa, outro, texto)
-                    quieto = 0
-                    continue
-                self.avisos.append(texto)
-                self._passo("caixa de erro durante a gravacao: {} | clicando OK".format(texto))
-                if self.tela.tem(caixa, "OK"):
-                    self._clicar_ate_fechar(caixa, "OK")
-                else:
-                    raise ErroRobo("caixa de erro sem botao OK durante a gravacao: {}".format(texto))
+                self._caixa_na_gravacao(caixa)
                 quieto = 0
                 continue
             if self.recriar_pendentes:   # ficha do componente que abriu atrasada
@@ -648,7 +654,23 @@ class Robo(object):
             if quieto >= (voltas_quieto if viu_gravacao else 3) and (viu_gravacao or volta >= 5):
                 return
             self.tela.pausa(1)
-        raise ErroRobo("a gravacao do SmarTeam (janela SmarTeam Save) nao terminou em {:.0f} s".format(limite))
+        raise ErroRobo("a gravacao do SmarTeam ({}, janela SmarTeam Save) nao terminou em {:.0f} s (ROBO_ESPERA_"
+                       "GRAVACAO)".format(momento, limite))
+
+    def _caixa_na_gravacao(self, caixa) -> None:
+        """Caixa "Error" no meio da gravacao do SmarTeam (Save As ou check-in): controles no log; "already exists" de
+        um componente leva OK e Esc na ficha dele (_componente_recriado); outra caixa leva OK e fica nos avisos."""
+        texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
+        outro = pn_que_ja_existe(texto)
+        if outro and outro not in self.pns_da_montagem:
+            self._componente_recriado(caixa, outro, texto)
+            return
+        self._registrar_janela(caixa, "caixa Error na gravacao")
+        self.avisos.append(texto)
+        self._passo("caixa de erro durante a gravacao: {} | clicando OK".format(texto))
+        if not self.tela.tem(caixa, "OK"):
+            raise ErroRobo("caixa de erro sem botao OK durante a gravacao: {}".format(texto))
+        self._clicar_ate_fechar(caixa, "OK")
 
     def _componente_recriado(self, caixa, pn: str, texto: str) -> None:
         """Lote real de 2026-12-08 (fotos, 2 montagens): na gravacao do Save As veio "This part number already exists:
@@ -950,7 +972,7 @@ class Robo(object):
         self._passo("menu SmarTeam > Life Cycle > Check In")
         self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
         espera = self.espera if self.checkin_feito is None else min(self.espera, 20.0)
-        janela = self.tela.esperar(titulo_comeca="Check In", segundos=espera, obrigatoria=self.checkin_feito is None)
+        janela = self._esperar_janela_check_in(espera)
         if janela is None:
             self._check_in_pelo_usuario("a janela do Check In abriu dentro do SmarTeam e o robo nao consegue achar "
                                         "o botao dela")
@@ -976,6 +998,33 @@ class Robo(object):
         raise ErroRobo("janela '{}' aberta, mas nao achei o botao ({}): clique voce e me mande uma foto dessa "
                        "janela".format(janela.titulo, "/".join(BOTOES_CHECK_IN)))
 
+    def _esperar_janela_check_in(self, espera: float):
+        """Lote real de 2026-12-08 (robo_falha.txt): depois do menu Check In o SmarTeam primeiro GRAVA a montagem
+        ("SmarTeam Save 1/5 - Saving objects") e uma caixa "Error" parou a gravacao no meio (9%, tempo restante
+        congelado); a janela do Check In nunca abriu e o robo so olhava o banco ate o fim da espera. Agora, enquanto
+        espera a janela, trata a gravacao como a do Save As (caixas, ficha do componente, Save Interrupted) e o tempo
+        da gravacao nao conta para a espera da janela. Sem a janela: None (ou erro, se nao houver como conferir no
+        banco)."""
+        voltas = max(1, int(espera / 2))
+        volta = 0
+        while volta < voltas:
+            volta += 1
+            self._save_interrompido("check-in")
+            janela = self.tela.esperar(titulo_comeca="Check In", segundos=2, obrigatoria=False)
+            if janela is not None:
+                return janela
+            caixa = self.tela.esperar(titulo="Error", segundos=0.3, obrigatoria=False)
+            if caixa is not None or self._gravando():
+                self._passo("o check-in comecou gravando no SmarTeam (janela SmarTeam Save); espero a gravacao "
+                            "terminar e a janela do Check In abrir")
+                if caixa is not None:
+                    self._caixa_na_gravacao(caixa)
+                self.esperar_gravacao("check-in")
+                volta = 0
+        if self.checkin_feito is None:
+            raise ErroRobo("a janela esperada nao abriu em {:.0f} s (Check In)".format(espera))
+        return None
+
     def _check_in_pelo_usuario(self, motivo: str) -> None:
         """O usuario clica no botao do check-in; o robo confere no banco (STATE Checked In) e segue sozinho."""
         if self.checkin_feito():
@@ -986,6 +1035,12 @@ class Robo(object):
                     "sigo sozinho (espero ate {:.0f} s).".format(motivo, limite))
         for _ in range(max(1, int(limite / 3))):
             self.tela.pausa(3)
+            self._save_interrompido("check-in")
+            caixa = self.tela.esperar(titulo="Error", segundos=0.3, obrigatoria=False)
+            if caixa is not None or self._gravando():   # a gravacao do check-in parada numa caixa nao fica esperando
+                if caixa is not None:
+                    self._caixa_na_gravacao(caixa)
+                self.esperar_gravacao("check-in")
             if self.checkin_feito():
                 self._passo("check-in feito (Checked In no banco); seguindo")
                 return
@@ -1279,7 +1334,8 @@ class TelaPywinauto(object):
         return True
 
     def registrar_falha(self, config: Config, motivo: str) -> str:
-        """Grava <raiz>/robo_falha.txt com o motivo e os controles das janelas do CATIA/SmarTeam abertas."""
+        """Grava <raiz>/robo_falha.txt com o motivo e os controles das janelas do ciclo (janela_do_registro); as de outros
+        programas nao entram, nem pelo titulo."""
         import win32gui  # type: ignore
         from pathlib import Path
         linhas = ["Robo parou: " + motivo, ""]
@@ -1292,11 +1348,15 @@ class TelaPywinauto(object):
 
         win32gui.EnumWindows(ver, None)
         frente = win32gui.GetForegroundWindow()
+        outras = 0
         for hwnd, titulo, cls in janelas:
-            interessa = hwnd == frente or cls.startswith("T") or "CATIA" in titulo or "SmarTeam" in titulo or \
-                titulo in ("Save", "Profile Card", "Configuration Manager")
+            if not janela_do_registro(titulo, cls):
+                outras += 1
+                if hwnd == frente:
+                    linhas.append("NA FRENTE: janela de outro programa (classe {}), nao listada".format(cls))
+                continue
             linhas.append("JANELA {!r} classe {}{}".format(titulo, cls, " (NA FRENTE)" if hwnd == frente else ""))
-            if not interessa or titulo.startswith("CATIA V5"):
+            if titulo.startswith("CATIA V5"):
                 continue
             try:
                 for el in self.desktop.window(handle=hwnd).wrapper_object().descendants()[:300]:
@@ -1305,6 +1365,8 @@ class TelaPywinauto(object):
                         info.control_type, info.name, info.automation_id, info.class_name, self._ler(el)))
             except Exception as e:
                 linhas.append("    (nao li os controles: {})".format(e))
+        linhas.append("")
+        linhas.append("{} janela(s) de outros programas nao listada(s)".format(outras))
         arquivo = Path(str(config.raiz)) / "robo_falha.txt"
         arquivo.write_text("\n".join(linhas), encoding="utf-8")
         return str(arquivo)
