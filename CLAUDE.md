@@ -394,9 +394,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   (C:_Users_..._Work_<PN novo>.CATProduct). Leitura: o SmarTeam nao reconhece como dele os arquivos que o ciclo abre
   do Work (o ciclo copia do vault com CopyFileFromVault para uma pasta temporaria e depois para o Work, e o CATIA abre
   pelo arquivo; `_no_work` tambem reaproveita qualquer arquivo que ja estava no Work). O usuario abre pelo Open For do
-  SmarTeam. Feito: o robo NAO clica mais OK nessa caixa quando o PN nao e o da montagem (`_parar_componente_recriado`):
-  caixa aberta, controles no log, ERRO e o lote para. Solucao de verdade: o robo abrir a montagem pelo Open For como o
-  usuario (falta o espiao do Open For). A confirmar no log: se o componente da caixa teve "copiado do vault para o Work".
+  SmarTeam. Usuario (mesmo dia): "quando abre essa ficha do componente e eu aperto esc, ela some e o processo continua
+  tranquilamente". Feito (`_componente_recriado`): caixa com PN que nao e o da montagem -> controles no log, OK, e Esc
+  na ficha do componente so se ela tiver o PN do componente e nenhum PN da montagem, com o foco do teclado conferido
+  nela (`teclar_na_janela`); ficha atrasada tambem (ROBO_ESPERA_FICHA_COMPONENTE, 15 s, e depois no laco da gravacao);
+  2 Esc sem fechar, sem foco ou ficha estranha: para com a ficha aberta. ROBO_FICHA_COMPONENTE=PARAR: nao clica e para.
+  A conferencia final (componentes da montagem nova no banco) e a vigia do liberado continuam. Ideal ainda: abrir pelo
+  Open For como o usuario (sem a caixa nem a ficha); falta o espiao. A confirmar: "copiado do vault para o Work" no log.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

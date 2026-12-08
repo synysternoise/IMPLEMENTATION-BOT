@@ -5,6 +5,7 @@ import unittest.mock
 from ciclopn.config import Config
 from types import SimpleNamespace
 
+from ciclopn.robo_smarteam import pn_que_ja_existe
 from ciclopn.robo_smarteam import (ControleTela, ErroRobo, JanelaTela, Robo, TelaPywinauto, achar_campos, achar_eccns,
                                    escapar_teclas)
 
@@ -27,7 +28,14 @@ class TelaFalsa(object):
                  projeto="", eccn_aceita=True, aviso_catia=False, nome_arquivo="", nome_so_pelo_teclado=False,
                  usuario_fecha_apos=None, botao_aparece_apos=0, splash=0, oks_ignorados=0, caixas_erro=(),
                  gravando=0, janela_check_in=True, caixas_antes=(), recusa_ok=None, caixa_parece_aberta=False,
-                 relatorio_no_save_as=False):
+                 relatorio_no_save_as=False, ficha_componente_atrasa=0, foco_na_ficha=True, esc_fecha=True,
+                 pn_na_ficha_componente=None):
+        # Fichas de componente que o SmarTeam abre depois do OK na caixa "already exists: <componente>" (2026-12-08)
+        self.fichas_componente = []
+        self.ficha_componente_atrasa = ficha_componente_atrasa   # consultas antes de a ficha do componente aparecer
+        self.foco_na_ficha = foco_na_ficha
+        self.esc_fecha = esc_fecha
+        self.pn_na_ficha_componente = pn_na_ficha_componente     # outro PN escrito na ficha do componente
         self.relatorio_no_save_as = relatorio_no_save_as   # relatorio do SmarTeam no Save As (ainda nao visto)
         self.caixa_parece_aberta = caixa_parece_aberta   # a caixa fechou com o 1o OK, mas ainda parece visivel
         self.caixa_clicada = False
@@ -99,6 +107,13 @@ class TelaFalsa(object):
                 self.splash -= 1
                 return JanelaTela("")
             return None
+        if titulo == "Profile Card" and self.fichas_componente:
+            if self.ficha_componente_atrasa > 0:
+                self.ficha_componente_atrasa -= 1
+                return None
+            return JanelaTela("Profile Card", "componente:" + self.fichas_componente[0])
+        if titulo == "Profile Card" and self.ficha_fechada:
+            return None
         if titulo == "Profile Card":
             self.ficha_vista = True
         if titulo_comeca == "Check In" and not self.janela_check_in:
@@ -122,6 +137,9 @@ class TelaFalsa(object):
             raise ErroRobo("botao 'OK' nao encontrado na janela 'Error'")   # teste real de 2026-12-05
         if janela.titulo == "Error":
             self.caixa_clicada = self.caixa_parece_aberta
+            pn = pn_que_ja_existe(janela.wrapper)
+            if pn and pn not in ("P-501", "P-519"):
+                self.fichas_componente.append(pn)
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
         self.modos.append((nome, "mensagem" if por_mensagem else "mouse"))
         if janela.titulo == "Profile Card" and nome == "OK":
@@ -150,7 +168,17 @@ class TelaFalsa(object):
         return [ControleTela("Edit", "SMTEdit", "HB_CONFIG-1"), self.nome_arquivo]
 
     def campos(self, janela):
+        if str(janela.wrapper or "").startswith("componente:"):
+            return ficha(pn=self.pn_na_ficha_componente or janela.wrapper.split(":", 1)[1])
         return self.campos_ficha
+
+    def teclar_na_janela(self, janela, teclas):
+        self.acoes.append("tecla {} em {}".format(teclas, janela.wrapper or janela.titulo))
+        if not self.foco_na_ficha:
+            return False
+        if teclas == "{ESC}" and self.esc_fecha and str(janela.wrapper or "").startswith("componente:"):
+            self.fichas_componente.remove(janela.wrapper.split(":", 1)[1])
+        return True
 
     def digitar_no_foco(self, janela, texto):
         self.nome_arquivo.valor = texto
@@ -173,6 +201,8 @@ class TelaFalsa(object):
         return controle.valor
 
     def aberta(self, janela, segundos=0.5):
+        if str(janela.wrapper or "").startswith("componente:"):
+            return janela.wrapper.split(":", 1)[1] in self.fichas_componente
         if janela.titulo == "Error":
             return self.caixa_clicada
         if self.ficha_fechada:
@@ -440,18 +470,37 @@ class TesteRobo(unittest.TestCase):
         self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
         self.assertIn("SmarTeam gravando", " ".join(anotacoes))
 
-    def test_componente_que_o_smarteam_quer_recriar_para_sem_clicar_ok(self):
+    def test_componente_que_o_smarteam_quer_recriar_ok_na_caixa_e_esc_na_ficha(self):
         # Lote real de 2026-12-08 (fotos): "This part number already exists: <componente da arvore>" na gravacao; o OK
-        # abriu o Profile Card do componente com Revision -.000 (o SmarTeam criando um duplicado). O robo nao clica.
+        # abre o Profile Card do componente (Revision -.000). O usuario aperta Esc e a gravacao segue: o robo faz igual.
         tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",))
-        with self.assertRaisesRegex(ErroRobo, "quer criar de novo o componente P-11 como documento novo.*Nao cliquei OK"):
-            self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
-        self.assertNotIn("clicar OK em Error", tela.acoes)
-        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+        anotacoes = []
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes)
+        self.assertIn("tecla {ESC} em componente:P-11", tela.acoes)
+        self.assertEqual([a for a in tela.acoes if a.startswith("tecla")], ["tecla {ESC} em componente:P-11"])
+        self.assertLess(tela.acoes.index("clicar OK em Error"), tela.acoes.index("tecla {ESC} em componente:P-11"))
+        self.assertLess(tela.acoes.index("tecla {ESC} em componente:P-11"),
+                        tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
+        self.assertIn("Profile Card do componente P-11 fechado com Esc", final)
         self.assertIn("Error", tela.descritas)                  # controles da caixa no log
-        self.assertEqual(len(tela.falhas), 1)                   # robo_falha.txt gravado
+        self.assertEqual(tela.fichas_componente, [])
 
-    def test_componente_recriado_tambem_para_antes_do_check_in(self):
+    def test_ficha_do_componente_que_abre_atrasada_tambem_leva_esc(self):
+        tela = TelaFalsa(gravando=3, caixas_erro=("This part number already exists: P-11",), ficha_componente_atrasa=1)
+        anotacoes = []
+        self.rodar(tela, conferir=lambda: "P-519 rev NC.00", anotacoes=anotacoes)
+        self.assertIn("a ficha do componente P-11 nao abriu em 15 s", "\n".join(anotacoes))
+        self.assertIn("tecla {ESC} em componente:P-11", tela.acoes)
+        self.assertIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_dois_componentes_cada_um_com_seu_esc(self):
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",
+                                                  "This part number already exists: P-12"))
+        self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual([a for a in tela.acoes if a.startswith("tecla")],
+                         ["tecla {ESC} em componente:P-11", "tecla {ESC} em componente:P-12"])
+
+    def test_componente_recriado_antes_do_check_in_tambem_leva_esc(self):
         tela = TelaFalsa()
 
         def depois():
@@ -459,9 +508,37 @@ class TesteRobo(unittest.TestCase):
             return "documento novo conferido"
 
         robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None, depois_do_save_as=depois)
-        with self.assertRaisesRegex(ErroRobo, "componente H-1"):
-            robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertLess(tela.acoes.index("tecla {ESC} em componente:H-1"),
+                        tela.acoes.index("menu SmarTeam > Life Cycle > Check In"))
+
+    def test_config_parar_nao_clica_na_caixa(self):
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",))
+        config = Config({"ROBO_ESPERA_USUARIO": "3", "ROBO_FICHA_COMPONENTE": "parar"})
+        with self.assertRaisesRegex(ErroRobo, "componente P-11.*ROBO_FICHA_COMPONENTE=PARAR: nao cliquei OK"):
+            self.rodar(tela, conferir=lambda: "P-519 rev NC.00", config=config)
         self.assertNotIn("clicar OK em Error", tela.acoes)
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_sem_foco_na_ficha_do_componente_nao_tecla_e_para(self):
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",), foco_na_ficha=False)
+        with self.assertRaisesRegex(ErroRobo, "o foco do teclado nao ficou nela, nao apertei Esc"):
+            self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_esc_que_nao_fecha_a_ficha_para_depois_de_2(self):
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",), esc_fecha=False)
+        with self.assertRaisesRegex(ErroRobo, "continua aberta depois de 2 Esc"):
+            self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertEqual(tela.acoes.count("tecla {ESC} em componente:P-11"), 2)
+        self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
+
+    def test_ficha_com_o_pn_da_montagem_nunca_leva_esc(self):
+        tela = TelaFalsa(gravando=2, caixas_erro=("This part number already exists: P-11",),
+                         pn_na_ficha_componente="P-519")
+        with self.assertRaisesRegex(ErroRobo, "tem o PN da montagem: P-519"):
+            self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertFalse(any(a.startswith("tecla") for a in tela.acoes))
         self.assertNotIn("menu SmarTeam > Life Cycle > Check In", tela.acoes)
 
     def test_caixa_de_ja_existe_com_o_pn_da_propria_montagem_continua_com_ok(self):
@@ -860,3 +937,30 @@ class TesteEsperaSemPausaMorta(unittest.TestCase):
             with self.assertRaisesRegex(ErroRobo, r"a janela esperada nao abriu em 20 s \(Check In\)"):
                 tela.esperar(titulo="Check In", segundos=20)
         self.assertEqual(len(olhadas), self.olhadas_do_jeito_antigo(20, 0.02))
+
+
+class TesteTeclarNaJanela(unittest.TestCase):
+    """Esc na ficha do componente (2026-12-08): so com o foco do teclado conferido dentro dela."""
+
+    def montar(self, foco):
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        tela.teclado = []
+        tela._foco_handle = lambda: foco
+        tela._handle_de = lambda el: 50
+        tela._raiz = lambda h: 50 if h in (50, 51) else h
+        tela._titulo = lambda h: {77: "CATIA V5"}.get(h, "?")
+        tela._teclar = tela.teclado.append
+        janela = JanelaTela("Profile Card", SimpleNamespace(set_focus=lambda: None))
+        return tela, janela
+
+    def test_tecla_com_o_foco_num_campo_da_ficha(self):
+        tela, janela = self.montar(foco=51)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            self.assertTrue(tela.teclar_na_janela(janela, "{ESC}"))
+        self.assertEqual(tela.teclado, ["{ESC}"])
+
+    def test_foco_em_outra_janela_nao_tecla(self):
+        tela, janela = self.montar(foco=77)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            self.assertFalse(tela.teclar_na_janela(janela, "{ESC}"))
+        self.assertEqual(tela.teclado, [])

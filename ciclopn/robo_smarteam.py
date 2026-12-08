@@ -17,9 +17,10 @@ Telas (espiao de 2026-12-01):
      Digita, confere lendo de volta e so entao clica "OK". ECCN que nao entrar: a ficha fica aberta, o usuario
      escolhe e clica OK, e o robo espera a ficha fechar e segue (ROBO_ESPERA_USUARIO, padrao 300 s).
   3b. Depois do OK da ficha o SmarTeam grava a arvore (janela "SmarTeam Save", n/5). Teste de 2026-12-03: no meio dela
-     veio a caixa "Error" com "This part number already exists: <PN do componente trocado>". Desde 2026-12-08 (fotos:
-     o OK abriu o Profile Card do componente com Revision -.000, criando duplicado) essa caixa com PN que nao e o da
-     montagem PARA o robo sem clicar. Outras caixas: anota o texto, clica OK e espera a gravacao acabar.
+     veio a caixa "Error" com "This part number already exists: <PN do componente trocado>". 2026-12-08 (fotos): com
+     PN que nao e o da montagem, o OK abre o Profile Card DO COMPONENTE (Revision -.000); o usuario aperta Esc nessa
+     ficha e a gravacao segue. O robo faz igual (OK, Esc so na ficha com o PN do componente e o foco nela);
+     ROBO_FICHA_COMPONENTE=PARAR para sem clicar. Outras caixas: anota o texto, clica OK e espera a gravacao acabar.
   4. CATIA, menu SmarTeam > Life Cycle > item com "Check In" -> janela "Check In: ..." -> botao que se chame
      "OK"/"Check In"/"Run". Se nao achar o botao pelo nome, para e pede o clique ao usuario.
   0. Antes do Save As, cada componente trocado entra pelo SmarTeam, como o usuario faz (espiao e fotos de 2026-12-05):
@@ -186,6 +187,7 @@ class Robo(object):
         self.arquivo_tela = ""   # robo_falha.txt ja gravado nesta execucao (nao grava de novo)
         self.avisos: List[str] = []   # textos das caixas de erro fechadas durante a gravacao
         self.pns_da_montagem: set = set()   # PN afetado e PN novo da montagem em andamento (maiusculos)
+        self.recriar_pendentes: set = set()   # componentes com OK na caixa "already exists" e ficha ainda nao fechada
 
     def _passo(self, texto: str) -> None:
         log.info("ROBO | %s", texto)
@@ -602,8 +604,8 @@ class Robo(object):
     def esperar_gravacao(self) -> None:
         """Depois do OK do Profile Card: espera a janela "SmarTeam Save" acabar. Caixa "Error" que aparecer no meio
         tem o texto anotado em self.avisos e e fechada com OK, para nao travar; a de "This part number already exists"
-        com um PN que nao e o da montagem para o robo sem clicar (_parar_componente_recriado). Quem diz se a montagem
-        ficou certa e a conferencia no banco (componentes da montagem nova)."""
+        com um PN que nao e o da montagem leva OK e Esc na ficha do componente (_componente_recriado). Quem diz se a
+        montagem ficou certa e a conferencia no banco (componentes da montagem nova)."""
         limite = float(self.config.get("ROBO_ESPERA_GRAVACAO", "600"))
         # Voltas seguidas sem a janela para dar a gravacao por terminada (cada volta ~2 s).
         voltas_quieto = max(3, int(float(self.config.get("ROBO_GRAVACAO_QUIETO", "6")) / 2))
@@ -615,7 +617,9 @@ class Robo(object):
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
                 outro = pn_que_ja_existe(texto)
                 if outro and outro not in self.pns_da_montagem:
-                    self._parar_componente_recriado(caixa, outro, texto)
+                    self._componente_recriado(caixa, outro, texto)
+                    quieto = 0
+                    continue
                 self.avisos.append(texto)
                 self._passo("caixa de erro durante a gravacao: {} | clicando OK".format(texto))
                 if self.tela.tem(caixa, "OK"):
@@ -624,6 +628,12 @@ class Robo(object):
                     raise ErroRobo("caixa de erro sem botao OK durante a gravacao: {}".format(texto))
                 quieto = 0
                 continue
+            if self.recriar_pendentes:   # ficha do componente que abriu atrasada
+                ficha = self.tela.esperar(titulo="Profile Card", segundos=0.3, obrigatoria=False)
+                if ficha is not None:
+                    self._fechar_ficha_do_componente(ficha)
+                    quieto = 0
+                    continue
             if self.tela.esperar(titulo="SmarTeam Save", segundos=0.5, obrigatoria=False) is not None:
                 if not viu_gravacao:
                     self._passo("SmarTeam gravando (janela SmarTeam Save); esperando terminar")
@@ -636,17 +646,54 @@ class Robo(object):
             self.tela.pausa(1)
         raise ErroRobo("a gravacao do SmarTeam (janela SmarTeam Save) nao terminou em {:.0f} s".format(limite))
 
-    def _parar_componente_recriado(self, caixa, pn: str, texto: str) -> None:
+    def _componente_recriado(self, caixa, pn: str, texto: str) -> None:
         """Lote real de 2026-12-08 (fotos, 2 montagens): na gravacao do Save As veio "This part number already exists:
-        <componente da arvore que o ciclo nao muda>"; o OK nessa caixa abriu o Profile Card DO COMPONENTE com Revision
-        "-.000", o SmarTeam tentando cria-lo de novo como documento novo. O robo nao clica: deixa a caixa aberta, grava
-        os controles no log e para (o lote para com a janela aberta). Nada de duplicado nem de mexer em liberado."""
+        <componente da arvore que o ciclo nao muda>"; o OK abre o Profile Card DO COMPONENTE com Revision "-.000" (o
+        SmarTeam querendo cria-lo de novo). O usuario (mesmo dia): "eu aperto esc, ela some e o processo continua
+        tranquilamente". O robo faz igual: OK na caixa e Esc so na ficha conferida (_fechar_ficha_do_componente).
+        ROBO_FICHA_COMPONENTE=PARAR: nao clica, deixa a caixa aberta e para."""
         self._registrar_janela(caixa, "caixa do componente que o SmarTeam quer recriar")
-        raise ErroRobo("o SmarTeam quer criar de novo o componente {} como documento novo ('{}'): ele nao reconheceu "
-                       "como dele o arquivo desse componente aberto do Work. Nao cliquei OK (o OK abre o Profile Card "
-                       "do componente com Revision -.000, para criar um duplicado); a caixa ficou aberta para voce "
-                       "decidir. Causa provavel: a montagem foi aberta pelo arquivo do Work, nao pelo Open For do "
-                       "SmarTeam".format(pn, texto))
+        if self.config.get("ROBO_FICHA_COMPONENTE", "ESC").strip().upper() == "PARAR":
+            raise ErroRobo("o SmarTeam quer criar de novo o componente {} como documento novo ('{}'). "
+                           "ROBO_FICHA_COMPONENTE=PARAR: nao cliquei OK, a caixa ficou aberta para voce".format(pn, texto))
+        if not self.tela.tem(caixa, "OK"):
+            raise ErroRobo("caixa de erro sem botao OK durante a gravacao: {}".format(texto))
+        self.avisos.append(texto)
+        self._passo("o SmarTeam quer recriar o componente {} ('{}'): OK na caixa e Esc na ficha dele, como o usuario "
+                    "faz".format(pn, texto))
+        self._clicar_ate_fechar(caixa, "OK")
+        self.recriar_pendentes.add(pn)
+        espera = float(self.config.get("ROBO_ESPERA_FICHA_COMPONENTE", "15"))
+        ficha = self.tela.esperar(titulo="Profile Card", segundos=espera, obrigatoria=False)
+        if ficha is None:
+            self._passo("a ficha do componente {} nao abriu em {:.0f} s; sigo esperando a gravacao".format(pn, espera))
+            return
+        self._fechar_ficha_do_componente(ficha)
+
+    def _fechar_ficha_do_componente(self, ficha) -> None:
+        """Esc no Profile Card do componente que o SmarTeam quer recriar. So se a ficha tiver o PN desse componente e
+        nenhum PN da montagem (a ficha da montagem nunca leva Esc), e so com o foco do teclado conferido nela. Qualquer
+        duvida: para com a ficha aberta."""
+        valores = {(c.valor or "").strip().upper() for c in self.tela.campos(ficha)}
+        da_montagem = valores & self.pns_da_montagem
+        pns = valores & self.recriar_pendentes
+        if da_montagem or not pns:
+            self._registrar_janela(ficha, "Profile Card inesperado na gravacao")
+            raise ErroRobo("Profile Card na gravacao do Save As que nao e do componente que o SmarTeam quer recriar "
+                           "({}): nao mexi, ficha deixada aberta para voce".format(
+                               "tem o PN da montagem: " + ", ".join(sorted(da_montagem)) if da_montagem else
+                               "sem o PN de " + ", ".join(sorted(self.recriar_pendentes))))
+        pn = sorted(pns)[0]
+        for _ in range(2):
+            if not self.tela.teclar_na_janela(ficha, "{ESC}"):
+                raise ErroRobo("ficha do componente {}: o foco do teclado nao ficou nela, nao apertei Esc (ficha "
+                               "deixada aberta para voce)".format(pn))
+            if not self.tela.aberta(ficha, 1):
+                self.recriar_pendentes.discard(pn)
+                self.avisos.append("Profile Card do componente {} fechado com Esc".format(pn))
+                self._passo("Profile Card do componente {} fechado com Esc; a gravacao segue".format(pn))
+                return
+        raise ErroRobo("ficha do componente {} continua aberta depois de 2 Esc (deixada aberta para voce)".format(pn))
 
     def _gravando(self) -> bool:
         return self.tela.esperar(titulo="SmarTeam Save", segundos=0.3, obrigatoria=False) is not None
@@ -974,6 +1021,7 @@ class Robo(object):
         novo nasce igual ao liberado); PN, ECCN e trocas so no documento novo, conferido; o check-in salva e sobe.
         A arvore do liberado e vigiada depois do Save As e depois do check-in."""
         self.pns_da_montagem = {pn_antigo.strip().upper(), pn_novo.strip().upper()}
+        self.recriar_pendentes = set()
         self.save_as(pn_novo)
         self.ate_o_profile_card(pn_antigo)
         self.profile_card(pn_antigo, pn_novo)
@@ -1198,6 +1246,21 @@ class TelaPywinauto(object):
                 janela.titulo, self._titulo(foco)))
         send_keys("^a{BACKSPACE}" + escapar_teclas(texto), with_spaces=True)
         time.sleep(0.5)
+
+    def teclar_na_janela(self, janela, teclas: str) -> bool:
+        """Tecla so com o foco do teclado conferido dentro da janela (ex.: Esc na ficha do componente). Sem o foco
+        nela: nao tecla nada e devolve False."""
+        try:
+            janela.wrapper.set_focus()
+        except Exception as e:
+            log.info("ROBO | set_focus em %s falhou: %s", janela.titulo, e)
+        time.sleep(0.5)
+        foco, dono = self._foco_handle(), self._handle_de(janela.wrapper)
+        if not foco or not dono or self._raiz(foco) != self._raiz(dono):
+            log.info("ROBO | foco fora da janela %s (esta em %s): nao teclei %s", janela.titulo, self._titulo(foco), teclas)
+            return False
+        self._teclar(teclas)
+        return True
 
     def registrar_falha(self, config: Config, motivo: str) -> str:
         """Grava <raiz>/robo_falha.txt com o motivo e os controles das janelas do CATIA/SmarTeam abertas."""
