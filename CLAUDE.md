@@ -370,7 +370,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   ROBO_GRAVACAO_QUIETO (s sem a janela para dar a gravacao por terminada, padrao 6); PN igual nao e regravado; ECCN
   dos parametros pegava parametro de neto ("NAS514P832-5\ECCN_Prod_Matl"): com caminho, so se comeca pela raiz.
   Hipotese da caixa (do usuario): o SmarTeam acha que os filhos nao estao salvos nele; os filhos vem do Copy File
-  para o Work e abrem pelo arquivo, nao pelo "Open For" do SmarTeam como o usuario faz.
+  para o Work e abrem pelo arquivo, nao pelo "Open For" do SmarTeam como o usuario faz. Usuario (mesmo dia): titulo do
+  CATIA mostrava o caminho do Work; a mao a caixa nao costuma aparecer; "parece que desconectou, mas nao desconectou".
+  Proximo: foto do titulo com a montagem aberta a mao pelo Open For e espiao do Open For (robo abrir como o usuario).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
