@@ -481,7 +481,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   check-in o que saiu volta (sem voltar: para sem check-in); depois do check-in o que saiu e ERRO (CATIA que nao responde
   vira ATENCAO no resultado). Causa da peca longe ainda nao sabida (sem o log): matriz certa com a peca modelada em outra
   origem nao e pega por esta conferencia; restricao (constraint) que move a peca no update sim (depois do check-in).
-  Sem resposta ainda: 4 (admin corrigiu o liberado que perdeu componente?), 11 (2D), 13 (nome das instancias).
+  Respostas seguintes (mesmo dia): (11) 2D = outro robo, fora daqui. (13) nome da instancia no 3D = o mesmo do
+  afetado: nao renomear. (4) o admin **nao** corrige o liberado que perdeu componente na arvore do SmarTeam: com a
+  montagem aberta pelo SmarTeam, a troca de componente que existe no SmarTeam mas falta na DOCUMEN_TREE do liberado
+  passa com ATENCAO e e conferida no arquivo aberto no CATIA antes de qualquer mudanca (`_conferir_arvore_do_arquivo`,
+  `CatiaCOM.componentes_diretos`; nao esta no arquivo: para, nada feito). Diferenca arvore x arquivo vai para o log e
+  a observacao do lote; componente so do arquivo (e que nao sai) passa na conferencia final (`conferir_novo(...,
+  permitidos=)`, com ATENCAO). PN que sai e nem existe no SmarTeam continua parando como antes. Modo ARQUIVO: igual antes.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

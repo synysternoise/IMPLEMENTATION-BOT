@@ -435,10 +435,14 @@ class SmarTeamReal(SmarTeam):
         return linha is not None and linha.state == self.config.get("SMARTEAM_STATE_CHECKED_IN",
                                                                      regras.STATE_CHECKED_IN_PADRAO)
 
-    def conferir_novo(self, pn: str, componentes_esperados: Optional[List[str]] = None) -> str:
+    def conferir_novo(self, pn: str, componentes_esperados: Optional[List[str]] = None,
+                      permitidos: Optional[List[str]] = None) -> str:
         """Depois do robo: o PN novo tem que existir (3D) e, na montagem, os componentes gravados no SmarTeam
         (DOCUMEN_TREE: CATIA Part/Product e pecas de norma) tem que ser os esperados (os da afetada com as trocas).
-        Le de novo do banco, sem cache."""
+        `permitidos`: componentes que estao no arquivo do liberado aberto no CATIA, mas nao na arvore dele no banco
+        (liberado com arvore incompleta, usuario 2026-12-09: o admin nao corrige). Podem aparecer na montagem nova
+        sem ser erro (o Save As grava o que o arquivo tem); aparecem como ATENCAO no texto. Le de novo do banco,
+        sem cache."""
         self._cache.pop(pn.strip().upper(), None)
         try:
             doc = self.mais_recente(pn, TIPO_3D)
@@ -449,13 +453,17 @@ class SmarTeamReal(SmarTeam):
             return texto
         achados = {c.pn.strip().upper(): c for c in self.componentes(doc) + self.componentes_norma(doc)}
         esperados = {p.strip().upper() for p in componentes_esperados}
-        faltam, sobram = sorted(esperados - set(achados)), sorted(set(achados) - esperados)
+        liberados = {p.strip().upper() for p in (permitidos or [])} - esperados
+        faltam, sobram = sorted(esperados - set(achados)), sorted(set(achados) - esperados - liberados)
         if faltam or sobram:
             raise ErroSmarTeam("{} gravado, mas os componentes no SmarTeam nao conferem{}{}".format(
                 texto, "; faltam: " + ", ".join(faltam) if faltam else "",
                 "; sobram: " + ", ".join(sobram) if sobram else ""))
-        return "{}; componentes conferidos: {}".format(texto, ", ".join(
-            "{} rev {}".format(achados[k].pn, achados[k].rev) for k in sorted(achados)))
+        extras = sorted(liberados & set(achados))
+        return "{}; componentes conferidos: {}{}".format(texto, ", ".join(
+            "{} rev {}".format(achados[k].pn, achados[k].rev) for k in sorted(achados)),
+            "; ATENCAO: {} so no arquivo do liberado (arvore do liberado no SmarTeam incompleta)".format(
+                ", ".join(extras)) if extras else "")
 
     def relatorio(self, pn: str) -> List[str]:
         """O que o ciclo enxerga de um PN, so lendo: 3D e desenho liberados, revisoes em andamento e

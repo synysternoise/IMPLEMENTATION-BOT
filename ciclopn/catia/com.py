@@ -252,6 +252,9 @@ class CatiaCOM(Catia):
             resultados.append(ResultadoSubstituicao(str(filho.Name), str(raiz.PartNumber), pos_antes, depois, restaurada))
         return resultados
 
+    def componentes_diretos(self, documento: Any) -> Optional[List[str]]:
+        return [str(f.PartNumber) for f in _itens(documento.Product.Products)]
+
     def posicoes_diretas(self, documento: Any) -> List[Tuple[str, str, Posicao]]:
         """(instancia, Part Number, posicao) de cada componente direto da raiz. So leitura."""
         raiz = documento.Product

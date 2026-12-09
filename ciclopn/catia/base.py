@@ -7,7 +7,7 @@ O ciclo so conversa com esta interface. Existem duas implementacoes:
 """
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, List, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from ..erros import ErroCicloPN
 from ..modelos import Posicao, ResultadoDesenho, ResultadoSubstituicao
@@ -77,6 +77,10 @@ class Catia(ABC):
     def somente_leitura(self, documento: Any) -> bool:
         """O documento esta aberto somente leitura (o liberado copiado do vault)?"""
         return False
+
+    def componentes_diretos(self, documento: Any) -> Optional[List[str]]:
+        """Part Number de cada componente direto da raiz (um por instancia). None: este CATIA nao sabe ler."""
+        return None
 
     def posicoes_diretas(self, documento: Any) -> List[Tuple[str, str, Any]]:
         """(instancia, Part Number, posicao) de cada componente direto da raiz. Padrao: nada (sem como ler)."""

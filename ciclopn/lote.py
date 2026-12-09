@@ -630,6 +630,8 @@ class RodarNoCiclo(object):
         if resultado.montagens_fora_da_crf:
             aviso += " | aviso: {} montagem(ns) fora do lote usam {}".format(len(resultado.montagens_fora_da_crf),
                                                                               tarefa.pn_afetado)
+        for texto in resultado.avisos:   # ex.: arvore do liberado no SmarTeam diferente do arquivo no CATIA
+            aviso += " | " + texto
         if texto_drawing:
             aviso += " | " + texto_drawing
         if getattr(tarefa, "project_code", ""):
@@ -648,7 +650,8 @@ class RodarNoCiclo(object):
             return OK, resultado.resumo(), True
         try:
             final = self.robo(tarefa.pn_afetado, tarefa.pn_novo,
-                              lambda: smarteam.conferir_novo(tarefa.pn_novo, resultado.componentes_esperados),
+                              lambda: smarteam.conferir_novo(tarefa.pn_novo, resultado.componentes_esperados,
+                                                             permitidos=resultado.componentes_permitidos),
                               checkin_feito=getattr(smarteam, "check_in_feito", None) and
                               (lambda: smarteam.check_in_feito(tarefa.pn_novo)),
                               trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,

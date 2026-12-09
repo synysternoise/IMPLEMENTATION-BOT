@@ -93,6 +93,9 @@ class CatiaFalso(Catia):
     def part_number(self, documento: DocumentoFalso) -> str:
         return documento.dados["part_number"]
 
+    def componentes_diretos(self, documento: DocumentoFalso) -> List[str]:
+        return [c["part_number"] for c in documento.dados.get("componentes", [])]
+
     def posicoes_diretas(self, documento: DocumentoFalso) -> List[Any]:
         return [(c["instancia"], c["part_number"], Posicao(list(c["posicao"])))
                 for c in documento.dados.get("componentes", [])]

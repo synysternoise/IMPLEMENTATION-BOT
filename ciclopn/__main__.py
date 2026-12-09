@@ -233,7 +233,8 @@ def _executar(args, config: Config) -> int:
                 return 1
             from .robo_smarteam import executar as robo
             final = robo(config, pedido.pn_antigo, pedido.pn_novo,
-                         conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados),
+                         conferir=lambda: smarteam.conferir_novo(pedido.pn_novo, resultado.componentes_esperados,
+                                                                 permitidos=resultado.componentes_permitidos),
                          checkin_feito=lambda: smarteam.check_in_feito(pedido.pn_novo),
                          trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,
                          vigiar=(lambda: liberado_mudou(smarteam, pedido.pn_antigo, foto)) if foto is not None else None,

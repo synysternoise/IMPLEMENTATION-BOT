@@ -59,6 +59,8 @@ class ResultadoCiclo:
     depois_do_save_as: Any = None   # SmarTeam real: confere o documento novo e poe PN e ECCN nele (o robo chama)
     parar_lote: bool = False        # ninguem abriu a montagem pelo SmarTeam no tempo: o lote para (nada foi feito)
     posicoes: Any = None            # SmarTeam real: confere a posicao de todas as pecas antes/depois do check-in (robo)
+    componentes_permitidos: List[str] = field(default_factory=list)   # no arquivo do CATIA e nao na arvore do banco
+    avisos: List[str] = field(default_factory=list)   # vao para a observacao do lote
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -129,6 +131,7 @@ class Ciclo:
         trocados na posicao, SEM salvar e sem gravar no SmarTeam; o usuario faz SmarTeam > Save As e o check-in
         como faz a mao (plano B, 2026-12-01). O Profile Card sugerido sai nos passos."""
         self._criados, self._com_checkin, self._abertos = [], [], []
+        self._trocas_no_arquivo: Dict[str, str] = {}   # PN que sai -> PN que entra, conferidos so no arquivo do CATIA
         self._resultado = ResultadoCiclo(sucesso=False, pedido=pedido, ensaio=ensaio)
         log.info("CICLO | inicio | %s%s", pedido.descricao(), " | ENSAIO" if ensaio else "")
         try:
@@ -216,6 +219,28 @@ class Ciclo:
         trocas, vistos = [], set()
         componentes = self.st.componentes(doc3d)
         faltam = sorted(set(explicitas) - {c.pn.strip().upper() for c in componentes})
+        if faltam and self._abrir_pelo_usuario():
+            # Usuario, 2026-12-09: a montagem liberada que perdeu o componente na arvore do SmarTeam (05/12) nao vai ser
+            # corrigida. O arquivo dela no CATIA tem o componente; o Save As grava a arvore do arquivo. A troca do que
+            # falta no banco e conferida no arquivo aberto, antes de qualquer mudanca (_conferir_arvore_do_arquivo).
+            # PN que sai e nem existe no SmarTeam continua parando aqui, com os vinculos ignorados (erro de digitacao).
+            sem_documento = []
+            for chave in faltam:
+                pn_novo, origem = explicitas[chave]
+                antigo = self._documento_3d(chave)
+                if antigo is None:
+                    sem_documento.append(chave)
+                    continue
+                novo = self._documento_que_entra(pn_novo, origem)
+                self._trocas_no_arquivo[chave] = novo.pn.strip()
+                aviso = ("ATENCAO: {} nao esta na arvore de {} no SmarTeam (arvore do liberado incompleta); a troca por "
+                         "{} e conferida no arquivo aberto no CATIA, antes de qualquer mudanca".format(
+                             antigo.pn, doc3d.pn, novo.pn))
+                self._passo(aviso)
+                self._resultado.avisos.append(aviso)
+                trocas.append((antigo, novo))
+                vistos.add(chave)
+            faltam = sem_documento
         if faltam:
             ignorados = self.st.vinculos_ignorados(doc3d)
             raise ErroCicloPN("troca pedida ({}): {} nao e componente direto de {} (componentes no banco: {}){}".format(
@@ -230,12 +255,7 @@ class Ciclo:
             if chave in explicitas:
                 vistos.add(chave)
                 pn_novo, origem = explicitas[chave]
-                if not self.st.existe_pn(pn_novo, TIPO_3D):
-                    raise ErroCicloPN("troca pedida ({}): {} nao existe no SmarTeam (3D)".format(origem, pn_novo))
-                try:
-                    novo = self.st.pesquisar(pn_novo, TIPO_3D)
-                except ErroSmarTeam:
-                    novo = self.st.mais_recente(pn_novo, TIPO_3D)
+                novo = self._documento_que_entra(pn_novo, origem)
                 trocas.append((comp, novo))
                 self._passo("componente {} sera trocado por {} rev {} ({})".format(comp.pn, novo.pn, novo.rev, origem))
                 continue
@@ -253,6 +273,59 @@ class Ciclo:
             trocas.append((comp, novo))
             self._passo("componente {} sera trocado por {} rev {} na montagem nova".format(comp.pn, novo.pn, novo.rev))
         return trocas
+
+    def _documento_que_entra(self, pn_novo: str, origem: str) -> Documento:
+        if not self.st.existe_pn(pn_novo, TIPO_3D):
+            raise ErroCicloPN("troca pedida ({}): {} nao existe no SmarTeam (3D)".format(origem, pn_novo))
+        try:
+            return self.st.pesquisar(pn_novo, TIPO_3D)
+        except ErroSmarTeam:
+            return self.st.mais_recente(pn_novo, TIPO_3D)
+
+    def _documento_3d(self, pn: str) -> Optional[Documento]:
+        """Liberado mais recente do PN, ou o mais recente; nenhum documento 3D: None."""
+        for buscar in (lambda: self.st.pesquisar(pn, TIPO_3D), lambda: self.st.mais_recente(pn, TIPO_3D)):
+            try:
+                return buscar()
+            except ErroSmarTeam:
+                continue
+        return None
+
+    def _conferir_arvore_do_arquivo(self, documento: Any, doc3d: Documento, plano: dict) -> None:
+        """SmarTeam real, com o liberado aberto e antes de qualquer mudanca: compara os componentes diretos do arquivo
+        no CATIA com a arvore do liberado no banco. Diferenca vai para o log (o Save As grava a do arquivo); componente
+        so do arquivo passa na conferencia final (componentes_permitidos); troca de componente que o banco nao tem so
+        segue se ele estiver no arquivo."""
+        try:
+            no_arquivo, motivo = self.catia.componentes_diretos(documento), "o CATIA nao informa"
+        except Exception as e:   # leitura que falha nao para o ciclo, a nao ser que uma troca dependa dela
+            no_arquivo, motivo = None, "{}: {}".format(type(e).__name__, e)
+        if no_arquivo is None:
+            if self._trocas_no_arquivo:
+                raise ErroCicloPN("nao consegui ler os componentes do arquivo no CATIA ({}) para conferir a troca de "
+                                  "{}: nada foi feito".format(motivo, ", ".join(sorted(self._trocas_no_arquivo))))
+            self._passo("ATENCAO: componentes do arquivo no CATIA nao lidos ({}): arvore do SmarTeam nao comparada"
+                        .format(motivo))
+            return
+        arquivo = {p.strip().upper() for p in no_arquivo if p.strip()}
+        norma = getattr(self.st, "componentes_norma", None)
+        banco = {c.pn.strip().upper() for c in list(self.st.componentes(doc3d)) +
+                 (norma(doc3d) if norma is not None else [])}
+        nao_achados = sorted(set(self._trocas_no_arquivo) - arquivo)
+        if nao_achados:
+            raise ErroCicloPN("troca pedida: {} nao e componente direto de {} nem na arvore do SmarTeam nem no arquivo "
+                              "aberto no CATIA (componentes no arquivo: {}): nada foi feito".format(
+                                  ", ".join(nao_achados), doc3d.pn, ", ".join(sorted(arquivo)) or "nenhum"))
+        so_no_arquivo = sorted(arquivo - banco - {doc3d.pn.strip().upper()})
+        so_no_banco = sorted(banco - arquivo)
+        if so_no_arquivo or so_no_banco:
+            aviso = ("ATENCAO: a arvore de {} no SmarTeam difere do arquivo aberto no CATIA (o Save As grava a do "
+                     "arquivo){}{}".format(doc3d.pn, "; so no arquivo: " + ", ".join(so_no_arquivo) if so_no_arquivo
+                                           else "", "; so no SmarTeam: " + ", ".join(so_no_banco) if so_no_banco else ""))
+            self._passo(aviso)
+            self._resultado.avisos.append(aviso)
+        saem = {a.pn.strip().upper() for a, _ in plano.get("trocas") or []}
+        self._resultado.componentes_permitidos = [p for p in so_no_arquivo if p not in saem]
 
     # ------------------------------------------------------------ 2 a 5. execucao
 
@@ -375,6 +448,8 @@ class Ciclo:
         if modificados:
             self._passo("ATENCAO: {} documento(s) da arvore de {} ja modificado(s) na sessao do CATIA antes do Save As "
                         "(o CATIA vai avisar no Save As): {}".format(len(modificados), doc3d.pn, _resumo_lista(modificados)))
+        if getattr(self.st, "producao", False):
+            self._conferir_arvore_do_arquivo(documento, doc3d, plano)
         # "Limpar o CATIA" (usuario, 2026-12-09): primeiro so medir o que esta carregado fora da montagem; fechar
         # documento so depois de o usuario ver essas listas (ele trabalha com centenas de documentos carregados).
         fora = self.catia.fora_da_arvore(documento)
@@ -424,6 +499,9 @@ class Ciclo:
         esperados = []
         for comp in list(self.st.componentes(doc3d)) + (norma(doc3d) if norma is not None else []):
             pn = trocados.get(comp.pn.strip().upper(), comp.pn.strip())
+            if pn.upper() not in {e.upper() for e in esperados}:
+                esperados.append(pn)
+        for pn in self._trocas_no_arquivo.values():   # entra no lugar de componente que o banco do liberado nao tem
             if pn.upper() not in {e.upper() for e in esperados}:
                 esperados.append(pn)
         self._resultado.componentes_esperados = esperados
