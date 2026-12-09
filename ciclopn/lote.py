@@ -53,6 +53,10 @@ ROTULOS = OrderedDict([
     ("data", ("DATA",)),
 ])
 OK, ERRO, PARCIAL, ENSAIO_OK, ENSAIO_ERRO = "OK", "ERRO", "PARCIAL", "ENSAIO OK", "ENSAIO ERRO"
+# PN NOVO escrito assim = revisao (New Release) do PN AFETADO, como na CRF real (usuario, 2026-12-09, foto da planilha).
+PALAVRAS_REVISAO = ("REVISION", "REVISAO", "NEW REVISION", "NEW RELEASE")
+TEXTO_REVISAO = ("revisao (New Release) de {}: o lote ainda nao faz revisao, so reidentificacao. Nada foi feito nesta "
+                 "linha; faca a mao. Montagem de cima que troca esse PN nao roda")
 CORES = {OK: "C6EFCE", ERRO: "FFC7CE", PARCIAL: "FFEB9C", ENSAIO_OK: "DDEBF7", ENSAIO_ERRO: "FFC7CE"}
 
 INSTRUCOES = [
@@ -71,6 +75,8 @@ INSTRUCOES = [
     "  PN NOVO de uma montagem de nivel mais baixo nesta mesma planilha.",
     "Montagem com varias trocas: repita NIVEL, PN AFETADO e PN NOVO em cada linha (ou deixe vazios nas seguintes).",
     "Montagem sem troca: preencha so PN AFETADO e PN NOVO.",
+    "Revisao (New Release): escreva REVISION no PN NOVO, como na CRF. O lote ainda nao faz revisao: a linha fica em",
+    "  ERRO sem mexer em nada, e a montagem de cima que troca esse PN nao roda.",
     "",
     "Exemplo (PNs ficticios):",
     "  1 | PN-0100 | PN-0200 | PN-0011 | PN-0012   -> a montagem PN-0100 vira PN-0200 e troca PN-0011 por PN-0012",
@@ -98,6 +104,12 @@ class Tarefa:
     drawing_code: str = ""  # DRAWING CODE da planilha (vazio = o do afetado)
     # PNs que entram nas trocas e sao criados por outra montagem deste lote (nivel mais baixo): PN -> linha dela
     criados_no_lote: Dict[str, int] = field(default_factory=dict)
+    revisao: bool = False   # PN NOVO = REVISION: New Release do PN AFETADO (o lote ainda nao faz)
+
+    @property
+    def pn_resultante(self) -> str:
+        """PN que sai desta linha (o que a montagem de cima recebe): o novo, ou o proprio afetado na revisao."""
+        return self.pn_afetado if self.revisao else self.pn_novo
 
     def descricao(self) -> str:
         trocas = ", ".join("{} -> {}".format(a, b) for a, b in self.trocas.items())
@@ -222,7 +234,8 @@ class Planilha(object):
                 chave = (afetado.upper(), novo.upper())
                 tarefa = por_chave.get(chave)
                 if tarefa is None:
-                    tarefa = Tarefa(afetado, novo, status=self._valor(n, "status").upper())
+                    tarefa = Tarefa(afetado, novo, status=self._valor(n, "status").upper(),
+                                    revisao=_normal(novo) in PALAVRAS_REVISAO)
                     por_chave[chave] = tarefa
                     tarefas.append(tarefa)
                     if not afetado or not novo:
@@ -275,9 +288,12 @@ class Planilha(object):
     @staticmethod
     def _conferir_niveis(tarefas: List[Tarefa]) -> None:
         """A montagem que recebe o PN NOVO de outra do lote tem que estar num nivel acima dela."""
-        criadoras = {t.pn_novo.upper(): t for t in tarefas if t.pn_novo}
+        criadoras = {t.pn_resultante.upper(): t for t in tarefas if t.pn_resultante}
         for tarefa in tarefas:
-            for para in tarefa.trocas.values():
+            # Revisao: o PN nao muda, entao a montagem de cima depende dela pelo PN que sai OU que entra na troca.
+            pns = list(tarefa.trocas.values()) + [de for de in tarefa.trocas
+                                                   if getattr(criadoras.get(de.upper()), "revisao", False)]
+            for para in pns:
                 criadora = criadoras.get(para.upper())
                 if criadora is None or criadora is tarefa:
                     continue
@@ -342,7 +358,7 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
         if tarefa.status == OK and not refazer:
             anotar(cabeca + " | ja OK, pulando")
             contagem["pulada"] = contagem.get("pulada", 0) + 1
-            resultado[tarefa.pn_novo.upper()] = OK
+            resultado[tarefa.pn_resultante.upper()] = OK
             continue
         anotar(cabeca)
         inicio = len(getattr(anotar, "linhas", []))
@@ -350,7 +366,9 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
         dependencias = [(pn, linha, resultado.get(pn.upper(), "nao rodou"))
                         for pn, linha in tarefa.criados_no_lote.items()]
         falhas = [d for d in dependencias if d[2] not in (OK, ENSAIO_OK)]
-        if tarefa.erro:
+        if tarefa.revisao and not tarefa.erro:
+            status, texto = ERRO, TEXTO_REVISAO.format(tarefa.pn_afetado)
+        elif tarefa.erro:
             status, texto = ERRO, "preenchimento: " + tarefa.erro
         elif falhas:
             status = ENSAIO_ERRO if any(d[2].startswith("ENSAIO") for d in falhas) else ERRO
@@ -369,8 +387,8 @@ def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None
         if relatorios is not None:
             _gravar_relatorio(relatorios, rodar, tarefa, status, texto, etapas, anotar)
         contagem[status] = contagem.get(status, 0) + 1
-        if tarefa.pn_novo:
-            resultado[tarefa.pn_novo.upper()] = status
+        if tarefa.pn_resultante:
+            resultado[tarefa.pn_resultante.upper()] = status
         if not seguir:
             anotar("LOTE PARADO na montagem {}/{}: {}".format(i, len(tarefas), texto))
             contagem["parado"] = 1
@@ -556,6 +574,8 @@ class RodarNoCiclo(object):
     def _rodar(self, tarefa: Tarefa) -> Tuple[str, str, bool]:
         from .ciclo import Ciclo
         from .modelos import REIDENTIFICACAO, PedidoMudanca
+        if tarefa.revisao or _normal(tarefa.pn_novo) in PALAVRAS_REVISAO:   # nunca Save As com o nome REVISION
+            return ERRO, TEXTO_REVISAO.format(tarefa.pn_afetado), True
         robo = self.real and not self.ensaio
         if robo:
             abertas = self.pendentes()

@@ -448,6 +448,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   CATIA: N documento(s) fora da arvore ...; ATENCAO: M modificado(s)" + lista completa no log. Passo 2 (fechar) so
   depois de o usuario ver as listas: fechar so documento NAO modificado e cuja arvore inteira nao tenha modificado
   (com DisplayFileAlerts=False o CATIA fecha sem perguntar: perderia trabalho), nunca o que e da montagem.
+  **Revisao no lote (usuario, 2026-12-09, foto da planilha):** linha de New Release vem com **REVISION no PN NOVO**
+  (como na CRF), com trocas de componente dentro dela. Antes o lote leria "REVISION" como PN novo (Save As com esse
+  nome). Agora (`Tarefa.revisao`, PALAVRAS_REVISAO): a linha fica ERRO sem chamar ciclo nem robo, e a montagem de cima
+  que troca esse PN (de ou para) depende dela e nao roda. Falta para automatizar: como o usuario faz o New Release a
+  mao (menu, janelas, revisao/iteracao que nasce, check-out?) e como a montagem de cima escreve a troca do PN revisado.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

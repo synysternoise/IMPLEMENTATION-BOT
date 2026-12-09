@@ -225,6 +225,49 @@ class TesteNivel(BasePlanilha):
         self.assertIn("NIVEL invalido na linha 5", tarefas["M-7"].erro)
         self.assertIn("NIVEL 2 diferente do NIVEL 1", tarefas["M-9"].erro)
 
+    def test_revision_no_pn_novo_nao_roda_e_segura_a_montagem_de_cima(self):
+        # Usuario, 2026-12-09 (foto da planilha): revisao (New Release) vem com REVISION no PN NOVO, como na CRF.
+        self.preencher([
+            (1, "P-10", "P-11"),
+            (2, "M-20", "REVISION", "P-30", "P-31"),   # revisao de M-20 (troca dentro dela)
+            (3, "M-40", "M-41", "M-20", "M-20"),       # de cima: troca M-20 (revisado)
+            (3, "M-50", "M-51", "P-10", "P-11"),       # de cima, sem relacao com a revisao
+            (2, "M-60", "Revisao"),
+        ])
+        tarefas = {t.pn_afetado: t for t in Planilha(self.arquivo).tarefas()}
+        self.assertTrue(tarefas["M-20"].revisao)
+        self.assertTrue(tarefas["M-60"].revisao)
+        self.assertFalse(tarefas["M-50"].revisao)
+        self.assertEqual(tarefas["M-20"].pn_resultante, "M-20")
+        rodadas = []
+        contagem = executar_lote(Planilha(self.arquivo), lambda t: rodadas.append(t.pn_afetado) or (OK, "ok", True),
+                                 anotar=lambda t: None)
+        self.assertEqual(rodadas, ["P-10", "M-50"])   # REVISION nunca chega ao ciclo
+        self.assertEqual(contagem, {OK: 2, ERRO: 3})
+        self.assertIn("o lote ainda nao faz revisao", self.ler(3, 7).value)
+        self.assertEqual(self.ler(3, 6).value, ERRO)
+        self.assertIn("o lote ainda nao faz revisao", self.ler(6, 7).value)
+
+    def test_montagem_de_cima_que_recebe_o_pn_revisado_depende_da_revisao(self):
+        self.preencher([(1, "M-20", "REVISION"), (2, "M-40", "M-41", "M-20", "M-21")])
+        rodadas = []
+        executar_lote(Planilha(self.arquivo), lambda t: rodadas.append(t.pn_afetado) or (OK, "ok", True),
+                      anotar=lambda t: None)
+        self.assertEqual(rodadas, [])
+        self.assertIn("depende de M-20 (montagem da linha 2: ERRO)", self.ler(3, 7).value)
+
+    def test_rodar_no_ciclo_nunca_reidentifica_para_a_palavra_revision(self):
+        rodar = RodarNoCiclo(Config({}), real=True, ensaio=False, anotar=lambda t: None)
+        rodar.smarteam = lambda: self.fail("nao abre o SmarTeam")
+        status, texto, seguir = rodar._rodar(Tarefa("M-20", "REVISION", [2]))
+        self.assertEqual((status, seguir), (ERRO, True))
+        self.assertIn("revisao (New Release) de M-20", texto)
+
+    def test_relatorio_da_revisao_tem_nome_proprio(self):
+        from ciclopn.relatorio import nome_do_arquivo
+        self.assertEqual(nome_do_arquivo(Tarefa("M-20", "REVISION", [2], revisao=True)), "resultado_M-20_REVISION.json")
+        self.assertEqual(nome_do_arquivo(Tarefa("M-20", "M-21", [2])), "resultado_M-21.json")
+
     def test_planilha_sem_coluna_nivel_roda_na_ordem_das_linhas(self):
         from openpyxl import Workbook
         antiga = self.tmp / "antiga.xlsx"

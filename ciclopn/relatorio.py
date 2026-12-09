@@ -13,6 +13,8 @@ STATUS_OK = ("OK", "ENSAIO OK")
 
 def nome_do_arquivo(tarefa) -> str:
     base = (tarefa.pn_novo or "").strip() or "linha{}".format(tarefa.linhas[0] if tarefa.linhas else "")
+    if getattr(tarefa, "revisao", False):   # PN NOVO = REVISION: varias linhas teriam o mesmo nome
+        base = "{}_REVISION".format((tarefa.pn_afetado or "").strip() or base)
     seguro = "".join(c if c.isalnum() or c in "-_." else "_" for c in base)
     return "resultado_{}.json".format(seguro)
 
