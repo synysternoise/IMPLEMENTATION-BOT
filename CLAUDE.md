@@ -481,6 +481,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   check-in o que saiu volta (sem voltar: para sem check-in); depois do check-in o que saiu e ERRO (CATIA que nao responde
   vira ATENCAO no resultado). Causa da peca longe ainda nao sabida (sem o log): matriz certa com a peca modelada em outra
   origem nao e pega por esta conferencia; restricao (constraint) que move a peca no update sim (depois do check-in).
+  Usuario (mesmo dia): a peca que foi longe **nao e o PN trocado**, e outra peca da montagem. Pista: o conferir_troca
+  antigo (antes de 1b6091b) pegava `novos[i]` quando o nome da instancia nao batia e podia mover uma instancia do PN
+  novo que ja estava na montagem (corrigido: `previas`). Outro PN: restricao no update ou Replace "todas as
+  instancias"; coberto hoje se for peca direta (foto de todas), nao se estiver dentro de submontagem.
   Respostas seguintes (mesmo dia): (11) 2D = outro robo, fora daqui. (13) nome da instancia no 3D = o mesmo do
   afetado: nao renomear. (4) o admin **nao** corrige o liberado que perdeu componente na arvore do SmarTeam: com a
   montagem aberta pelo SmarTeam, a troca de componente que existe no SmarTeam mas falta na DOCUMEN_TREE do liberado
