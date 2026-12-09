@@ -18,7 +18,7 @@ from typing import Any, List, Optional, Sequence, Tuple
 
 from ..config import Config
 from ..modelos import Posicao, ResultadoDesenho, ResultadoSubstituicao
-from .base import Catia, ErroCatia, posicao_confere
+from .base import Catia, ErroCatia, ForaDoLugar, posicao_confere
 
 log = logging.getLogger("ciclopn.catia")
 
@@ -215,21 +215,31 @@ class CatiaCOM(Catia):
         return antes
 
     def conferir_troca(self, montagem: Any, pn_antigo: str, pn_novo: str, antes: List[Tuple[str, Posicao]],
-                       tolerancia: float) -> List[ResultadoSubstituicao]:
+                       tolerancia: float, previas: Optional[List[str]] = None) -> List[ResultadoSubstituicao]:
         """Depois do Replace pelo SmarTeam: o PN antigo saiu, o novo entrou no lugar de cada instancia (mesmo nome de
-        instancia; senao, pela ordem) e na mesma posicao (restaura se mudou)."""
+        instancia; senao, a primeira instancia nova ainda livre) e na mesma posicao (restaura se mudou). previas:
+        nomes das instancias que ja existiam antes do Replace (2026-12-09: uma peca foi parar longe; uma instancia do
+        PN novo que ja estava na montagem nunca e tomada pela trocada nem movida)."""
         raiz = montagem.Product
         sobrou, _ = self._instancias(raiz, pn_antigo)
         if sobrou:
             raise ErroCatia("depois do Replace ainda ha {} instancia(s) de {} na montagem".format(len(sobrou), pn_antigo))
-        novos, _ = self._instancias(raiz, pn_novo)
+        trocadas = {nome for nome, _ in antes}
+        ja_havia = set(previas or []) - trocadas
+        novos = [f for f in self._instancias(raiz, pn_novo)[0] if str(f.Name) not in ja_havia]
         if len(novos) < len(antes):
-            raise ErroCatia("depois do Replace achei {} instancia(s) de {} (esperava {})".format(
+            raise ErroCatia("depois do Replace achei {} instancia(s) nova(s) de {} (esperava {})".format(
                 len(novos), pn_novo, len(antes)))
         por_nome = {str(f.Name): f for f in novos}
+        livres = [f for f in novos if str(f.Name) not in trocadas]
         resultados: List[ResultadoSubstituicao] = []
-        for i, (nome, pos_antes) in enumerate(antes):
-            filho = por_nome.get(nome, novos[i])
+        for nome, pos_antes in antes:
+            filho = por_nome.get(nome)
+            if filho is None:
+                if not livres:
+                    raise ErroCatia("depois do Replace nao achei a instancia de {} que ficou no lugar de {}".format(
+                        pn_novo, nome))
+                filho = livres.pop(0)
             depois = self.ler_posicao(filho)
             restaurada = False
             if not posicao_confere(pos_antes, depois, tolerancia):
@@ -241,6 +251,41 @@ class CatiaCOM(Catia):
                     nome, pos_antes.diferenca(depois)))
             resultados.append(ResultadoSubstituicao(str(filho.Name), str(raiz.PartNumber), pos_antes, depois, restaurada))
         return resultados
+
+    def posicoes_diretas(self, documento: Any) -> List[Tuple[str, str, Posicao]]:
+        """(instancia, Part Number, posicao) de cada componente direto da raiz. So leitura."""
+        raiz = documento.Product
+        return [(str(f.Name), str(f.PartNumber), self.ler_posicao(f)) for f in _itens(raiz.Products)]
+
+    def conferir_posicoes(self, documento: Any, esperadas: List[Tuple[str, str, Posicao]], tolerancia: float,
+                          restaurar: bool) -> List[str]:
+        """Cada componente direto continua na posicao esperada (pelo nome da instancia)? restaurar: devolve ao lugar
+        o que saiu e confere; sem restaurar (depois do check-in) o que saiu vira ErroCatia. Instancia que sumiu: erro.
+        Devolve uma linha por peca restaurada (lista vazia = tudo no lugar)."""
+        atuais = {str(f.Name): f for f in _itens(documento.Product.Products)}
+        textos: List[str] = []
+        fora: List[str] = []
+        for nome, pn, esperada in esperadas:
+            filho = atuais.get(nome)
+            if filho is None:
+                raise ForaDoLugar("a instancia {} ({}) nao esta mais na montagem".format(nome, pn))
+            agora = self.ler_posicao(filho)
+            if posicao_confere(esperada, agora, tolerancia):
+                continue
+            diferenca = esperada.diferenca(agora)
+            if not restaurar:
+                fora.append("{} ({}) saiu da posicao (diferenca {:.3f})".format(nome, pn, diferenca))
+                continue
+            self.definir_posicao(filho, esperada)
+            depois = self.ler_posicao(filho)
+            if not posicao_confere(esperada, depois, tolerancia):
+                raise ForaDoLugar("{} ({}) saiu da posicao (diferenca {:.3f}) e nao voltou ao restaurar (diferenca "
+                                "{:.3f})".format(nome, pn, diferenca, esperada.diferenca(depois)))
+            textos.append("{} ({}) tinha saido da posicao (diferenca {:.3f}): devolvida ao lugar".format(
+                nome, pn, diferenca))
+        if fora:
+            raise ForaDoLugar("; ".join(fora))
+        return textos
 
     def definir_parametros(self, documento: Any, regras: List[Tuple[str, str]]) -> List[str]:
         """Pedidos do usuario: ECCN dos parametros do 3D novo = EAR99 (2026-12-05) e CAGE_CODE = "CAGE CODE"

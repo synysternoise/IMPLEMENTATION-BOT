@@ -237,7 +237,7 @@ def _executar(args, config: Config) -> int:
                          checkin_feito=lambda: smarteam.check_in_feito(pedido.pn_novo),
                          trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,
                          vigiar=(lambda: liberado_mudou(smarteam, pedido.pn_antigo, foto)) if foto is not None else None,
-                         pn_do_arquivo=resultado.pn_no_arquivo)
+                         pn_do_arquivo=resultado.pn_no_arquivo, posicoes=resultado.posicoes)
             if final.startswith("parcial"):
                 print("ROBO PAROU PARA VOCE TERMINAR: " + final[len("parcial - "):])
             else:

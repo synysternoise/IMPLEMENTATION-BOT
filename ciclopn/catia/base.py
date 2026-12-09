@@ -17,6 +17,10 @@ class ErroCatia(ErroCicloPN):
     """Falha numa operacao no CATIA."""
 
 
+class ForaDoLugar(ErroCatia):
+    """Peca da montagem fora da posicao esperada (ou que sumiu): nao e falha de leitura do CATIA."""
+
+
 class Catia(ABC):
     @abstractmethod
     def abrir(self, caminho: Path) -> Any:
@@ -73,6 +77,15 @@ class Catia(ABC):
     def somente_leitura(self, documento: Any) -> bool:
         """O documento esta aberto somente leitura (o liberado copiado do vault)?"""
         return False
+
+    def posicoes_diretas(self, documento: Any) -> List[Tuple[str, str, Any]]:
+        """(instancia, Part Number, posicao) de cada componente direto da raiz. Padrao: nada (sem como ler)."""
+        return []
+
+    def conferir_posicoes(self, documento: Any, esperadas: List[Tuple[str, str, Any]], tolerancia: float,
+                          restaurar: bool) -> List[str]:
+        """Componentes diretos na posicao esperada; restaura (restaurar) ou da erro. Padrao: nada a conferir."""
+        return []
 
     def ativo(self) -> Any:
         """Documento ativo (o da frente) no CATIA, ou None se nao houver. So leitura."""

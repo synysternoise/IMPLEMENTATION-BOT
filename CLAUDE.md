@@ -470,6 +470,18 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   `<raiz>\espiao_abertura.txt` so com janelas de SmarTeam.exe e CNEXT.exe (PROCESSOS_DO_CICLO; ABRIR_ESPIAO=NAO
   desliga): base para o robo abrir sozinho depois. A confirmar no real: ReadOnly True no Open For read-only (esperado:
   o aviso "modified but in read-only mode" aparece tambem no ciclo manual) e se o check-in passa sem a caixa.
+  **Respostas do usuario (2026-12-09, lista de pendencias):** (1) Project Code "pode ser o da planilha": coluna
+  PROJECT CODE no lote (ultima; criada em planilha antiga); o robo escreve e confere; vazio = o da ficha; ficha vazia = 3
+  letras do PN novo (regra antiga). (2) Open For com "Switch children to latest under copied objects" marcado: os
+  componentes vem na revisao mais recente (pratica dele; a conferencia final continua por PN). (5) A montagem que parou
+  no check-in nao sera terminada: "posicionou a outra peca longe; antes voce garantia posicao". **Posicao garantida
+  agora** (`Ciclo._posicoes_do_novo`, `CatiaCOM.posicoes_diretas/conferir_posicoes`, `ForaDoLugar`): foto da posicao
+  de TODAS as pecas diretas logo depois do Save As; em cada troca a trocada fica no lugar da que saiu, a instancia do PN
+  novo que ja existia nunca e tomada nem movida (`conferir_troca(previas=...)`) e as outras voltam se sairam; antes do
+  check-in o que saiu volta (sem voltar: para sem check-in); depois do check-in o que saiu e ERRO (CATIA que nao responde
+  vira ATENCAO no resultado). Causa da peca longe ainda nao sabida (sem o log): matriz certa com a peca modelada em outra
+  origem nao e pega por esta conferencia; restricao (constraint) que move a peca no update sim (depois do check-in).
+  Sem resposta ainda: 4 (admin corrigiu o liberado que perdeu componente?), 11 (2D), 13 (nome das instancias).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

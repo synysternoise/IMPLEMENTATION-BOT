@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from .catia.base import Catia
+from .catia.base import Catia, ForaDoLugar
 from .config import Config
 from .erros import ErroCicloPN, ErroSmarTeam
 from .modelos import REIDENTIFICACAO, TIPO_2D, TIPO_3D, Documento, PedidoMudanca
@@ -58,6 +58,7 @@ class ResultadoCiclo:
     trocas_robo: List[Any] = field(default_factory=list)  # --preparar com robo: componentes que o robo troca (TrocaRobo)
     depois_do_save_as: Any = None   # SmarTeam real: confere o documento novo e poe PN e ECCN nele (o robo chama)
     parar_lote: bool = False        # ninguem abriu a montagem pelo SmarTeam no tempo: o lote para (nada foi feito)
+    posicoes: Any = None            # SmarTeam real: confere a posicao de todas as pecas antes/depois do check-in (robo)
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -74,6 +75,9 @@ class ResultadoCiclo:
         if self.acoes_manuais:
             texto += " | ACOES MANUAIS: " + "; ".join(self.acoes_manuais)
         return texto
+
+
+ANTES_DO_CHECK_IN, DEPOIS_DO_CHECK_IN = "antes do check-in", "depois do check-in"
 
 
 class Ciclo:
@@ -406,6 +410,7 @@ class Ciclo:
         if pedido.tipo == REIDENTIFICACAO:
             if adiar:
                 self._resultado.depois_do_save_as = self._depois_do_save_as(estado, arquivo, pedido.pn_novo)
+                self._resultado.posicoes = self._posicoes_do_novo(estado, tolerancia)
                 self._passo("{} aberto sem nenhuma alteracao: PN, ECCN e trocas so no documento novo, depois do "
                             "Save As".format(doc3d.pn))
             else:
@@ -558,11 +563,41 @@ class Ciclo:
             estado["doc"] = novo
             self._resultado.documento_aberto = novo
             textos = ["documento novo conferido no CATIA ({})".format(getattr(novo, "FullName", pn_novo))]
+            # Posicao garantida (usuario, 2026-12-09: uma peca foi parar longe): foto da posicao de todas as pecas
+            # diretas logo depois do Save As (= a do liberado), antes de qualquer mudanca. Sem a foto, nada e mudado.
+            estado["posicoes"] = self.catia.posicoes_diretas(novo)
+            textos.append("posicao de {} peca(s) da montagem guardada (a do liberado)".format(len(estado["posicoes"])))
             textos.extend(self._pn_e_eccn(novo, pn_novo))
             for texto in textos:
                 log.info("CICLO | %s", texto)
             return "; ".join(textos)
         return feito
+
+    def _posicoes_do_novo(self, estado: Dict[str, Any], tolerancia: float):
+        """O robo chama antes e depois do check-in: toda peca direta da montagem nova na posicao guardada (a do
+        liberado; a trocada no lugar da que saiu). Antes do check-in devolve ao lugar o que saiu; depois do check-in o
+        que saiu e erro (o check-in ja gravou)."""
+        def conferir(momento: str) -> str:
+            doc, esperadas = estado.get("doc"), estado.get("posicoes")
+            if doc is None or esperadas is None:
+                raise ErroCicloPN("posicao nao conferida {}: documento novo sem a foto das posicoes".format(momento))
+            restaurar = momento == ANTES_DO_CHECK_IN
+            try:
+                voltaram = self.catia.conferir_posicoes(doc, esperadas, tolerancia, restaurar=restaurar)
+            except ForaDoLugar as e:
+                raise ErroCicloPN("posicao {}: {}{}".format(momento, e, "" if restaurar else
+                                                          " (o check-in ja foi feito: corrija a posicao a mao)"))
+            except Exception as e:   # o CATIA nao respondeu: antes do check-in para; depois, aviso para conferir
+                if restaurar:
+                    raise ErroCicloPN("posicao {} nao conferida (CATIA: {}): parei".format(momento, e))
+                texto = "ATENCAO: posicao {} nao conferida (CATIA: {}): confira no CATIA".format(momento, e)
+                log.warning("CICLO | %s", texto)
+                return texto
+            texto = "posicao {}: {} peca(s) no lugar{}".format(momento, len(esperadas), "".join(
+                "; ATENCAO: " + t for t in voltaram))
+            log.info("CICLO | %s", texto)
+            return texto
+        return conferir
 
     def _troca_pelo_robo(self, estado: Dict[str, Any], antigo: Documento, novo: Documento, tolerancia: float):
         from .robo_smarteam import TrocaRobo, classe_do_arquivo
@@ -575,14 +610,24 @@ class Ciclo:
 
         def iniciar() -> None:
             doc = documento()   # antes de tudo: sem documento novo conferido, nada e chamado no CATIA
+            todas = estado.get("posicoes")
+            guardado["todas"] = list(todas) if todas is not None else self.catia.posicoes_diretas(doc)
             guardado["antes"] = self.catia.preparar_troca_pelo_smarteam(doc, antigo.pn)
 
         def conferir() -> str:
             doc = documento()
-            feitas = self.catia.conferir_troca(doc, antigo.pn, novo.pn, guardado.get("antes", []), tolerancia)
-            return "; ".join("{} agora {}, posicao {} (diferenca {:.6f})".format(
+            todas = guardado.get("todas") or []
+            feitas = self.catia.conferir_troca(doc, antigo.pn, novo.pn, guardado.get("antes", []), tolerancia,
+                                               previas=[nome for nome, _, _ in todas])
+            textos = ["{} agora {}, posicao {} (diferenca {:.6f})".format(
                 t.instancia, novo.pn, "restaurada" if t.restaurada else "mantida",
-                t.posicao_antes.diferenca(t.posicao_depois)) for t in feitas)
+                t.posicao_antes.diferenca(t.posicao_depois)) for t in feitas]
+            # As outras pecas nao podem ter saido do lugar com o Replace (2026-12-09): volta o que saiu.
+            trocadas = {nome for nome, _ in guardado.get("antes", [])}
+            textos.extend("ATENCAO: " + t for t in self.catia.conferir_posicoes(
+                doc, [x for x in todas if x[0] not in trocadas], tolerancia, restaurar=True))
+            estado["posicoes"] = self.catia.posicoes_diretas(doc)   # conferido: e a posicao esperada daqui em diante
+            return "; ".join(textos)
 
         classe = classe_do_arquivo(novo.arquivo)
         return TrocaRobo(antigo.pn, novo.pn, classe, iniciar, conferir, documentos=self._documentos_da_classe(novo.pn, classe))

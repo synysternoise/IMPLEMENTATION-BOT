@@ -367,17 +367,19 @@ class TesteRodarNoCiclo(unittest.TestCase):
 
         class Rodar(RodarNoCiclo):
             def robo(self_, a, n, conferir, checkin_feito=None, trocas=None, depois_do_save_as=None, vigiar=None,
-                     drawing_code="", drawing_code_afetado=None, pn_do_arquivo=""):
-                recebido.update(planilha=drawing_code, afetado=drawing_code_afetado, arquivo=pn_do_arquivo)
+                     drawing_code="", drawing_code_afetado=None, pn_do_arquivo="", posicoes=None, project_code=""):
+                recebido.update(planilha=drawing_code, afetado=drawing_code_afetado, arquivo=pn_do_arquivo,
+                                projeto=project_code)
                 return "M-2 rev NC.00"
 
         banco = StoreFalso(self.work).banco
         rodar = Rodar(self.config, real=True, ensaio=False, anotar=lambda t: None, catia=CatiaFalso(),
                       criar_smarteam=lambda: SmarTeamReal(self.config, consulta=banco), pendentes=lambda: [])
-        status, texto, _ = rodar(Tarefa("M-1", "M-2", [2], drawing_code="SA"))
+        status, texto, _ = rodar(Tarefa("M-1", "M-2", [2], drawing_code="SA", project_code="K77"))
         self.assertEqual(status, OK, texto)
         # o Part Number gravado no arquivo aberto vai junto (caixa e ficha do Save As trazem esse nome, 2026-12-09)
-        self.assertEqual(recebido, {"planilha": "SA", "afetado": "IN", "arquivo": "M-1"})
+        self.assertEqual(recebido, {"planilha": "SA", "afetado": "IN", "arquivo": "M-1", "projeto": "K77"})
+        self.assertIn("Project Code K77 (planilha)", texto)
         self.assertIn("Drawing Code SA (planilha; o afetado tem IN)", texto)
 
     def test_real_sem_drawing_code_no_afetado_e_na_planilha_nem_comeca(self):

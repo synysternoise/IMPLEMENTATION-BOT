@@ -193,8 +193,13 @@ class Robo(object):
                  checkin_feito: Optional[Callable[[], bool]] = None,
                  depois_do_save_as: Optional[Callable[[], str]] = None, vigiar: Optional[Callable[[], str]] = None,
                  drawing_code: str = "", drawing_code_afetado: Optional[str] = None, memoria: Optional[Any] = None,
-                 pn_do_arquivo: str = ""):
+                 pn_do_arquivo: str = "", posicoes: Optional[Callable[[str], str]] = None, project_code: str = ""):
         self.tela, self.config, self.anotar = tela, config, anotar
+        # posicoes(momento): o ciclo confere a posicao de todas as pecas da montagem nova "antes do check-in" (devolve
+        # ao lugar o que saiu) e "depois do check-in" (o que saiu e erro). Usuario, 2026-12-09: uma peca foi parar longe.
+        self.posicoes = posicoes
+        # Project Code da planilha do lote (usuario, 2026-12-09: "pode ser o da planilha"); vazio = regra antiga.
+        self.project_code = (project_code or "").strip()
         # Part Number gravado no arquivo do liberado (lido pelo ciclo). A caixa "already exists" antes do Profile Card e
         # a ficha trazem esse nome, que pode diferir do PN do SmarTeam (lote real de 2026-12-09).
         self.pn_do_arquivo = (pn_do_arquivo or "").strip()
@@ -880,12 +885,10 @@ class Robo(object):
         if vista is not None:
             log.info("ROBO | tempo: ficha lida %.1f s e PN escrito %.1f s depois de o robo ver a ficha", lida - vista,
                      time.monotonic() - vista)
-        if alvo["projeto"] is not None and not (alvo["projeto"].valor or "").strip():
-            codigo = codigo_de_projeto(pn_novo, self.config)
-            if codigo:
-                self.tela.digitar(alvo["projeto"], codigo)
-                self._passo("Project Code vazio: preenchido com {}".format(codigo))
         pendencias = []   # (pedido ao usuario no imperativo, no infinitivo)
+        falta_projeto = self._preencher_project_code(alvo["projeto"], pn_novo)
+        if falta_projeto:
+            pendencias.append(falta_projeto)
         falta_drawing = self._preencher_drawing_code(alvo.get("drawing"))
         if falta_drawing:
             pendencias.append(falta_drawing)
@@ -917,6 +920,37 @@ class Robo(object):
         self._passo("Profile Card conferido: {}; clicando OK".format(
             ", ".join("{}={}".format(k, v) for k, v in sorted(lido.items()))))
         self._clicar_ok_ate_fechar(janela, alvo["pn"])
+
+    def _preencher_project_code(self, campo, pn_novo: str):
+        """Project Code: o da planilha (usuario, 2026-12-09: "pode ser o da planilha"), escrito se o campo vier
+        diferente e conferido depois; sem ele, campo vazio recebe as N primeiras letras do PN novo (como o usuario fez
+        a mao no espiao de 2026-12-01) e campo preenchido fica. Devolve o pedido ao usuario (imperativo, infinitivo) se
+        nao deu, ou None."""
+        quero = self.project_code
+        onde = "no Project Code (campo logo depois da versao do CATIA)"
+        if campo is None:
+            self._passo("Project Code: nao achei o campo (logo depois da versao do CATIA)")
+            return ("escreva {} {}".format(quero, onde), "escrever {} {}".format(quero, onde)) if quero else None
+        atual = (self.tela.valor(campo) or "").strip()
+        if not quero:
+            if atual:
+                self._passo("Project Code: {} (o que a ficha trouxe; planilha sem PROJECT CODE)".format(atual))
+                return None
+            quero = codigo_de_projeto(pn_novo, self.config)
+            if not quero:
+                return None
+        elif atual.upper() == quero.upper():
+            self._passo("Project Code: {} (igual a planilha)".format(atual))
+            return None
+        self.tela.digitar(campo, quero)
+        lido = (self.tela.valor(campo) or "").strip()
+        if lido.upper() != quero.upper():
+            self._passo("Project Code: escrevi {} e o campo ficou {!r}".format(quero, lido))
+            return "escreva {} {}".format(quero, onde), "escrever {} {}".format(quero, onde)
+        self._passo("Project Code: {} ({}){}".format(quero, "planilha" if self.project_code else
+                                                     "vazio na ficha: primeiras letras do PN novo",
+                                                     ", era {}".format(atual) if atual else ""))
+        return None
 
     def _preencher_drawing_code(self, campo):
         """Escreve o DRAWING CODE da planilha no campo logo abaixo do Project Code. Devolve o pedido ao usuario
@@ -1204,6 +1238,12 @@ class Robo(object):
                     raise ErroRobo("depois do Save As: {} (parei sem trocar nada)".format(e))
         with self._tempo("troca(s) de componente"):
             self.trocar_componentes(trocas or [])
+        if self.posicoes is not None:
+            with self._tempo("posicao das pecas antes do check-in"):
+                try:
+                    self._passo(self._no_catia(lambda: self.posicoes("antes do check-in"), "antes do check-in"))
+                except Exception as e:
+                    raise ErroRobo("antes do check-in: {} (parei sem check-in)".format(e))
         with self._tempo("check-in (menu ate o fim)"):
             self.check_in()
         with self._tempo("conferencias depois do check-in (janelas e espera de erro)"):
@@ -1212,8 +1252,18 @@ class Robo(object):
             self.tratar_erros(aceitar_obrigatorio=False)
         with self._tempo("vigia depois do check-in"):
             self._vigiar("depois do check-in")
+        posicao = ""
+        if self.posicoes is not None:
+            with self._tempo("posicao das pecas depois do check-in"):
+                try:
+                    posicao = self._no_catia(lambda: self.posicoes("depois do check-in"), "depois do check-in")
+                except Exception as e:
+                    raise ErroRobo("depois do check-in: {}".format(e))
+                self._passo(posicao)
         with self._tempo("conferencia final no banco"):
             final = conferir() if conferir is not None else ""
+        if posicao:
+            final += " | " + posicao
         if self.avisos:
             final += " | avisos do SmarTeam na gravacao: " + "; ".join(self.avisos)
         return final
@@ -1987,11 +2037,12 @@ def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=N
              anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None,
              trocas: Optional[List[TrocaRobo]] = None, depois_do_save_as: Optional[Callable[[], str]] = None,
              vigiar: Optional[Callable[[], str]] = None, drawing_code: str = "",
-             drawing_code_afetado: Optional[str] = None, pn_do_arquivo: str = "") -> str:
+             drawing_code_afetado: Optional[str] = None, pn_do_arquivo: str = "",
+             posicoes: Optional[Callable[[str], str]] = None, project_code: str = "") -> str:
     return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito,
                 depois_do_save_as=depois_do_save_as, vigiar=vigiar, drawing_code=drawing_code,
-                drawing_code_afetado=drawing_code_afetado,
-                pn_do_arquivo=pn_do_arquivo).executar(pn_antigo, pn_novo, conferir, trocas)
+                drawing_code_afetado=drawing_code_afetado, pn_do_arquivo=pn_do_arquivo, posicoes=posicoes,
+                project_code=project_code).executar(pn_antigo, pn_novo, conferir, trocas)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
 from ..modelos import Posicao, ResultadoDesenho, ResultadoSubstituicao
-from .base import Catia, ErroCatia, posicao_confere
+from .base import Catia, ErroCatia, ForaDoLugar, posicao_confere
 
 POSICAO_ORIGEM = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 
@@ -92,6 +92,31 @@ class CatiaFalso(Catia):
 
     def part_number(self, documento: DocumentoFalso) -> str:
         return documento.dados["part_number"]
+
+    def posicoes_diretas(self, documento: DocumentoFalso) -> List[Any]:
+        return [(c["instancia"], c["part_number"], Posicao(list(c["posicao"])))
+                for c in documento.dados.get("componentes", [])]
+
+    def conferir_posicoes(self, documento: DocumentoFalso, esperadas: List[Any], tolerancia: float,
+                          restaurar: bool) -> List[str]:
+        atuais = {c["instancia"]: c for c in documento.dados.get("componentes", [])}
+        textos, fora = [], []
+        for nome, pn, esperada in esperadas:
+            comp = atuais.get(nome)
+            if comp is None:
+                raise ForaDoLugar("a instancia {} ({}) nao esta mais na montagem".format(nome, pn))
+            agora = Posicao(list(comp["posicao"]))
+            if posicao_confere(esperada, agora, tolerancia):
+                continue
+            if not restaurar:
+                fora.append("{} ({}) saiu da posicao (diferenca {:.3f})".format(nome, pn, esperada.diferenca(agora)))
+                continue
+            comp["posicao"] = list(esperada.valores)
+            textos.append("{} ({}) tinha saido da posicao (diferenca {:.3f}): devolvida ao lugar".format(
+                nome, pn, esperada.diferenca(agora)))
+        if fora:
+            raise ForaDoLugar("; ".join(fora))
+        return textos
 
     def ativo(self) -> Any:
         """Como o CATIA: o ultimo documento aberto fica na frente."""
