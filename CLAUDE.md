@@ -439,6 +439,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   recriado OK+Esc, Save Interrupted para) e o tempo dela nao conta. O robo_falha.txt lista so janelas do ciclo
   (`janela_do_registro`): a regra antiga (classe com "T") gravou conversas do Teams e deixou de fora a caixa Error.
   A confirmar: texto da caixa Error do check-in (log) e se a gravacao do check-in passa de ROBO_ESPERA_GRAVACAO (600 s).
+  **Revisao (New Release) no real: ainda nao existe** (so simulado; `smarteam_real.new_release` recusa; lote so faz
+  reidentificacao). Usuario (2026-12-09): a revisao e pelo New Release; nela ou troca algum componente ou faz o
+  Replace pelo mesmo PN e o SmarTeam "so atualiza a revisao" (componente passa para a revisao mais recente). Antes de
+  escrever: espiao de um New Release a mao + estudo do banco (antes/depois). Pergunta aberta do usuario: usar o Desk
+  do CATIA para "limpar" antes de subir o 3D (o que e limpar: a confirmar).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:
