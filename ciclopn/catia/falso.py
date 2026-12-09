@@ -121,6 +121,19 @@ class CatiaFalso(Catia):
             raise ForaDoLugar("; ".join(fora))
         return textos
 
+    def atualizar(self, documento: DocumentoFalso) -> bool:
+        """Imita o Update com restricao de montagem: dados["restricoes"] = {instancia: posicao} leva a instancia para
+        essa posicao em todo Update (a restricao puxa a peca)."""
+        self._talvez_falhar("atualizar")
+        puxar = documento.dados.get("restricoes", {})
+        for c in documento.dados.get("componentes", []):
+            if c["instancia"] in puxar:
+                c["posicao"] = list(puxar[c["instancia"]])
+        return True
+
+    def restricoes_com(self, documento: DocumentoFalso, instancias: List[str]) -> List[str]:
+        return ["Restricao de {}".format(n) for n in instancias if n in documento.dados.get("restricoes", {})]
+
     def ativo(self) -> Any:
         """Como o CATIA: o ultimo documento aberto fica na frente."""
         return self.abertos[-1] if self.abertos else None

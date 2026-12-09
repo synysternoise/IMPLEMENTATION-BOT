@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from .catia.base import Catia, ForaDoLugar
+from .catia.base import Catia, ForaDoLugar, posicao_confere
 from .config import Config
 from .erros import ErroCicloPN, ErroSmarTeam
 from .modelos import REIDENTIFICACAO, TIPO_2D, TIPO_3D, Documento, PedidoMudanca
@@ -484,7 +484,8 @@ class Ciclo:
                     t.posicao_antes.diferenca(t.posicao_depois)))
         if pedido.tipo == REIDENTIFICACAO:
             if adiar:
-                self._resultado.depois_do_save_as = self._depois_do_save_as(estado, arquivo, pedido.pn_novo)
+                self._resultado.depois_do_save_as = self._depois_do_save_as(estado, arquivo, pedido.pn_novo,
+                                                                            tolerancia)
                 self._resultado.posicoes = self._posicoes_do_novo(estado, tolerancia)
                 self._passo("{} aberto sem nenhuma alteracao: PN, ECCN e trocas so no documento novo, depois do "
                             "Save As".format(doc3d.pn))
@@ -633,7 +634,7 @@ class Ciclo:
             textos.append("parametro no CATIA: nenhum parametro de ECCN ou CAGE_CODE na montagem (nada trocado)")
         return textos
 
-    def _depois_do_save_as(self, estado: Dict[str, Any], arquivo_liberado: Path, pn_novo: str):
+    def _depois_do_save_as(self, estado: Dict[str, Any], arquivo_liberado: Path, pn_novo: str, tolerancia: float):
         """O robo chama depois do Save As: so altera se o documento ativo for o novo (gravavel, com o PN novo, e nao
         o arquivo do liberado). Nada e alterado antes dessa conferencia."""
         def feito() -> str:
@@ -645,11 +646,64 @@ class Ciclo:
             # diretas logo depois do Save As (= a do liberado), antes de qualquer mudanca. Sem a foto, nada e mudado.
             estado["posicoes"] = self.catia.posicoes_diretas(novo)
             textos.append("posicao de {} peca(s) da montagem guardada (a do liberado)".format(len(estado["posicoes"])))
+            textos.append(self._update_de_partida(estado, novo, tolerancia))
             textos.extend(self._pn_e_eccn(novo, pn_novo))
             for texto in textos:
                 log.info("CICLO | %s", texto)
             return "; ".join(textos)
         return feito
+
+    def _update_de_partida(self, estado: Dict[str, Any], doc: Any, tolerancia: float) -> str:
+        """Logo depois do Save As, antes de qualquer mudanca: o Update do CATIA move alguma peca da montagem igual ao
+        liberado? Nao: dai em diante a posicao e conferida tambem depois de um Update (restricao religada pela troca
+        que puxa peca aparece antes do check-in). Sim (liberado gravado sem atualizar): as pecas voltam ao lugar do
+        liberado e a posicao e conferida sem Update nesta montagem (senao toda conferencia acusaria). POSICAO_UPDATE=NAO
+        desliga."""
+        estado["update"] = False
+        if self.config.get("POSICAO_UPDATE", "SIM").strip().upper() in ("NAO", "N", "0", "FALSE"):
+            return "posicao conferida sem Update do CATIA (POSICAO_UPDATE=NAO)"
+        try:
+            if not self.catia.atualizar(doc):
+                return "posicao conferida sem Update (este CATIA nao faz Update)"
+        except Exception as e:
+            return "ATENCAO: o Update da montagem no CATIA falhou logo depois do Save As ({}): posicao conferida sem " \
+                   "Update".format(e)
+        movidas = self.catia.conferir_posicoes(doc, estado["posicoes"], tolerancia, restaurar=True)
+        if movidas:
+            return ("ATENCAO: o liberado nao estava atualizado: o Update do CATIA moveu {} peca(s) ({}); devolvidas ao "
+                    "lugar do liberado; nesta montagem a posicao e conferida sem Update".format(
+                        len(movidas), "; ".join(movidas)))
+        estado["update"] = True
+        return "Update do CATIA conferido logo depois do Save As: nenhuma peca saiu do lugar"
+
+    def _firmar_posicoes(self, estado: Dict[str, Any], doc: Any, esperadas: List[Any], tolerancia: float) -> List[str]:
+        """Toda peca na posicao esperada e que continua la depois do Update do CATIA. Usuario, 2026-12-09: depois da
+        troca pelo SmarTeam a peca foi parar longe ("antes voce garantia 0.000000"). O Replace interativo religa as
+        restricoes de montagem na peca nova e o Update pode puxar pecas; o check-in grava o que estiver na tela.
+        Devolvido ao lugar, se o Update tira de novo: ForaDoLugar (devolvida ao lugar na tela e sem check-in).
+        Devolve uma linha por peca que precisou voltar."""
+        textos = list(self.catia.conferir_posicoes(doc, esperadas, tolerancia, restaurar=True))
+        if not estado.get("update"):
+            return textos
+        try:
+            self.catia.atualizar(doc)
+        except Exception as e:
+            return textos + ["o Update da montagem no CATIA falhou ({}): posicao conferida sem Update".format(e)]
+        puxadas = self.catia.conferir_posicoes(doc, esperadas, tolerancia, restaurar=True)
+        if not puxadas:
+            return textos
+        self.catia.atualizar(doc)
+        atuais = {nome: pos for nome, _, pos in self.catia.posicoes_diretas(doc)}
+        fora = [(nome, pn, esperada.diferenca(atuais[nome])) for nome, pn, esperada in esperadas
+                if nome in atuais and not posicao_confere(esperada, atuais[nome], tolerancia)]
+        if fora:
+            self.catia.conferir_posicoes(doc, esperadas, tolerancia, restaurar=True)   # na tela, no lugar certo
+            restricoes = self.catia.restricoes_com(doc, [nome for nome, _, _ in fora])
+            raise ForaDoLugar("o Update do CATIA tira {} do lugar de novo depois de devolvida (restricao de montagem "
+                              "puxando a peca{}); devolvi ao lugar na tela".format(
+                                  ", ".join("{} ({}, diferenca {:.3f})".format(n, pn, d) for n, pn, d in fora),
+                                  ": " + "; ".join(restricoes) if restricoes else ""))
+        return textos + ["o Update tirou do lugar e voltou ao devolver: " + t for t in puxadas]
 
     def _posicoes_do_novo(self, estado: Dict[str, Any], tolerancia: float):
         """O robo chama antes e depois do check-in: toda peca direta da montagem nova na posicao guardada (a do
@@ -661,7 +715,10 @@ class Ciclo:
                 raise ErroCicloPN("posicao nao conferida {}: documento novo sem a foto das posicoes".format(momento))
             restaurar = momento == ANTES_DO_CHECK_IN
             try:
-                voltaram = self.catia.conferir_posicoes(doc, esperadas, tolerancia, restaurar=restaurar)
+                if restaurar:
+                    voltaram = self._firmar_posicoes(estado, doc, esperadas, tolerancia)
+                else:
+                    voltaram = self.catia.conferir_posicoes(doc, esperadas, tolerancia, restaurar=False)
             except ForaDoLugar as e:
                 raise ErroCicloPN("posicao {}: {}{}".format(momento, e, "" if restaurar else
                                                           " (o check-in ja foi feito: corrija a posicao a mao)"))
@@ -700,11 +757,19 @@ class Ciclo:
             textos = ["{} agora {}, posicao {} (diferenca {:.6f})".format(
                 t.instancia, novo.pn, "restaurada" if t.restaurada else "mantida",
                 t.posicao_antes.diferenca(t.posicao_depois)) for t in feitas]
-            # As outras pecas nao podem ter saido do lugar com o Replace (2026-12-09): volta o que saiu.
+            # As outras pecas nao podem ter saido do lugar com o Replace (2026-12-09): volta o que saiu. A trocada
+            # fica no lugar da que saiu. E tudo tem que ficar no lugar depois do Update do CATIA (restricao religada).
             trocadas = {nome for nome, _ in guardado.get("antes", [])}
-            textos.extend("ATENCAO: " + t for t in self.catia.conferir_posicoes(
-                doc, [x for x in todas if x[0] not in trocadas], tolerancia, restaurar=True))
-            estado["posicoes"] = self.catia.posicoes_diretas(doc)   # conferido: e a posicao esperada daqui em diante
+            esperadas = [x for x in todas if x[0] not in trocadas] + [
+                (t.instancia, novo.pn, t.posicao_antes) for t in feitas]
+            try:
+                firmadas = self._firmar_posicoes(estado, doc, esperadas, tolerancia)
+            except ForaDoLugar as e:
+                raise ErroCicloPN("troca {} -> {}: {} (parei sem check-in)".format(antigo.pn, novo.pn, e))
+            textos.extend("ATENCAO: " + t for t in firmadas)
+            if estado.get("update"):
+                textos.append("posicao conferida depois do Update do CATIA")
+            estado["posicoes"] = esperadas   # conferido: e a posicao esperada daqui em diante
             return "; ".join(textos)
 
         classe = classe_do_arquivo(novo.arquivo)

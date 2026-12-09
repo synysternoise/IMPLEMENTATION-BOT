@@ -485,6 +485,14 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   antigo (antes de 1b6091b) pegava `novos[i]` quando o nome da instancia nao batia e podia mover uma instancia do PN
   novo que ja estava na montagem (corrigido: `previas`). Outro PN: restricao no update ou Replace "todas as
   instancias"; coberto hoje se for peca direta (foto de todas), nao se estiver dentro de submontagem.
+  Usuario (mesmo dia, depois): "antes voce garantia 0.0000000 de distancia da peca antiga, agora a peca foi parar
+  longe". O ciclo antigo fazia Update depois do ReplaceComponent; o robo nao fazia nenhum, e o Replace interativo
+  pelo SmarTeam religa as restricoes de montagem na peca nova (hipotese: o Update da gravacao do check-in puxou a
+  peca). Agora (`_update_de_partida`, `_firmar_posicoes`, `CatiaCOM.atualizar/restricoes_com`): logo depois do
+  Save As um Update de teste (moveu peca = liberado desatualizado: volta ao lugar e a montagem segue sem Update);
+  depois de cada troca e antes do check-in: confere, Update, confere; o que o Update tirar volta, Update de novo,
+  e se sair de novo PARA sem check-in (peca devolvida na tela, restricoes da peca no log). Depois do check-in so
+  le. POSICAO_UPDATE=NAO desliga. VALIDAR no R32: Product.Update e Connections("CATIAConstraints").
   Respostas seguintes (mesmo dia): (11) 2D = outro robo, fora daqui. (13) nome da instancia no 3D = o mesmo do
   afetado: nao renomear. (4) o admin **nao** corrige o liberado que perdeu componente na arvore do SmarTeam: com a
   montagem aberta pelo SmarTeam, a troca de componente que existe no SmarTeam mas falta na DOCUMEN_TREE do liberado

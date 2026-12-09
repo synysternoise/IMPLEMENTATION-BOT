@@ -91,6 +91,15 @@ class Catia(ABC):
         """Componentes diretos na posicao esperada; restaura (restaurar) ou da erro. Padrao: nada a conferir."""
         return []
 
+    def atualizar(self, documento: Any) -> bool:
+        """Update da montagem (as restricoes de montagem se resolvem e podem mover pecas). False: este CATIA nao faz
+        Update (nada a conferir depois)."""
+        return False
+
+    def restricoes_com(self, documento: Any, instancias: List[str]) -> List[str]:
+        """Restricoes da raiz que usam alguma dessas instancias (nome e elementos), so para o log. Padrao: nada."""
+        return []
+
     def ativo(self) -> Any:
         """Documento ativo (o da frente) no CATIA, ou None se nao houver. So leitura."""
         return None

@@ -255,6 +255,36 @@ class CatiaCOM(Catia):
     def componentes_diretos(self, documento: Any) -> Optional[List[str]]:
         return [str(f.PartNumber) for f in _itens(documento.Product.Products)]
 
+    def atualizar(self, documento: Any) -> bool:
+        """Update da montagem, como o ciclo antigo fazia depois do ReplaceComponent. Usuario, 2026-12-09: depois da
+        troca pelo SmarTeam a peca foi parar longe; o Replace interativo religa as restricoes de montagem na peca nova
+        e o Update (o do CATIA ou o da gravacao do check-in) pode mover pecas. VALIDAR no R32."""
+        documento.Product.Update()
+        return True
+
+    def restricoes_com(self, documento: Any, instancias: List[str]) -> List[str]:
+        """Restricoes da raiz que citam alguma das instancias nos elementos (Reference.DisplayName), so para o log.
+        Qualquer falha de leitura: lista vazia. VALIDAR no R32: Connections("CATIAConstraints"), GetConstraintElement."""
+        saida: List[str] = []
+        try:
+            restricoes = _itens(documento.Product.Connections("CATIAConstraints"))
+        except Exception:
+            return saida
+        for r in restricoes:
+            elementos = []
+            for i in (1, 2):
+                try:
+                    elementos.append(str(r.GetConstraintElement(i).DisplayName))
+                except Exception:
+                    break
+            if any(n and n in e for n in instancias for e in elementos):
+                try:
+                    nome = str(r.Name)
+                except Exception:
+                    nome = "?"
+                saida.append("{} ({})".format(nome, " / ".join(elementos)))
+        return saida
+
     def posicoes_diretas(self, documento: Any) -> List[Tuple[str, str, Posicao]]:
         """(instancia, Part Number, posicao) de cada componente direto da raiz. So leitura."""
         raiz = documento.Product
