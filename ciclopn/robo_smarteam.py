@@ -45,7 +45,7 @@ import logging
 import re
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Iterable, List, Optional
 
 from .config import Config
 from .erros import ErroCicloPN
@@ -129,13 +129,15 @@ def campos_do_profile_card(controles: List) -> List:
     return [c for c in controles if c.tipo in ("Edit", "ComboBox")]
 
 
-def achar_campos(campos: List, pn_antigo: str, pn_novo: str) -> dict:
+def achar_campos(campos: List, pn_antigo: str, pn_novo: str, outros: Iterable[str] = ()) -> dict:
     """{'pn': controle, 'projeto': controle ou None, 'drawing': controle ou None, 'eccn': [controles]} a partir dos
-    valores e da ordem: versao do CATIA, Project Code e Drawing Code em seguida."""
-    pn = [c for c in campos if c.tipo == "Edit" and (c.valor or "").strip().upper() in
-          (pn_antigo.strip().upper(), pn_novo.strip().upper())]
+    valores e da ordem: versao do CATIA, Project Code e Drawing Code em seguida. 'outros': PNs que a ficha tambem pode
+    trazer no Part Number (o gravado no arquivo, diferente do PN do SmarTeam: lote real de 2026-12-09)."""
+    aceitos = {p.strip().upper() for p in [pn_antigo, pn_novo] + list(outros) if p and p.strip()}
+    pn = [c for c in campos if c.tipo == "Edit" and (c.valor or "").strip().upper() in aceitos]
     if len(pn) != 1:
-        raise ErroRobo("Profile Card: achei {} campo(s) com o Part Number {} (esperado 1)".format(len(pn), pn_antigo))
+        raise ErroRobo("Profile Card: achei {} campo(s) com o Part Number {} (esperado 1)".format(
+            len(pn), " ou ".join(sorted(aceitos - {pn_novo.strip().upper()}))))
     projeto = drawing = None
     for i, c in enumerate(campos):
         if c.tipo == "Edit" and (c.valor or "").upper().startswith("CATIAV5"):
@@ -190,8 +192,12 @@ class Robo(object):
     def __init__(self, tela, config: Config, anotar: Callable[[str], None] = print,
                  checkin_feito: Optional[Callable[[], bool]] = None,
                  depois_do_save_as: Optional[Callable[[], str]] = None, vigiar: Optional[Callable[[], str]] = None,
-                 drawing_code: str = "", drawing_code_afetado: Optional[str] = None, memoria: Optional[Any] = None):
+                 drawing_code: str = "", drawing_code_afetado: Optional[str] = None, memoria: Optional[Any] = None,
+                 pn_do_arquivo: str = ""):
         self.tela, self.config, self.anotar = tela, config, anotar
+        # Part Number gravado no arquivo do liberado (lido pelo ciclo). A caixa "already exists" antes do Profile Card e
+        # a ficha trazem esse nome, que pode diferir do PN do SmarTeam (lote real de 2026-12-09).
+        self.pn_do_arquivo = (pn_do_arquivo or "").strip()
         # O que o robo aprendeu da tela e vale para as proximas execucoes (ex.: linha da busca no Search Editor).
         self.memoria = memoria if memoria is not None else MemoriaRobo(config)
         # Drawing Code: o da planilha do lote (vazio = fica o que a ficha trouxer) e o do afetado no banco (None = nao
@@ -841,10 +847,15 @@ class Robo(object):
             if caixa is not None:
                 texto = " ".join(self.tela.textos(caixa)).strip() or "(sem texto)"
                 pn = pn_que_ja_existe(texto)
-                if pn != pn_antigo.strip().upper() or not self.tela.tem(caixa, "OK"):
+                aceitos = {p.strip().upper() for p in (pn_antigo, self.pn_do_arquivo) if p and p.strip()}
+                if pn not in aceitos or not self.tela.tem(caixa, "OK"):
                     raise ErroRobo("caixa de erro antes do Profile Card que nao e a esperada (deixada aberta para voce "
-                                   "ver): {}".format(texto))
-                self._passo("caixa 'Error' antes do Profile Card: {} (normal, o PN afetado) | clicando OK".format(texto))
+                                   "ver): {} (esperava o PN afetado {}{})".format(
+                                       texto, pn_antigo, " ou o Part Number do arquivo " + self.pn_do_arquivo
+                                       if self.pn_do_arquivo else ", e o Part Number do arquivo nao foi lido"))
+                self._passo("caixa 'Error' antes do Profile Card: {} (normal, {}) | clicando OK".format(
+                    texto, "o PN afetado" if pn == pn_antigo.strip().upper() else
+                    "o Part Number gravado no arquivo do liberado"))
                 self._clicar_ate_fechar(caixa, "OK")
                 continue
             if self._olhar(titulo="Profile Card", segundos=0.5, obrigatoria=False) is not None:
@@ -863,7 +874,7 @@ class Robo(object):
         self._passo("Profile Card: " + (self.tela.trazer_para_tela(janela) or "posicao nao mudada"))
         campos = campos_do_profile_card(self.tela.campos(janela))
         lida = time.monotonic()
-        alvo = achar_campos(campos, pn_antigo, pn_novo)
+        alvo = achar_campos(campos, pn_antigo, pn_novo, [self.pn_do_arquivo])
         self.tela.digitar(alvo["pn"], pn_novo)
         vista = self._ficha_vista
         if vista is not None:
@@ -1170,7 +1181,7 @@ class Robo(object):
         """Ordem do usuario (2026-12-05), para rodar de noite: o Save As vem ANTES de qualquer mudanca (o documento
         novo nasce igual ao liberado); PN, ECCN e trocas so no documento novo, conferido; o check-in salva e sobe.
         A arvore do liberado e vigiada depois do Save As e depois do check-in."""
-        self.pns_da_montagem = {pn_antigo.strip().upper(), pn_novo.strip().upper()}
+        self.pns_da_montagem = {p.strip().upper() for p in (pn_antigo, pn_novo, self.pn_do_arquivo) if p.strip()}
         self.recriar_pendentes = set()
         # "ROBO | tempo: <etapa>" no log de cada etapa (pedido do usuario, 2026-12-08: acompanhar os tempos); so log.
         with self._tempo("Save As (menu ate clicar Save)"):
@@ -1976,10 +1987,11 @@ def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=N
              anotar: Callable[[str], None] = print, checkin_feito: Optional[Callable[[], bool]] = None,
              trocas: Optional[List[TrocaRobo]] = None, depois_do_save_as: Optional[Callable[[], str]] = None,
              vigiar: Optional[Callable[[], str]] = None, drawing_code: str = "",
-             drawing_code_afetado: Optional[str] = None) -> str:
+             drawing_code_afetado: Optional[str] = None, pn_do_arquivo: str = "") -> str:
     return Robo(tela or TelaPywinauto(), config, anotar, checkin_feito=checkin_feito,
                 depois_do_save_as=depois_do_save_as, vigiar=vigiar, drawing_code=drawing_code,
-                drawing_code_afetado=drawing_code_afetado).executar(pn_antigo, pn_novo, conferir, trocas)
+                drawing_code_afetado=drawing_code_afetado,
+                pn_do_arquivo=pn_do_arquivo).executar(pn_antigo, pn_novo, conferir, trocas)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

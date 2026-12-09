@@ -52,6 +52,7 @@ class ResultadoCiclo:
     montagens_fora_da_crf: List[Documento] = field(default_factory=list)   # usam o PN, nao foram tocadas
     componentes_esperados: Optional[List[str]] = None   # --preparar: PNs que a montagem nova deve ter no SmarTeam
     documento_aberto: Any = None                         # --preparar: montagem deixada aberta no CATIA
+    pn_no_arquivo: str = ""                              # --preparar: Part Number gravado no arquivo do liberado
     trocas_robo: List[Any] = field(default_factory=list)  # --preparar com robo: componentes que o robo troca (TrocaRobo)
     depois_do_save_as: Any = None   # SmarTeam real: confere o documento novo e poe PN e ECCN nele (o robo chama)
 
@@ -329,6 +330,16 @@ class Ciclo:
         arquivo = self.st.caminho(doc3d)
         antes = self.catia.na_sessao(arquivo)
         documento = self._abrir(arquivo)
+        # Lote real de 2026-12-09: a caixa "This part number already exists" antes do Profile Card (e a propria ficha)
+        # traz o Part Number gravado no arquivo, que pode ser diferente do PN do SmarTeam. So leitura.
+        try:
+            self._resultado.pn_no_arquivo = str(self.catia.part_number(documento) or "").strip()
+        except Exception as e:
+            log.warning("CICLO | Part Number do arquivo %s nao lido: %s", arquivo.name, e)
+        if self._resultado.pn_no_arquivo and self._resultado.pn_no_arquivo.upper() != doc3d.pn.strip().upper():
+            self._passo("ATENCAO: o Part Number gravado no arquivo de {} e {} (diferente do PN do SmarTeam); o Profile "
+                        "Card do Save As vem com ele e o robo troca pelo PN novo".format(
+                            doc3d.pn, self._resultado.pn_no_arquivo))
         # Lote real de 2026-12-05: no Save As o CATIA avisou que o liberado estava modificado na sessao (o robo deu
         # Cancel, nada gravado). Fica no log, antes do Save As, se ele ja estava aberto e o que esta modificado.
         if antes:

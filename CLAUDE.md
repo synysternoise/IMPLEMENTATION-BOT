@@ -453,6 +453,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   nome). Agora (`Tarefa.revisao`, PALAVRAS_REVISAO): a linha fica ERRO sem chamar ciclo nem robo, e a montagem de cima
   que troca esse PN (de ou para) depende dela e nao roda. Falta para automatizar: como o usuario faz o New Release a
   mao (menu, janelas, revisao/iteracao que nasce, check-out?) e como a montagem de cima escreve a troca do PN revisado.
+  **Lote real de 2026-12-09 parou antes do Profile Card:** caixa "This part number already exists: <X>" com X diferente
+  do PN AFETADO da planilha (regra "so o afetado" igual desde 05/12). Usuario: "essa caixa e normal, no profile card
+  fica o nome do antigo". O nome e o Part Number gravado DENTRO do arquivo, que pode diferir do PN do SmarTeam. Agora
+  o ciclo le esse Part Number ao abrir o liberado (`ResultadoCiclo.pn_no_arquivo`, ATENCAO no log se difere) e o robo
+  (`pn_do_arquivo`) aceita na caixa e no campo Part Number da ficha o afetado OU esse; outro PN continua parando.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

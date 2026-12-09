@@ -160,7 +160,7 @@ class TelaFalsa(object):
         if janela.titulo == "Error":
             self.caixa_clicada = self.caixa_parece_aberta
             pn = pn_que_ja_existe(janela.wrapper)
-            if pn and pn not in ("P-501", "P-519"):
+            if pn and pn not in ("P-501", "P-519") and self.ficha_vista:   # so na gravacao (depois da ficha)
                 self.fichas_componente.append(pn)
         self.acoes.append("clicar {} em {}".format(nome, janela.titulo))
         self.modos.append((nome, "mensagem" if por_mensagem else "mouse"))
@@ -441,6 +441,31 @@ class TesteRobo(unittest.TestCase):
         self.assertIn("check-in em andamento no SmarTeam; esperando terminar", "\n".join(anotacoes))
         # 5 da espera da gravacao (sem janela SmarTeam Save), 2 esperando o botao, 3 ate a janela sumir
         self.assertEqual(tela.pausas, 5 + 2 + 3)
+
+    def test_caixa_e_ficha_com_o_part_number_do_arquivo_passam(self):
+        # Lote real de 2026-12-09: a caixa "already exists" antes do Profile Card trouxe o Part Number gravado no
+        # arquivo (diferente do PN do SmarTeam); a ficha vem com esse nome e o robo troca pelo PN novo.
+        tela = TelaFalsa(caixas_antes=("This part number already exists: P-777",))
+        tela.campos_ficha = ficha(pn="P-777")
+        anotacoes = []
+        final = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotacoes.append,
+                     pn_do_arquivo="P-777").executar("P-501", "P-519", lambda: "P-519 rev NC.00")
+        self.assertTrue(final.startswith("P-519 rev NC.00"), final)
+        self.assertIn("clicar OK em Error", tela.acoes)
+        self.assertIn("o Part Number gravado no arquivo do liberado", "\n".join(anotacoes))
+        self.assertIn("P-519", [c.valor for c in tela.campos_ficha])
+
+    def test_caixa_com_pn_que_nao_e_o_afetado_nem_o_do_arquivo_continua_parando(self):
+        tela = TelaFalsa(caixas_antes=("This part number already exists: P-888",))
+        with self.assertRaisesRegex(ErroRobo, r"esperava o PN afetado P-501 ou o Part Number do arquivo P-777"):
+            Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=lambda t: None,
+                 pn_do_arquivo="P-777").executar("P-501", "P-519", lambda: "ok")
+        self.assertNotIn("clicar OK em Error", tela.acoes)
+
+    def test_caixa_do_pn_afetado_continua_passando_sem_o_pn_do_arquivo(self):
+        tela = TelaFalsa(caixas_antes=("This part number already exists: P-501",))
+        final = self.rodar(tela, conferir=lambda: "P-519 rev NC.00")
+        self.assertTrue(final.startswith("P-519 rev NC.00"), final)
 
     def test_check_in_que_comeca_gravando_trata_a_caixa_e_espera_a_janela(self):
         # Lote real de 2026-12-08 (robo_falha.txt): o menu Check In disparou "SmarTeam Save 1/5 - Saving objects" e uma

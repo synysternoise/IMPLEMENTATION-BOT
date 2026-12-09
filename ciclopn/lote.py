@@ -474,13 +474,15 @@ class RodarNoCiclo(object):
         return janelas_pendentes()
 
     def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None, trocas=None, depois_do_save_as=None,
-             vigiar=None, drawing_code: str = "", drawing_code_afetado: Optional[str] = None) -> str:
+             vigiar=None, drawing_code: str = "", drawing_code_afetado: Optional[str] = None,
+             pn_do_arquivo: str = "") -> str:
         if self._robo is not None:
             return self._robo(pn_antigo, pn_novo, conferir, trocas or [])
         from .robo_smarteam import executar
         return executar(self.config, pn_antigo, pn_novo, conferir=conferir, anotar=self.anotar,
                         checkin_feito=checkin_feito, trocas=trocas or [], depois_do_save_as=depois_do_save_as,
-                        vigiar=vigiar, drawing_code=drawing_code, drawing_code_afetado=drawing_code_afetado)
+                        vigiar=vigiar, drawing_code=drawing_code, drawing_code_afetado=drawing_code_afetado,
+                        pn_do_arquivo=pn_do_arquivo)
 
     @staticmethod
     def drawing_code(smarteam, tarefa: Tarefa) -> Tuple[Optional[str], str, str]:
@@ -630,7 +632,8 @@ class RodarNoCiclo(object):
                               trocas=resultado.trocas_robo, depois_do_save_as=resultado.depois_do_save_as,
                               vigiar=(lambda: liberado_mudou(smarteam, tarefa.pn_afetado, self._foto))
                               if self._foto is not None else None,
-                              drawing_code=tarefa.drawing_code, drawing_code_afetado=drawing_afetado)
+                              drawing_code=tarefa.drawing_code, drawing_code_afetado=drawing_afetado,
+                              pn_do_arquivo=resultado.pn_no_arquivo)
         except Exception as e:
             texto = str(e) if isinstance(e, ErroCicloPN) else "{}: {}".format(type(e).__name__, e)
             abertas = self.pendentes()

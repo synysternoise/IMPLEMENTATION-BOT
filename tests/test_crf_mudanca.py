@@ -63,6 +63,25 @@ class TesteCicloComDescricao(unittest.TestCase):
         self.assertIn("DESCRIPTION OF CHANGE", r.erro)
         self.assertIn("P-9 nao e componente direto de M-1", r.erro)
 
+    def test_preparar_le_o_part_number_gravado_no_arquivo(self):
+        r = Ciclo(self.config, self.st, CatiaFalso(), crf_itens=None, so_3d=True).executar(
+            PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual(r.pn_no_arquivo, "M-1")
+        self.assertFalse(any("Part Number gravado no arquivo" in p for p in r.passos))
+
+    def test_part_number_do_arquivo_diferente_do_smarteam_fica_no_log(self):
+        # Lote real de 2026-12-09: a caixa antes do Profile Card trouxe um Part Number diferente do PN do SmarTeam.
+        class CatiaOutroPN(CatiaFalso):
+            def part_number(self, documento):
+                return "M-1-ANTIGO"
+
+        r = Ciclo(self.config, self.st, CatiaOutroPN(), crf_itens=None, so_3d=True).executar(
+            PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual(r.pn_no_arquivo, "M-1-ANTIGO")
+        self.assertTrue(any("Part Number gravado no arquivo de M-1 e M-1-ANTIGO" in p for p in r.passos), r.passos)
+
 
 if __name__ == "__main__":
     unittest.main()
