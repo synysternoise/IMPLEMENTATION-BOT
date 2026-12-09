@@ -481,12 +481,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   check-in o que saiu volta (sem voltar: para sem check-in); depois do check-in o que saiu e ERRO (CATIA que nao responde
   vira ATENCAO no resultado). Causa da peca longe ainda nao sabida (sem o log): matriz certa com a peca modelada em outra
   origem nao e pega por esta conferencia; restricao (constraint) que move a peca no update sim (depois do check-in).
-  Usuario (mesmo dia): a peca que foi longe **nao e o PN trocado**, e outra peca da montagem. Pista: o conferir_troca
-  antigo (antes de 1b6091b) pegava `novos[i]` quando o nome da instancia nao batia e podia mover uma instancia do PN
-  novo que ja estava na montagem (corrigido: `previas`). Outro PN: restricao no update ou Replace "todas as
-  instancias"; coberto hoje se for peca direta (foto de todas), nao se estiver dentro de submontagem.
-  Usuario (mesmo dia, depois): "antes voce garantia 0.0000000 de distancia da peca antiga, agora a peca foi parar
-  longe". O ciclo antigo fazia Update depois do ReplaceComponent; o robo nao fazia nenhum, e o Replace interativo
+  **Usuario (mesmo dia, confirmado): a peca que foi longe E A PECA TROCADA** ("antes voce garantia 0.0000000 de
+  distancia da peca antiga, agora a peca foi parar longe"). Nao confundir com o item 4 (liberado que perdeu
+  componente na arvore em 05/12, erro da ferramenta, assunto do admin): nao tem relacao com isso. O ciclo antigo fazia Update depois do ReplaceComponent; o robo nao fazia nenhum, e o Replace interativo
   pelo SmarTeam religa as restricoes de montagem na peca nova (hipotese: o Update da gravacao do check-in puxou a
   peca). Agora (`_update_de_partida`, `_firmar_posicoes`, `CatiaCOM.atualizar/restricoes_com`): logo depois do
   Save As um Update de teste (moveu peca = liberado desatualizado: volta ao lugar e a montagem segue sem Update);
