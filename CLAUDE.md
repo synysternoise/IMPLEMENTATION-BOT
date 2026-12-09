@@ -458,6 +458,18 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   fica o nome do antigo". O nome e o Part Number gravado DENTRO do arquivo, que pode diferir do PN do SmarTeam. Agora
   o ciclo le esse Part Number ao abrir o liberado (`ResultadoCiclo.pn_no_arquivo`, ATENCAO no log se difere) e o robo
   (`pn_do_arquivo`) aceita na caixa e no campo Part Number da ficha o afetado OU esse; outro PN continua parando.
+  **Check-in parado em "Updating links" (2026-12-09, montagem do lote):** SmarTeam Save 4/5 da montagem nova (ja com ID e
+  NC.00) e caixa "Error during Save operation". Usuario: o SmarTeam quer salvar de novo PN que ja existe e o ciclo nao
+  termina. Causa mais provavel (hipotese c): o ciclo abria o liberado e a arvore pelo arquivo copiado para o Work
+  (CopyFileFromVault + `_no_work`, que tambem reaproveita arquivo velho do Work) e a integracao nao reconhece os
+  componentes. **Agora no real o ciclo nao copia nem abre arquivo** (`Ciclo._abrir_pelo_usuario`, ABRIR_LIBERADO=USUARIO
+  padrao; ARQUIVO = jeito antigo): FALTA VOCE "abra pelo SmarTeam, Open For > read-only" e espera (ABRIR_ESPERA 900 s,
+  ABRIR_INTERVALO 2 s) o documento da frente ser o liberado (nome <PN>.<ext> ou CAD_REF_FILE_NAME, ou Part Number do PN)
+  e somente leitura; aberto para edicao para; sem abrir no tempo: ERRO e o lote para (`parar_lote`). Log com o titulo da
+  janela do CATIA (aberto pelo SmarTeam: "<PN> <ID> <rev> <descricao>"). Durante a espera o espiao grava
+  `<raiz>\espiao_abertura.txt` so com janelas de SmarTeam.exe e CNEXT.exe (PROCESSOS_DO_CICLO; ABRIR_ESPIAO=NAO
+  desliga): base para o robo abrir sozinho depois. A confirmar no real: ReadOnly True no Open For read-only (esperado:
+  o aviso "modified but in read-only mode" aparece tambem no ciclo manual) e se o check-in passa sem a caixa.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

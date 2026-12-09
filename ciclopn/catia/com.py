@@ -587,6 +587,24 @@ class CatiaCOM(Catia):
         except Exception:
             return False
 
+    def ativo(self) -> Any:
+        """ActiveDocument; sem documento aberto o CATIA da erro: None."""
+        try:
+            if int(self.app.Documents.Count) == 0:
+                return None
+            return self.app.ActiveDocument
+        except Exception:
+            return None
+
+    def caminho_do_documento(self, documento: Any) -> str:
+        return str(documento.FullName)
+
+    def legenda(self) -> str:
+        try:
+            return str(self.app.ActiveWindow.Caption)
+        except Exception:
+            return ""
+
     def _ja_aberto(self, caminho: Path) -> Any:
         alvo = os.path.normcase(os.path.abspath(str(caminho)))
         for i in range(1, self.app.Documents.Count + 1):

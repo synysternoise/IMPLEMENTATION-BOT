@@ -72,5 +72,36 @@ class TesteEspiao(unittest.TestCase):
             shutil.rmtree(str(tmp), ignore_errors=True)
 
 
+
+class TesteFiltroDeProcessos(unittest.TestCase):
+    """Espiao da abertura (2026-12-09): so janelas do SmarTeam e do CATIA; nada de Teams, Outlook, navegador."""
+
+    def fonte(self, processos):
+        from ciclopn.espiao import FonteTela
+        fonte = FonteTela.__new__(FonteTela)   # sem pywinauto: so a regra do filtro
+        fonte.processos = {p.lower() for p in processos} if processos else None
+        fonte._nomes = {1: "smarteam.exe", 2: "cnext.exe", 3: "ms-teams.exe", 4: ""}
+        return fonte
+
+    def info(self, pid):
+        class Info(object):
+            process_id = pid
+        return Info()
+
+    def test_so_smarteam_e_catia(self):
+        from ciclopn.espiao import PROCESSOS_DO_CICLO
+        fonte = self.fonte(PROCESSOS_DO_CICLO)
+        self.assertEqual([fonte._permitida(self.info(p)) for p in (1, 2, 3, 4)], [True, True, False, False])
+
+    def test_sem_filtro_comando_espiar_continua_vendo_tudo(self):
+        fonte = self.fonte(None)
+        self.assertTrue(fonte._permitida(self.info(3)))
+
+    def test_processo_ilegivel_fica_de_fora(self):
+        from ciclopn.espiao import PROCESSOS_DO_CICLO
+        fonte = self.fonte(PROCESSOS_DO_CICLO)
+        self.assertFalse(fonte._permitida(object()))
+
+
 if __name__ == "__main__":
     unittest.main()

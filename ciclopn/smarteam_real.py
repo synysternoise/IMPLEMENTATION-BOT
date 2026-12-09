@@ -561,6 +561,11 @@ class SmarTeamReal(SmarTeam):
                 saida[_inteiro(r.get("OBJECT_ID"))] = str(r.get("CAD_REF_FILE_NAME") or "").strip()
         return saida
 
+    def nome_de_referencia(self, doc) -> str:
+        """CAD_REF_FILE_NAME do documento: nome com que o SmarTeam poe o arquivo no Work ao abrir (Open For). So
+        leitura; o ciclo usa para reconhecer a montagem que o usuario abriu."""
+        return self._referencias([doc.id]).get(int(doc.id), "")
+
     def _nome_do_arquivo(self, oid: int, pn: str, extensao: str) -> str:
         """Nome do arquivo no Work: <PN>.<ext> (como o SmarTeam grava). PN que nao serve de nome de arquivo (peca de
         norma com "/", lote real de 2026-12-05): o CAD_REF_FILE_NAME do documento, se for nome valido com a mesma

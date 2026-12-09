@@ -93,6 +93,16 @@ class CatiaFalso(Catia):
     def part_number(self, documento: DocumentoFalso) -> str:
         return documento.dados["part_number"]
 
+    def ativo(self) -> Any:
+        """Como o CATIA: o ultimo documento aberto fica na frente."""
+        return self.abertos[-1] if self.abertos else None
+
+    def somente_leitura(self, documento: DocumentoFalso) -> bool:
+        try:
+            return not (os.stat(documento.caminho).st_mode & stat.S_IWRITE)
+        except OSError:
+            return False
+
     def definir_part_number(self, documento: DocumentoFalso, novo_pn: str) -> None:
         self._talvez_falhar("definir_part_number")
         documento.dados["part_number"] = novo_pn

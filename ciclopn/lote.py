@@ -88,6 +88,10 @@ INSTRUCOES = [
     "STATUS, ERRO / OBSERVACAO e DATA sao preenchidos pelo programa. Linha com STATUS OK nao roda de novo.",
     "Verde = OK, vermelho = erro (o motivo fica na coluna ERRO), amarelo = parou para voce terminar na tela.",
     "Feche a planilha no Excel antes de rodar: o programa grava o resultado nela a cada montagem.",
+    "",
+    "EXECUTAR: a cada montagem a janela mostra FALTA VOCE: abra a montagem pelo SmarTeam como voce faz a mao (botao",
+    "  direito > File Operation > Open For > read-only). O programa espera ela ficar na frente no CATIA e segue sozinho",
+    "  (Save As, Profile Card, trocas, check-in). Antes de rodar, feche o CATIA e abra de novo (sessao limpa).",
 ]
 
 
@@ -620,8 +624,9 @@ class RodarNoCiclo(object):
                 return ENSAIO_ERRO, falta_drawing, True
             return ENSAIO_OK, "validado, nada alterado" + aviso, True
         if not resultado.sucesso:
+            # Ninguem abriu a montagem pelo SmarTeam no tempo (2026-12-09): as proximas tambem esperariam; o lote para.
             return ERRO, resultado.erro + (" | ACOES MANUAIS: " + "; ".join(resultado.acoes_manuais)
-                                           if resultado.acoes_manuais else ""), True
+                                           if resultado.acoes_manuais else ""), not resultado.parar_lote
         if not robo:
             return OK, resultado.resumo(), True
         try:

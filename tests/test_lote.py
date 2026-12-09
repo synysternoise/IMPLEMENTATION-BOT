@@ -290,7 +290,7 @@ class TesteRodarNoCiclo(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.work = self.tmp / "Work"
-        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.config = Config({"SMARTEAM_WORK": str(self.work), "ABRIR_LIBERADO": "ARQUIVO"}, raiz=self.tmp)
 
     def tearDown(self):
         shutil.rmtree(str(self.tmp), ignore_errors=True)

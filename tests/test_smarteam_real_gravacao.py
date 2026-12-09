@@ -198,7 +198,7 @@ class TesteProductDePontaAPonta(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.work = self.tmp / "Work"
-        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.config = Config({"SMARTEAM_WORK": str(self.work), "ABRIR_LIBERADO": "ARQUIVO"}, raiz=self.tmp)
         self.store = StoreFalso(self.work)
         self.st = SmarTeamReal(self.config, consulta=self.store.banco)
         self.st.producao = False   # logica da troca por arquivo; no real ela e proibida (TesteTravas)
@@ -396,7 +396,7 @@ class TesteTrocarManual(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.work = self.tmp / "Work"
-        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.config = Config({"SMARTEAM_WORK": str(self.work), "ABRIR_LIBERADO": "ARQUIVO"}, raiz=self.tmp)
         self.store = StoreFalso(self.work)
         self.st = SmarTeamReal(self.config, consulta=self.store.banco)
         self.st.producao = False   # logica da troca por arquivo; no real ela e proibida (TesteTravas)
@@ -442,7 +442,7 @@ class TestePecaDeNormaComBarra(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.work = self.tmp / "Work"
-        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.config = Config({"SMARTEAM_WORK": str(self.work), "ABRIR_LIBERADO": "ARQUIVO"}, raiz=self.tmp)
         self.store = StoreFalso(self.work)
         self.norma = documento(791, 13, "SJ_STDCATPART-000000013", "S/2-X", "NC", 3, ".CATPart",
                                CAD_REF_FILE_NAME="S_2-X.CATPart")

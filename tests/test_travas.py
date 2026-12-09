@@ -20,7 +20,7 @@ class TesteTrocaPorArquivoProibidaNoReal(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.work = self.tmp / "Work"
-        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.config = Config({"SMARTEAM_WORK": str(self.work), "ABRIR_LIBERADO": "ARQUIVO"}, raiz=self.tmp)
         self.store = StoreFalso(self.work)
         self.st = SmarTeamReal(self.config, consulta=self.store.banco)
 

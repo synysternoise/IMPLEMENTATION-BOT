@@ -37,7 +37,7 @@ class TesteCicloComDescricao(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.work = self.tmp / "Work"
-        self.config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        self.config = Config({"SMARTEAM_WORK": str(self.work), "ABRIR_LIBERADO": "ARQUIVO"}, raiz=self.tmp)
         self.st = SmarTeamReal(self.config, consulta=StoreFalso(self.work).banco)
         self.st.producao = False   # logica da troca por arquivo; no real ela e proibida (TesteTravas)
 

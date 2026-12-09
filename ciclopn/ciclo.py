@@ -20,6 +20,8 @@ foi criado. O que ja tiver check-in e o SmarTeam nao deixar descartar vira "acao
 Modo ensaio: so valida e mostra o plano, nao cria nada.
 """
 import logging
+import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
@@ -55,6 +57,7 @@ class ResultadoCiclo:
     pn_no_arquivo: str = ""                              # --preparar: Part Number gravado no arquivo do liberado
     trocas_robo: List[Any] = field(default_factory=list)  # --preparar com robo: componentes que o robo troca (TrocaRobo)
     depois_do_save_as: Any = None   # SmarTeam real: confere o documento novo e poe PN e ECCN nele (o robo chama)
+    parar_lote: bool = False        # ninguem abriu a montagem pelo SmarTeam no tempo: o lote para (nada foi feito)
 
     def resumo(self) -> str:
         if self.ensaio:
@@ -74,6 +77,9 @@ class ResultadoCiclo:
 
 
 class Ciclo:
+    dormir = time.sleep        # trocados nos testes
+    relogio = time.monotonic
+
     def __init__(self, config: Config, smarteam: SmarTeam, catia: Optional[Catia], crf_itens: Optional[list] = None,
                  so_3d: bool = False, trocas_manuais: Optional[Dict[str, str]] = None,
                  trocas_pelo_robo: bool = False):
@@ -325,11 +331,26 @@ class Ciclo:
         conferido = getattr(self.st, "caminho_troca", None)
         return conferido(novo) if conferido is not None else self.st.caminho(novo)
 
+    def _abrir_pelo_usuario(self) -> bool:
+        """SmarTeam real (2026-12-09): a montagem e aberta pelo SmarTeam (Open For, read-only), como o usuario faz, e
+        nao pelo arquivo copiado para o Work. Aberta pelo arquivo, a integracao nao reconhece os componentes: no Save
+        As e no check-in o SmarTeam tenta grava-los de novo ("part number already exists", ficha de componente com
+        Revision -.000) e a gravacao para em "Updating links" (Save Interrupted). ABRIR_LIBERADO=ARQUIVO volta ao
+        jeito antigo."""
+        if not getattr(self.st, "producao", False):
+            return False
+        return self.config.get("ABRIR_LIBERADO", "USUARIO").strip().upper() != "ARQUIVO"
+
     def _preparar(self, pedido: PedidoMudanca, plano: dict) -> None:
         doc3d: Documento = plano["doc3d"]
-        arquivo = self.st.caminho(doc3d)
-        antes = self.catia.na_sessao(arquivo)
-        documento = self._abrir(arquivo)
+        if self._abrir_pelo_usuario():
+            documento = self._esperar_liberado(doc3d)
+            arquivo = Path(self.catia.caminho_do_documento(documento))
+            antes = ""
+        else:
+            arquivo = self.st.caminho(doc3d)
+            antes = self.catia.na_sessao(arquivo)
+            documento = self._abrir(arquivo)
         # Lote real de 2026-12-09: a caixa "This part number already exists" antes do Profile Card (e a propria ficha)
         # traz o Part Number gravado no arquivo, que pode ser diferente do PN do SmarTeam. So leitura.
         try:
@@ -408,6 +429,109 @@ class Ciclo:
         self._abertos.remove(documento)   # fica aberto para o usuario
         self._passo("PRONTO: a montagem esta aberta no CATIA. Agora SmarTeam > Save As (antes de qualquer mudanca), "
                     "depois as trocas, e o check-in")
+
+    def _esperar_liberado(self, doc3d: Documento) -> Any:
+        """Pede ao usuario para abrir a montagem pelo SmarTeam e espera ela ficar na frente no CATIA: arquivo
+        <PN>.<ext> (ou o nome de referencia do SmarTeam) ou o Part Number do PN, aberta somente leitura. Nada e
+        aberto, copiado nem alterado pelo ciclo. Sem a montagem no tempo (ABRIR_ESPERA): para e o lote para."""
+        extensao = Path(doc3d.arquivo).suffix.lower()
+        nomes = {(doc3d.pn.strip() + extensao).lower()}
+        referencia = getattr(self.st, "nome_de_referencia", None)
+        if referencia is not None:
+            try:
+                nome = (referencia(doc3d) or "").strip()
+                if nome:
+                    nomes.add(nome.lower())
+            except Exception as e:
+                log.warning("CICLO | nome de referencia de %s nao lido: %s", doc3d.pn, e)
+        limite = float(self.config.get("ABRIR_ESPERA", "900"))
+        intervalo = float(self.config.get("ABRIR_INTERVALO", "2"))
+        ja_na_frente = self._liberado_na_frente(doc3d, nomes, extensao)
+        if ja_na_frente is not None:
+            self._abertos.append(ja_na_frente)
+            self._passo("{} ja estava aberta e na frente no CATIA ({}), somente leitura; titulo: {}".format(
+                doc3d.pn, self.catia.caminho_do_documento(ja_na_frente), self.catia.legenda() or "(nao lido)"))
+            return ja_na_frente
+        log.warning("CICLO | FALTA VOCE: no SmarTeam, abra %s rev %s como voce faz a mao: botao direito > File Operation "
+                    "> Open For > read-only. Eu espero ate %.0f min e sigo sozinho quando ela estiver na frente no "
+                    "CATIA (nao mexa em nada dela)", doc3d.pn, doc3d.rev, limite / 60)
+        espiao, fechar_espiao = self._espiao_da_abertura()
+        inicio = proximo_aviso = self.relogio()
+        try:
+            while True:
+                if espiao is not None:
+                    try:
+                        espiao.passo()
+                    except Exception as e:   # o espiao nunca derruba o ciclo
+                        log.info("CICLO | espiao da abertura: %s", e)
+                documento = self._liberado_na_frente(doc3d, nomes, extensao)
+                if documento is not None:
+                    break
+                agora = self.relogio()
+                if agora - inicio >= limite:
+                    self._resultado.parar_lote = True
+                    raise ErroCicloPN("nao comecei: {} nao foi aberta pelo SmarTeam em {:.0f} s (ABRIR_ESPERA); nada "
+                                      "foi feito. Lote parado".format(doc3d.pn, limite))
+                if agora >= proximo_aviso + 60:
+                    proximo_aviso = agora
+                    log.warning("CICLO | FALTA VOCE: ainda esperando %s aberta pelo SmarTeam (Open For > read-only), "
+                                "%.0f s de %.0f", doc3d.pn, agora - inicio, limite)
+                self.dormir(intervalo)
+        finally:
+            fechar_espiao()
+        self._abertos.append(documento)
+        self._passo("{} aberta pelo SmarTeam em {:.0f} s: {}, somente leitura; titulo no CATIA: {}".format(
+            doc3d.pn, self.relogio() - inicio, self.catia.caminho_do_documento(documento),
+            self.catia.legenda() or "(nao lido)"))
+        return documento
+
+    def _liberado_na_frente(self, doc3d: Documento, nomes: set, extensao: str) -> Any:
+        """O documento da frente no CATIA, se for o liberado de doc3d; None se ainda nao. Aberto para edicao para
+        (o ciclo so parte do liberado aberto somente leitura)."""
+        documento = self.catia.ativo()
+        if documento is None:
+            return None
+        try:
+            caminho = self.catia.caminho_do_documento(documento)
+        except Exception:
+            return None
+        nome = re.split(r"[\\/]", caminho)[-1].lower()
+        if not nome.endswith(extensao):
+            return None
+        try:
+            pn = str(self.catia.part_number(documento) or "").strip().upper()
+        except Exception:
+            pn = ""
+        if nome not in nomes and pn != doc3d.pn.strip().upper():
+            return None
+        if not self.catia.somente_leitura(documento):
+            raise ErroCicloPN("{} esta aberta no CATIA ({}) mas NAO somente leitura: o ciclo so parte do liberado "
+                              "aberto read-only. Feche-a sem salvar (se fez check-out, desfaca no SmarTeam) e abra pelo "
+                              "SmarTeam com Open For > read-only".format(doc3d.pn, caminho))
+        return documento
+
+    def _espiao_da_abertura(self):
+        """Enquanto o usuario abre a montagem, grava em <raiz>\\espiao_abertura.txt as janelas do SmarTeam e do CATIA
+        (so desses programas; nada de outros, como Teams ou Outlook), para depois o robo abrir sozinho. So leitura.
+        ABRIR_ESPIAO=NAO desliga. Sem pywinauto (testes): nada."""
+        if self.config.get("ABRIR_ESPIAO", "SIM").strip().upper() in ("NAO", "N", "0", "FALSE"):
+            return None, lambda: None
+        try:
+            from .espiao import Espiao, FonteTela, PROCESSOS_DO_CICLO
+            fonte = FonteTela(processos=PROCESSOS_DO_CICLO)
+            arquivo = Path(str(self.config.raiz)) / "espiao_abertura.txt"
+            saida = open(str(arquivo), "w", encoding="utf-8")
+        except Exception as e:
+            log.info("CICLO | espiao da abertura desligado: %s", e)
+            return None, lambda: None
+
+        def escrever(texto: str) -> None:
+            saida.write(texto + "\n")
+            saida.flush()
+
+        escrever("Espiao da abertura (so SmarTeam e CATIA, so leitura) - {}".format(time.strftime("%Y-%m-%d %H:%M:%S")))
+        log.info("CICLO | espiao da abertura ligado: %s", arquivo)
+        return Espiao(fonte, escrever), saida.close
 
     def _pn_e_eccn(self, documento: Any, pn_novo: str) -> List[str]:
         self.catia.definir_part_number(documento, pn_novo)

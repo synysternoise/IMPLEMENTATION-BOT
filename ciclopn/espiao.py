@@ -25,6 +25,8 @@ log = logging.getLogger("ciclopn.espiao")
 MAX_CONTROLES = 400
 TIPOS_COM_VALOR = ("Edit", "ComboBox", "Document", "Spinner", "CheckBox", "RadioButton")
 CLASSE_MENU = "#32768"
+# Espiao da abertura (2026-12-09): so janelas destes programas; nada de Teams, Outlook, navegador...
+PROCESSOS_DO_CICLO = ("smarteam.exe", "cnext.exe")
 
 
 class Controle(object):
@@ -107,7 +109,8 @@ class Espiao(object):
 class FonteTela(object):
     """Le a tela de verdade com pywinauto (backend UIA). So leitura."""
 
-    def __init__(self):
+    def __init__(self, processos: Optional[Tuple[str, ...]] = None):
+        """processos: so janelas desses programas (nome do .exe); None = todas (comando espiar)."""
         try:
             from pywinauto import Desktop  # type: ignore
             import win32gui  # type: ignore
@@ -116,6 +119,19 @@ class FonteTela(object):
         self.desktop = Desktop(backend="uia")
         self.win32gui = win32gui
         self.conhecidas = set()
+        self.processos = {p.lower() for p in processos} if processos else None
+        self._nomes: Dict[int, str] = {}
+
+    def _permitida(self, info) -> bool:
+        if self.processos is None:
+            return True
+        try:
+            pid = int(info.process_id)
+        except Exception:
+            return False
+        if pid not in self._nomes:
+            self._nomes[pid] = _nome_do_processo(pid)
+        return self._nomes[pid] in self.processos
 
     def _controles(self, elemento, so_menus: bool = False) -> List[Controle]:
         saida: List[Controle] = []
@@ -160,7 +176,10 @@ class FonteTela(object):
             hwnd = self.win32gui.GetForegroundWindow()
             if not hwnd:
                 return None
-            return self._janela(self.desktop.window(handle=hwnd).wrapper_object())
+            janela = self.desktop.window(handle=hwnd).wrapper_object()
+            if not self._permitida(janela.element_info):
+                return None
+            return self._janela(janela)
         except Exception:
             return None
 
@@ -176,7 +195,7 @@ class FonteTela(object):
                 info = w.element_info
                 chave = (int(info.handle or 0), str(info.name or ""))
                 atuais.add(chave)
-                if chave in self.conhecidas:
+                if chave in self.conhecidas or not self._permitida(info):
                     continue
                 if info.class_name == CLASSE_MENU or _de_interesse(str(info.name or "")):
                     novas.append(self._janela(w))
@@ -190,10 +209,27 @@ class FonteTela(object):
             from pywinauto.uia_defines import IUIA  # type: ignore
             from pywinauto.uia_element_info import UIAElementInfo  # type: ignore
             info = UIAElementInfo(IUIA().iuia.GetFocusedElement())
+            if not self._permitida(info):
+                return ""
             return "{} {!r} id={} (janela {!r})".format(info.control_type, info.name, info.automation_id,
                                                         _titulo_da_janela(info))
         except Exception:
             return ""
+
+
+def _nome_do_processo(pid: int) -> str:
+    """Nome do .exe do processo (minusculo); "" se nao der (a janela fica de fora)."""
+    try:
+        import os
+        import win32api  # type: ignore
+        import win32process  # type: ignore
+        alca = win32api.OpenProcess(0x0400 | 0x0010, False, int(pid))   # QUERY_INFORMATION | VM_READ
+        try:
+            return os.path.basename(win32process.GetModuleFileNameEx(alca, 0)).lower()
+        finally:
+            win32api.CloseHandle(alca)
+    except Exception:
+        return ""
 
 
 def _valor(el, tipo: str) -> Optional[str]:

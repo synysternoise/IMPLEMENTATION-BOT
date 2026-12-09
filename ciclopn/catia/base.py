@@ -74,6 +74,19 @@ class Catia(ABC):
         """O documento esta aberto somente leitura (o liberado copiado do vault)?"""
         return False
 
+    def ativo(self) -> Any:
+        """Documento ativo (o da frente) no CATIA, ou None se nao houver. So leitura."""
+        return None
+
+    def caminho_do_documento(self, documento: Any) -> str:
+        """Caminho completo do arquivo do documento (FullName no CATIA). So leitura."""
+        return str(getattr(documento, "caminho", "") or "")
+
+    def legenda(self) -> str:
+        """Titulo da janela ativa do CATIA. Aberto pelo SmarTeam, ele traz "<PN> <ID> <revisao> <descricao>"
+        (teste real de 2026-12-09); aberto pelo arquivo, o caminho. So leitura, "" se nao der."""
+        return ""
+
     def definir_parametros(self, documento: Any, regras: List[Tuple[str, str]]) -> List[str]:
         """Para cada (texto no nome, valor) de 'regras', troca os parametros da raiz do documento com esse texto no
         nome para o valor; devolve o que fez (uma linha por parametro, inclusive o que nao deu). Padrao: nada (CATIA
