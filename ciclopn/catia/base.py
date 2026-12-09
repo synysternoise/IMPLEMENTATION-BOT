@@ -66,6 +66,10 @@ class Catia(ABC):
         """Documentos da arvore (raiz e componentes carregados) que o CATIA marca como modificados. So leitura."""
         return []
 
+    def fora_da_arvore(self, documento: Any) -> List[Tuple[str, bool]]:
+        """Documentos carregados na sessao que nao sao da arvore do documento: (caminho, modificado). So leitura."""
+        return []
+
     def somente_leitura(self, documento: Any) -> bool:
         """O documento esta aberto somente leitura (o liberado copiado do vault)?"""
         return False

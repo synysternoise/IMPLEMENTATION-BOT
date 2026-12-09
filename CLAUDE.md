@@ -443,7 +443,11 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   reidentificacao). Usuario (2026-12-09): a revisao e pelo New Release; nela ou troca algum componente ou faz o
   Replace pelo mesmo PN e o SmarTeam "so atualiza a revisao" (componente passa para a revisao mais recente). Antes de
   escrever: espiao de um New Release a mao + estudo do banco (antes/depois). Pergunta aberta do usuario: usar o Desk
-  do CATIA para "limpar" antes de subir o 3D (o que e limpar: a confirmar).
+  do CATIA para "limpar" antes de subir o 3D. Resposta (mesmo dia): "limpar o CATIA" = a sessao; gostou de fechar o que
+  esta carregado e nao e da montagem. Passo 1 feito (so log): `CatiaCOM.fora_da_arvore` e, antes do Save As, "sessao do
+  CATIA: N documento(s) fora da arvore ...; ATENCAO: M modificado(s)" + lista completa no log. Passo 2 (fechar) so
+  depois de o usuario ver as listas: fechar so documento NAO modificado e cuja arvore inteira nao tenha modificado
+  (com DisplayFileAlerts=False o CATIA fecha sem perguntar: perderia trabalho), nunca o que e da montagem.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

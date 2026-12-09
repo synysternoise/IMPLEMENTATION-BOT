@@ -513,6 +513,39 @@ class CatiaCOM(Catia):
         """Lote real de 2026-12-05: o CATIA avisou no Save As que o liberado estava modificado na sessao (robo deu
         Cancel). Lista os documentos da arvore com Saved False (raiz e componentes carregados), para saber qual. So
         leitura; componente nao carregado ou que nao responde fica de fora. VALIDAR no R32 se Saved acompanha o aviso."""
+        saida = []
+        for nome, doc in self._documentos_da_arvore(documento):
+            try:
+                if not bool(doc.Saved):
+                    saida.append(nome)
+            except Exception:
+                pass
+        return saida
+
+    def fora_da_arvore(self, documento: Any) -> List[Tuple[str, bool]]:
+        """Pedido do usuario (2026-12-09, "limpar o CATIA" antes de subir o 3D): documentos carregados na sessao que
+        NAO sao da arvore do documento, com (caminho, modificado). Sao os que o SmarTeam pode querer salvar sem o
+        ciclo pedir. So leitura: nada e fechado."""
+        da_arvore = {nome.lower() for nome, _ in self._documentos_da_arvore(documento)}
+        saida: List[Tuple[str, bool]] = []
+        for i in range(1, self.app.Documents.Count + 1):
+            try:
+                doc = self.app.Documents.Item(i)
+                nome = str(doc.FullName)
+            except Exception:
+                continue
+            if nome.lower() in da_arvore:
+                continue
+            try:
+                modificado = not bool(doc.Saved)
+            except Exception:
+                modificado = False
+            saida.append((nome, modificado))
+        return saida
+
+    def _documentos_da_arvore(self, documento: Any) -> List[Tuple[str, Any]]:
+        """(caminho, documento) da raiz e de cada componente carregado, uma vez por documento. Componente nao
+        carregado ou que nao responde fica de fora."""
         vistos, saida = set(), []
 
         def novo(doc: Any) -> bool:
@@ -523,11 +556,7 @@ class CatiaCOM(Catia):
             if nome.lower() in vistos:
                 return False
             vistos.add(nome.lower())
-            try:
-                if not bool(doc.Saved):
-                    saida.append(nome)
-            except Exception:
-                pass
+            saida.append((nome, doc))
             return True
 
         novo(documento)

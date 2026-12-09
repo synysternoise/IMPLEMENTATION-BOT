@@ -141,6 +141,24 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(self.catia([]).modificados_na_arvore(raiz), ["C:/Work/M-1.CATProduct", "C:/Work/P-1.CATPart"])
         self.assertTrue(self.catia([]).somente_leitura(DocumentoCOM("x", somente_leitura=True)))
 
+    def test_fora_da_arvore_lista_o_que_esta_carregado_e_nao_e_da_montagem(self):
+        def no(caminho, salvo, filhos=()):
+            documento = self.doc(caminho, salvo)
+            referencia = type("Ref", (), {})()
+            referencia.Parent = documento
+            referencia.Products = Colecao(filhos)
+            documento.Product = referencia
+            return type("Inst", (), {"ReferenceProduct": referencia})(), documento
+
+        peca, doc_peca = no("C:/Work/P-1.CATPart", True)
+        _, raiz = no("C:/Work/M-1.CATProduct", True, [peca])
+        outro = self.doc("C:/Work/OUTRO.CATProduct", salvo=False)     # trabalho do usuario, modificado
+        solto = self.doc("C:/Projetos/X-9.CATPart")
+        catia = self.catia([raiz, outro, doc_peca, solto])
+        self.assertEqual(catia.fora_da_arvore(raiz), [("C:/Work/OUTRO.CATProduct", True),
+                                                      ("C:/Projetos/X-9.CATPart", False)])
+        self.assertEqual(outro.chamadas, [])   # so leitura: nada fechado nem salvo
+
 
 class Colecao(object):
     def __init__(self, itens):

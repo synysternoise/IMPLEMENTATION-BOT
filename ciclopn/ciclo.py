@@ -338,6 +338,16 @@ class Ciclo:
         if modificados:
             self._passo("ATENCAO: {} documento(s) da arvore de {} ja modificado(s) na sessao do CATIA antes do Save As "
                         "(o CATIA vai avisar no Save As): {}".format(len(modificados), doc3d.pn, _resumo_lista(modificados)))
+        # "Limpar o CATIA" (usuario, 2026-12-09): primeiro so medir o que esta carregado fora da montagem; fechar
+        # documento so depois de o usuario ver essas listas (ele trabalha com centenas de documentos carregados).
+        fora = self.catia.fora_da_arvore(documento)
+        if fora:
+            mexidos = [nome for nome, modificado in fora if modificado]
+            self._passo("sessao do CATIA: {} documento(s) carregado(s) fora da arvore de {}{}".format(
+                len(fora), doc3d.pn, "; ATENCAO: {} modificado(s), que o SmarTeam pode querer salvar junto: {}".format(
+                    len(mexidos), _resumo_lista(mexidos)) if mexidos else " (nenhum modificado)"))
+            log.info("CICLO | fora da arvore de %s: %s", doc3d.pn, "; ".join(
+                "{}{}".format(nome, " (MODIFICADO)" if modificado else "") for nome, modificado in fora))
         tolerancia = float(self.config.get("POSICAO_TOLERANCIA", "0.001"))
         # SmarTeam real (2026-12-05): nada muda no documento antes do Save As. Aberto, ele e o Liberado; um Save As
         # com o liberado alterado na sessao (componente trocado por arquivo) tirou o componente da arvore do liberado.

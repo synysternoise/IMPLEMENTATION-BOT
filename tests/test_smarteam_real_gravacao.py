@@ -349,6 +349,17 @@ class TestePrepararComRobo(TesteProductDePontaAPonta):
         self.assertIn("2 documento(s) da arvore de M-1 ja modificado(s) na sessao do CATIA antes do Save As (o CATIA "
                       "vai avisar no Save As): M-1.CATProduct, P-1.CATPart", passos)
 
+    def test_documentos_fora_da_montagem_ficam_no_log_antes_do_save_as(self):
+        class CatiaSessao(CatiaFalso):
+            def fora_da_arvore(self, documento):
+                return [("C:\\Work\\OUTRO.CATProduct", True), ("C:\\Work\\X-9.CATPart", False)]
+
+        ciclo = Ciclo(self.config, self.st, CatiaSessao(), crf_itens=itens_da_crf(), so_3d=True, trocas_pelo_robo=True)
+        r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertIn("sessao do CATIA: 2 documento(s) carregado(s) fora da arvore de M-1; ATENCAO: 1 modificado(s), "
+                      "que o SmarTeam pode querer salvar junto: OUTRO.CATProduct", " | ".join(r.passos))
+
     def test_nada_e_alterado_antes_de_conferir_o_documento_novo(self):
         from ciclopn.catia.base import ErroCatia
         from ciclopn.erros import ErroCicloPN
