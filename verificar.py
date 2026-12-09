@@ -47,7 +47,7 @@ MANIFESTO = {
     "ciclopn/catia/__init__.py": (4, '1857e894dbfd6279'),
     "ciclopn/catia/base.py": (101, '7b5a61ecccd8f9fa'),
     "ciclopn/catia/com.py": (655, 'b63555ebd8ed4bc4'),
-    "ciclopn/ciclo.py": (666, '14f36638446894f1'),
+    "ciclopn/ciclo.py": (667, '62089cbfb97fc031'),
     "ciclopn/ordem_crf.py": (135, 'fe3eca942e641853'),
     "ciclopn/smarteam_regras.py": (144, '7b465ee0b37db349'),
     "ciclopn/sonda_smarteam.py": (537, '25f0f483d33ef692'),

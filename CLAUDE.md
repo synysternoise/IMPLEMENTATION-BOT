@@ -393,9 +393,9 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   ErrorForm (pelo id) varre sempre. Voltas do Save As por ROBO_ESPERA_SAVE_AS (240 s, o que as 30 voltas lentas
   davam); depois do OK no aviso "Save" e na janela de erro o robo espera ela fechar (a volta lenta dava esse tempo).
   ROBO_PROCURA_RAPIDA=NAO volta ao jeito antigo. Log "ROBO | tempo: ..." mede menu, Configuration Manager, ficha
-  vista e PN escrito. **NAO aplicar na gravacao/check-in sem antes resolver o titulo:** `esperar(titulo="SmarTeam
-  Save")` e igualdade exata e a janela real chama "SmarTeam Save 1/5 - ..." (nenhum "SmarTeam gravando" no log):
-  hoje so a lentidao das voltas segura o robo enquanto o SmarTeam grava; voltas rapidas soltariam o robo antes.
+  vista e PN escrito. Titulo da gravacao conferido nos robo_falha.txt de 2026-12-08/09: a janela chama exatamente
+  "SmarTeam Save" (#32770); "SMARTEAM Save 1/5 - Saving objects" e um rotulo dentro dela. `esperar(titulo="SmarTeam
+  Save")` acha. (A nota antiga dizia o contrario.) Ainda assim, medir antes de acelerar as voltas da gravacao.
   **Acompanhar tempos (usuario, mesmo dia: "vamos trackeando os tempos"):** o robo grava "ROBO | tempo: <etapa> X s"
   de cada etapa (Save As, ate a ficha, ficha, gravacao com voltas e se viu a janela, espera de erro, vigias, PN/ECCN no
   CATIA, trocas, check-in com menu/janela/clique, conferencia, robo inteiro) e, no fim, "tempo das olhadas" (procuras

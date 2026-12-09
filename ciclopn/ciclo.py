@@ -192,9 +192,10 @@ class Ciclo:
                                     ", ".join("{} rev {}".format(m.pn, m.rev) for m in self._resultado.montagens_fora_da_crf)))
 
         # Ensaio no SmarTeam real: os arquivos da arvore tem nome que serve no Work (peca de norma com "/" no PN
-        # derrubou o lote de 2026-12-05 na hora de executar). Ao executar, a copia confere de novo.
+        # derrubou o lote de 2026-12-05 na hora de executar). Ao executar, a copia confere de novo. Com a montagem
+        # aberta pelo SmarTeam (2026-12-09) o ciclo nao copia nada: quem poe os arquivos no Work e o SmarTeam.
         arvore = getattr(self.st, "conferir_arvore", None)
-        if self._resultado.ensaio and arvore is not None:
+        if self._resultado.ensaio and arvore is not None and not self._abrir_pelo_usuario():
             texto = arvore(doc3d)
             if texto:
                 self._passo(texto)

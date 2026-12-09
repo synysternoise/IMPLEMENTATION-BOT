@@ -493,6 +493,17 @@ class TestePecaDeNormaComBarra(unittest.TestCase):
         self.assertEqual(self.store.copias, [])
         self.assertFalse(self.work.exists())
 
+    def test_aberta_pelo_smarteam_o_ensaio_nao_barra_nome_que_o_ciclo_nao_usa(self):
+        # 2026-12-09: no real a montagem e aberta pelo SmarTeam (Open For); o ciclo nao copia nada para o Work.
+        self.norma["CAD_REF_FILE_NAME"] = ""
+        config = Config({"SMARTEAM_WORK": str(self.work)}, raiz=self.tmp)
+        st = SmarTeamReal(config, consulta=self.store.banco)
+        r = Ciclo(config, st, None, crf_itens=itens_da_crf(), so_3d=True).executar(
+            PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), ensaio=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertFalse(any("nome valido para o Work" in p for p in r.passos))
+        self.assertEqual(self.store.copias, [])
+
     def test_copy_file_com_nome_invalido_nao_chama_o_smarteam(self):
         with self.assertRaisesRegex(ErroSmarTeam, "nome de arquivo invalido"):
             self.st._copiar_do_vault(791, 13, "S/2-X.CATPart")
