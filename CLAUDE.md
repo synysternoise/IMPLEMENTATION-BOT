@@ -497,6 +497,13 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   `CatiaCOM.componentes_diretos`; nao esta no arquivo: para, nada feito). Diferenca arvore x arquivo vai para o log e
   a observacao do lote; componente so do arquivo (e que nao sai) passa na conferencia final (`conferir_novo(...,
   permitidos=)`, com ATENCAO). PN que sai e nem existe no SmarTeam continua parando como antes. Modo ARQUIVO: igual antes.
+  **Lote real de 2026-12-10 (log da interface):** Open For pelo usuario OK (44 s, read-only), Save As/ficha/gravacao OK,
+  Update de partida sem movimento, troca 1 parou em FALTA VOCE (Replace a Component com "Class name: CATIA Drawing":
+  1a linha = desenho do mesmo PN); troca 2 sozinha. As duas trocas conferidas com diferenca 0.000000 na matriz,
+  tambem depois do Update, e o usuario ainda viu a peca fora do lugar: a matriz da instancia e a mesma da antiga,
+  entao o deslocamento provavel e da geometria da peca nova (modelada em outra origem), que a matriz nao pega.
+  Perguntado ao usuario: o que fez a mao para posicionar e por que parou no check-in. Feito: com Class name de outra
+  classe o robo desce linha a linha (ate ROBO_LINHAS_MAX) relendo o Class name ate a classe do componente, depois Ok.
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

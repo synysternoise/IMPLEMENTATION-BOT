@@ -25,8 +25,11 @@ class TelaTroca(object):
                  pn_entra=True, ficha_abre=True, usuario_ok_apos=None, impactos=True, file_selection_atrasada=False,
                  selecao="inicial", modify_desabilitado=False, titulo_atrasado=False, classe_dialogo="CATIA Part",
                  ok_habilitado=True, ok_ao_teclar=True, leituras_ate_titulo=1, titulo_completo=None,
-                 relatorios=0, relatorios_depois=0, relatorio_com_continue=True):
+                 relatorios=0, relatorios_depois=0, relatorio_com_continue=True, classe_segue_linha=False,
+                 linha_inicial=0):
         self.acoes = []
+        # Class name do Replace a Component = classe da linha selecionada (lote real de 2026-12-10: 1a linha = desenho)
+        self.classe_segue_linha = classe_segue_linha
         # Relatorio do SmarTeam no Copy File do componente que entra (foto de 2026-12-05, Warning 00373): quantos
         # aparecem antes do Impacts On Replace e quantos logo depois dele
         self.relatorios, self.relatorios_depois = relatorios, relatorios_depois
@@ -53,7 +56,7 @@ class TelaTroca(object):
         self.busca_sel = 0
         self.busca_aberta = None
         self.linhas = list(linhas)
-        self.linha_sel = 0
+        self.linha_sel = linha_inicial
         self.pn_entra = pn_entra
         self.ficha_abre = ficha_abre
         self.ficha_aberta = False
@@ -198,6 +201,8 @@ class TelaTroca(object):
 
     def combos(self, janela):
         if janela.titulo == "Replace a Component":
+            if self.classe_segue_linha:
+                return [ControleTela("ComboBox", "TComboBox", self.linhas[self.linha_sel][0])]
             return [ControleTela("ComboBox", "TComboBox", self.classe_dialogo)]
         return []
 
@@ -356,6 +361,43 @@ class TesteTrocaPeloSmarTeam(unittest.TestCase):
         self.assertTrue(any("o Class name da janela nao e CATIA Part (listas lidas: 'CATIA Drawing')" in t
                             for t in textos))
         self.assertEqual(self.feitos, ["iniciar", "conferir"])
+
+    def test_primeira_linha_e_o_desenho_desce_ate_o_part_e_clica_ok(self):
+        # Lote real de 2026-12-10: "Class name: CATIA Drawing" (desenho do mesmo PN na 1a linha); o usuario clicou no Part
+        tela = TelaTroca(classe_segue_linha=True)
+        textos = self.rodar(tela)
+        a = tela.acoes
+        self.assertIn("teclar {DOWN} em Replace a Component", a)
+        self.assertIn("clicar Ok em Replace a Component", a)
+        self.assertLess(a.index("teclar {DOWN} em Replace a Component"), a.index("clicar Ok em Replace a Component"))
+        self.assertEqual(tela.linhas[tela.linha_sel][0], "CATIA Part")
+        # nao volta para a 1a linha depois de descer
+        self.assertFalse([x for x in a if x.startswith("teclar {UP")])
+        self.assertTrue(any("desci 1 linha(s) ate CATIA Part" in t for t in textos))
+        self.assertFalse(any("FALTA VOCE" in t for t in textos))
+        self.assertEqual(self.feitos, ["iniciar", "conferir"])
+
+    def test_part_mais_abaixo_desce_varias_linhas(self):
+        linhas = (("CATIA Drawing", "P-2"), ("CATIA Drawing", "P-2"), ("Document", "P-2"), ("CATIA Part", "P-2"))
+        tela = TelaTroca(classe_segue_linha=True, linhas=linhas)
+        textos = self.rodar(tela)
+        self.assertIn("clicar Ok em Replace a Component", tela.acoes)
+        self.assertEqual(tela.linha_sel, 3)
+        self.assertTrue(any("desci 3 linha(s) ate CATIA Part" in t for t in textos))
+
+    def test_sem_linha_da_classe_nao_clica_ok_e_pede_ao_usuario(self):
+        linhas = (("CATIA Drawing", "P-2"), ("Document", "P-2"))
+        tela = TelaTroca(classe_segue_linha=True, linhas=linhas, usuario_ok_apos=3)
+        textos = self.rodar(tela)
+        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
+        self.assertTrue(any("o Class name nao chegou em CATIA Part" in t for t in textos))
+        self.assertTrue(any("FALTA VOCE: na janela Replace a Component" in t for t in textos))
+
+    def test_mais_de_um_documento_nao_desce_procurando(self):
+        tela = TelaTroca(classe_segue_linha=True, usuario_ok_apos=3)
+        self.rodar(tela, self.troca(documentos=2))
+        self.assertNotIn("teclar {DOWN} em Replace a Component", tela.acoes)
+        self.assertNotIn("clicar Ok em Replace a Component", tela.acoes)
 
     def test_mais_de_um_documento_da_classe_no_banco_nao_escolhe_sozinho(self):
         tela = TelaTroca(usuario_ok_apos=3)

@@ -430,8 +430,14 @@ class Robo(object):
         Show Profile Card abre a ficha numa janela do SmarTeam ("<ID>: Documents"), nao na janela que o robo esperava,
         e o robo voltava sem escolher. Agora: Class name = classe do componente, o banco tem 1 so documento dessa
         classe com o PN buscado e Ok habilitado -> Ok. Depois o CATIA confere a troca (PN novo na instancia, posicao).
-        Qualquer duvida: pede ao usuario e segue quando ele clicar Ok."""
-        motivo = self._por_que_nao_escolho(dialogo, t)
+        Qualquer duvida: pede ao usuario e segue quando ele clicar Ok.
+        Lote real de 2026-12-10: a 1a linha era o desenho do mesmo PN ("Class name: CATIA Drawing"; a lista vem por ID
+        e o desenho vem antes do part) e o robo pediu ao usuario. Agora desce linha a linha (ate ROBO_LINHAS_MAX),
+        relendo o Class name, ate a classe do componente; nao chegou: pede ao usuario como antes."""
+        desceu = False
+        if t.classe and t.documentos == 1 and not self._classe_na_janela(dialogo, t):
+            desceu = self._descer_ate_a_classe(dialogo, t)
+        motivo = self._por_que_nao_escolho(dialogo, t, pode_subir=not desceu)
         if not motivo:
             self._passo("Replace a Component: Class name {}, 1 documento {} {} no banco, linha selecionada; clicando "
                         "Ok".format(t.classe, t.classe, t.para))
@@ -446,12 +452,35 @@ class Robo(object):
                 return
         raise ParadaManual("a linha de {} nao foi escolhida em {:.0f} s (Replace a Component aberto)".format(t.para, limite))
 
-    def _por_que_nao_escolho(self, dialogo, t: TrocaRobo) -> str:
-        """'' se a linha selecionada e com certeza a do componente; senao o motivo (vai para o log)."""
+    def _classes_na_janela(self, dialogo) -> List[str]:
+        ler = getattr(self.tela, "combos", None)
+        return [(c.valor or "").strip() for c in ler(dialogo)] if ler is not None else []
+
+    def _classe_na_janela(self, dialogo, t: TrocaRobo) -> bool:
+        return t.classe.upper() in [v.upper() for v in self._classes_na_janela(dialogo)]
+
+    def _descer_ate_a_classe(self, dialogo, t: TrocaRobo) -> bool:
+        """Desce na lista do resultado uma linha por vez (tecla so com o foco conferido na lista) relendo o Class name.
+        True se chegou na classe do componente. Nao clica nada."""
+        antes = ", ".join(repr(v) for v in self._classes_na_janela(dialogo)) or "nenhuma"
+        n = int(self.config.get("ROBO_LINHAS_MAX", "10"))
+        for i in range(1, n + 1):
+            if not self.tela.teclar_no_controle(dialogo, "TTDMGrid", "{DOWN}"):
+                self._passo("Replace a Component: nao consegui descer na lista (foco nao ficou na lista)")
+                return False
+            if self._classe_na_janela(dialogo, t):
+                self._passo("Replace a Component: Class name era {}; desci {} linha(s) ate {}".format(antes, i, t.classe))
+                return True
+        self._passo("Replace a Component: desci {} linhas e o Class name nao chegou em {} (era {})".format(
+            n, t.classe, antes))
+        return False
+
+    def _por_que_nao_escolho(self, dialogo, t: TrocaRobo, pode_subir: bool = True) -> str:
+        """'' se a linha selecionada e com certeza a do componente; senao o motivo (vai para o log).
+        pode_subir=False: a linha ja foi escolhida descendo; nao volta para a 1a."""
         if not t.classe:
             return "classe do componente desconhecida (extensao do arquivo)"
-        ler = getattr(self.tela, "combos", None)
-        valores = [(c.valor or "").strip() for c in ler(dialogo)] if ler is not None else []
+        valores = self._classes_na_janela(dialogo)
         if t.classe.upper() not in [v.upper() for v in valores]:
             return "o Class name da janela nao e {} (listas lidas: {})".format(
                 t.classe, ", ".join(repr(v) for v in valores) or "nenhuma")
@@ -459,7 +488,7 @@ class Robo(object):
             return "o banco nao informou quantos documentos {} tem o PN {}".format(t.classe, t.para)
         if t.documentos != 1:
             return "o banco tem {} documentos {} com o PN {}: nao sei qual linha".format(t.documentos, t.classe, t.para)
-        if not self._habilitado(dialogo, "Ok") and not self._primeira_linha(dialogo, "Ok"):
+        if not self._habilitado(dialogo, "Ok") and (not pode_subir or not self._primeira_linha(dialogo, "Ok")):
             return "Ok desabilitado (nenhuma linha selecionada)"
         return ""
 
