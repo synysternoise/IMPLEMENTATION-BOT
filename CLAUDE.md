@@ -504,6 +504,15 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   entao o deslocamento provavel e da geometria da peca nova (modelada em outra origem), que a matriz nao pega.
   Perguntado ao usuario: o que fez a mao para posicionar e por que parou no check-in. Feito: com Class name de outra
   classe o robo desce linha a linha (ate ROBO_LINHAS_MAX) relendo o Class name ate a classe do componente, depois Ok.
+  **Teste real de 2026-12-11:** o robo parou em "menu: item 'Save As...' nao encontrado" logo depois do Open For. O
+  espiao da abertura mostra a janela "Copy File: CATIA Product" (OK do usuario) e depois "Loading in progress" (47/47)
+  do CATIA: o ciclo achou a montagem na frente e o robo abriu o menu com o CATIA ainda carregando (titulo do CATIA na
+  hora: "CATIA V5 - [PSN]", a entender). Agora: menu do CATIA so sem janela de carga ("Loading in progress", "Copy
+  File...") ate ROBO_ESPERA_CARREGAR (600 s) + ROBO_FOLGA_CARREGAR (3 s); item esperado ate ROBO_ESPERA_MENU (10 s);
+  menu que nao abriu e clicado de novo; sem o item, fecha o menu (clique na barra, sem Esc) e o erro lista os itens
+  que o menu tinha. robo_falha.txt: o Edge com a pagina do robo_smarteam.py entrou pelo "smarteam" do titulo; agora
+  janela de navegador/Teams/Outlook (processo ou classe) nunca entra. Testes nao usam mais a raiz real (C:\CicloPN):
+  liam e gravavam a memoria do robo de verdade (robo_memoria.json).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

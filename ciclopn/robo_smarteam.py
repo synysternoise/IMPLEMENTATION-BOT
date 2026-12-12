@@ -70,13 +70,39 @@ COMECOS_DO_REGISTRO = ("Check In", "Search by Attribute", RELATORIO_SMARTEAM, "C
 CLASSES_DO_REGISTRO = ("Tfrm", "TSmarTeam", "TMDIChildForm", "THostMDIChild", "FrmSplashMovie")
 
 
-def janela_do_registro(titulo: str, classe: str) -> bool:
-    """A janela e do ciclo (CATIA, SmarTeam ou caixa que o robo trata) e entra no robo_falha.txt?"""
-    titulo, classe = (titulo or "").strip(), classe or ""
+# Programas que nunca entram no robo_falha.txt. Teste real de 2026-12-11: o Edge com a pagina do robo_smarteam.py no
+# GitHub entrou pelo "smarteam" do titulo e o arquivo levou a pagina inteira.
+PROGRAMAS_DE_FORA = ("msedge.exe", "chrome.exe", "firefox.exe", "iexplore.exe", "teams.exe", "ms-teams.exe",
+                     "outlook.exe", "olk.exe", "explorer.exe", "pycharm64.exe", "code.exe", "winword.exe",
+                     "excel.exe", "powerpnt.exe", "notepad.exe")
+PROGRAMAS_DO_CICLO = ("smarteam.exe", "cnext.exe")   # os mesmos do espiao (PROCESSOS_DO_CICLO)
+
+
+def janela_do_registro(titulo: str, classe: str, processo: str = "") -> bool:
+    """A janela e do ciclo (CATIA, SmarTeam ou caixa que o robo trata) e entra no robo_falha.txt? processo: nome do .exe
+    dono da janela (minusculo; "" se nao deu para ler). Janela de programa de fora nunca entra; de programa que nao e o
+    CATIA nem o SmarTeam, so pelo titulo/classe exatos do ciclo (nao pelo "smarteam" no meio do titulo)."""
+    titulo, classe, processo = (titulo or "").strip(), classe or "", (processo or "").strip().lower()
     if classe == "TfrmSmartFlowInbox":   # caixa de entrada do workflow: nao ajuda e pode trazer nomes
         return False
-    return (titulo in TITULOS_DO_REGISTRO or titulo.startswith(COMECOS_DO_REGISTRO) or
-            "smarteam" in titulo.lower() or classe.startswith(CLASSES_DO_REGISTRO))
+    if processo in PROGRAMAS_DE_FORA or classe.startswith(("Chrome_WidgetWin", "MozillaWindowClass")):
+        return False
+    exata = (titulo in TITULOS_DO_REGISTRO or titulo.startswith(COMECOS_DO_REGISTRO) or
+             classe.startswith(CLASSES_DO_REGISTRO))
+    if processo and processo not in PROGRAMAS_DO_CICLO:
+        return exata
+    return exata or "smarteam" in titulo.lower()
+
+
+# Janelas de carga: enquanto uma delas estiver aberta o robo nao abre menu no CATIA (teste real de 2026-12-11: montagem
+# aberta pelo SmarTeam, CATIA ainda em "Loading in progress", menu SmarTeam sem o "Save As...").
+TITULOS_DE_CARGA = ("Loading in progress",)
+COMECOS_DE_CARGA = ("Copy File",)   # "Copy File: CATIA Product" do SmarTeam (Open For / Copy File)
+
+
+def janela_de_carga(titulo: str) -> bool:
+    titulo = (titulo or "").strip()
+    return titulo in TITULOS_DE_CARGA or titulo.startswith(COMECOS_DE_CARGA)
 
 
 CLASSES_POR_EXTENSAO = {".CATPART": "CATIA Part", ".CATPRODUCT": "CATIA Product"}
@@ -226,6 +252,8 @@ class Robo(object):
         self.procura_rapida = (config.get("ROBO_PROCURA_RAPIDA", "SIM") or "SIM").strip().upper() != "NAO"
         if hasattr(tela, "intervalo_uia"):
             tela.intervalo_uia = float(config.get("ROBO_INTERVALO_UIA", "15"))
+        if hasattr(tela, "espera_menu"):
+            tela.espera_menu = float(config.get("ROBO_ESPERA_MENU", "10"))
         self._ficha_vista: Optional[float] = None   # quando o robo viu o Profile Card (so para o log de tempo)
 
     def _passo(self, texto: str) -> None:
@@ -597,6 +625,45 @@ class Robo(object):
             if self.tela.tem(janela, botao) and self.tela.aberta(janela, 0.5):
                 raise
 
+    # ------------------------------------------------------------ menu do CATIA
+
+    def _menu_catia(self, caminho: List[str], momento: str) -> None:
+        """Menu do CATIA so com o CATIA e o SmarTeam livres. Teste real de 2026-12-11: com a montagem aberta pelo
+        SmarTeam (Open For), o ciclo achou o documento na frente enquanto o CATIA ainda mostrava "Loading in progress"
+        (47/47) e o menu SmarTeam abriu sem o "Save As..." (ou nem abriu): o robo parou."""
+        self._esperar_catia_livre(momento)
+        self.tela.menu_catia(caminho)
+
+    def _esperar_catia_livre(self, momento: str) -> None:
+        """Espera sumirem as janelas de carga do CATIA ("Loading in progress") e de copia do SmarTeam ("Copy File: ...")
+        ate ROBO_ESPERA_CARREGAR s (padrao 600) e da ROBO_FOLGA_CARREGAR s (padrao 3) de folga depois. Nao clica em
+        nada: so olha. Passou do tempo: para (lote de noite: a montagem vira ERRO, nada gravado)."""
+        carregando = getattr(self.tela, "carregando", None)
+        if carregando is None:
+            return
+        limite = float(self.config.get("ROBO_ESPERA_CARREGAR", "600"))
+        inicio = time.monotonic()
+        vistas: List[str] = []
+        while True:
+            try:
+                agora_vistas = list(carregando())
+            except Exception as e:   # olhar nunca derruba o robo
+                log.info("ROBO | nao consegui ver se o CATIA esta carregando: %s", e)
+                agora_vistas = []
+            if not agora_vistas:
+                break
+            if agora_vistas != vistas:
+                self._passo("esperando o CATIA/SmarTeam terminar {} (janela aberta: {})".format(
+                    momento, ", ".join(agora_vistas)))
+                vistas = agora_vistas
+            if time.monotonic() - inicio >= limite:
+                raise ErroRobo("o CATIA/SmarTeam nao terminou de carregar em {:.0f} s {} (janela aberta: {}); nada "
+                               "foi gravado".format(limite, momento, ", ".join(agora_vistas)))
+            self.tela.pausa(1)
+        if vistas:
+            self._passo("CATIA/SmarTeam livres depois de {:.0f} s; sigo {}".format(time.monotonic() - inicio, momento))
+            self.tela.pausa(float(self.config.get("ROBO_FOLGA_CARREGAR", "3")))
+
     # ------------------------------------------------------------ 1. Save As
 
     def save_as(self, pn_novo: str) -> None:
@@ -606,7 +673,7 @@ class Robo(object):
         SMTEdit da janela) pode vir vazio: recebe o PN novo."""
         self._passo("menu SmarTeam > Save As...")
         inicio = time.monotonic()
-        self.tela.menu_catia(["SmarTeam", "Save As..."])
+        self._menu_catia(["SmarTeam", "Save As..."], "antes do Save As")
         depois_do_menu = time.monotonic()
         janela = None
         oks_no_aviso = 0
@@ -1104,7 +1171,7 @@ class Robo(object):
         self._esperar_smarteam_livre("antes do check-in")
         self._passo("menu SmarTeam > Life Cycle > Check In")
         inicio = time.monotonic()
-        self.tela.menu_catia(["SmarTeam", "Life Cycle", "Check In"])
+        self._menu_catia(["SmarTeam", "Life Cycle", "Check In"], "antes do check-in")
         depois_do_menu = time.monotonic()
         espera = self.espera if self.checkin_feito is None else min(self.espera, 20.0)
         janela = self._esperar_janela_check_in(espera)
@@ -1350,6 +1417,16 @@ class MemoriaRobo(object):
             log.info("ROBO | nao gravei a memoria do robo (%s)", e)
 
 
+def _processo_da_janela(hwnd: int) -> str:
+    """Nome do .exe dono da janela (minusculo); "" se nao der."""
+    try:
+        import win32process  # type: ignore
+        from .espiao import _nome_do_processo
+        return _nome_do_processo(win32process.GetWindowThreadProcessId(hwnd)[1])
+    except Exception:
+        return ""
+
+
 class ControleTela(object):
     def __init__(self, tipo, classe, valor, wrapper=None, retangulo=None):
         self.tipo, self.classe, self.valor, self.wrapper = tipo, classe, valor, wrapper
@@ -1396,19 +1473,98 @@ class TelaPywinauto(object):
             win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
         return self.desktop.window(handle=hwnd).wrapper_object()
 
+    espera_menu = 10.0   # s esperando o item aparecer no menu aberto (o CATIA ocupado demora a abrir o menu)
+
+    def carregando(self) -> List[str]:
+        """Titulos das janelas de carga abertas (janela_de_carga), pelo Windows; vazio = CATIA e SmarTeam livres."""
+        import win32gui  # type: ignore
+        achadas: List[str] = []
+
+        def ver(hwnd, _):
+            if win32gui.IsWindowVisible(hwnd):
+                titulo = win32gui.GetWindowText(hwnd).strip()
+                if janela_de_carga(titulo) and titulo not in achadas:
+                    achadas.append(titulo)
+            return True
+
+        win32gui.EnumWindows(ver, None)
+        return achadas
+
     def menu_catia(self, caminho: List[str]) -> None:
+        """Abre o menu do CATIA item a item. O item de baixo e esperado ate espera_menu s. Se o 1o menu nao abriu
+        (nenhum menu aberto), fecha e tenta mais uma vez. Sem o item: fecha o menu aberto e para dizendo os itens que
+        o menu tinha (teste real de 2026-12-11: "Save As..." nao encontrado, sem saber o que havia no menu)."""
         catia = self._catia()
         catia.set_focus()
-        atual = None
+        primeiro = atual = None
         for i, nome in enumerate(caminho):
-            fonte = catia if i == 0 else None
-            item = self._achar_item(fonte, nome, i > 0)
+            if i == 0:
+                item = self._achar_item(catia, nome, False)
+            else:
+                item = self._esperar_item(nome)
+                if item is None and i == 1 and not self._itens_abertos():
+                    log.info("ROBO | menu '%s' nao abriu (CATIA ocupado?): tento de novo", caminho[0])
+                    self._fechar_menu(primeiro)
+                    time.sleep(2)
+                    primeiro = self._achar_item(catia, caminho[0], False)
+                    if primeiro is not None:
+                        self._clique_de_mouse(primeiro, "menu '{}'".format(caminho[0]))
+                        item = self._esperar_item(nome)
             if item is None:
-                raise ErroRobo("menu: item '{}' nao encontrado ({})".format(nome, " > ".join(caminho)))
+                vistos = self._itens_abertos()
+                self._fechar_menu(primeiro)
+                raise ErroRobo("menu: item '{}' nao encontrado ({}); {}".format(
+                    nome, " > ".join(caminho), "itens no menu aberto: " + ", ".join(vistos) if vistos else
+                    "nenhum menu aberto (o CATIA nao abriu o menu)"))
             self._clique_de_mouse(item, "menu '{}'".format(nome))
+            if i == 0:
+                primeiro = item
             atual = item
             time.sleep(0.8)
         return atual
+
+    def _esperar_item(self, nome: str):
+        fim = time.monotonic() + self.espera_menu
+        while True:
+            item = self._achar_item(None, nome, True)
+            if item is not None or time.monotonic() >= fim:
+                return item
+            time.sleep(0.5)
+
+    def _itens_abertos(self) -> List[str]:
+        """Nomes dos itens dos menus abertos agora (janelas de menu #32768 e menus do CATIA fora da barra)."""
+        nomes: List[str] = []
+        fontes = [w for w in self.desktop.windows(visible_only=True) if w.element_info.class_name == "#32768"]
+        try:
+            fontes.append(self._catia())
+        except ErroRobo:
+            pass
+        for fonte in fontes:
+            try:
+                itens = fonte.descendants(control_type="MenuItem")
+            except Exception:
+                continue
+            for it in itens:
+                try:
+                    pai = it.element_info.parent
+                    if pai is not None and pai.control_type == "MenuBar":
+                        continue   # barra de menus do CATIA (Start, SmarTeam, File...): nao e menu aberto
+                    texto = str(it.element_info.name or "").replace("&", "").strip()
+                except Exception:
+                    continue
+                if texto and texto not in nomes:
+                    nomes.append(texto)
+        return nomes
+
+    def _fechar_menu(self, primeiro) -> None:
+        """Fecha o menu aberto clicando de novo no item da barra (sem Esc as cegas). So se houver menu aberto."""
+        if primeiro is None or not self._itens_abertos():
+            return
+        try:
+            self._clique_de_mouse(primeiro, "menu (fechar)")
+            time.sleep(0.5)
+        except Exception as e:
+            log.info("ROBO | nao fechei o menu aberto: %s", e)
 
     def _achar_item(self, catia, nome: str, em_menu_aberto: bool):
         alvo = nome.replace("...", "").strip().lower()
@@ -1598,7 +1754,7 @@ class TelaPywinauto(object):
         frente = win32gui.GetForegroundWindow()
         outras = 0
         for hwnd, titulo, cls in janelas:
-            if not janela_do_registro(titulo, cls):
+            if not janela_do_registro(titulo, cls, _processo_da_janela(hwnd)):
                 outras += 1
                 if hwnd == frente:
                     linhas.append("NA FRENTE: janela de outro programa (classe {}), nao listada".format(cls))

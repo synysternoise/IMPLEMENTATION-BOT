@@ -5,7 +5,7 @@ import unittest.mock
 from ciclopn.config import Config
 from types import SimpleNamespace
 
-from ciclopn.robo_smarteam import janela_do_registro, pn_que_ja_existe
+from ciclopn.robo_smarteam import janela_de_carga, janela_do_registro, pn_que_ja_existe
 from ciclopn.robo_smarteam import (ControleTela, ErroRobo, JanelaTela, Robo, TelaPywinauto, achar_campos, achar_eccns,
                                    escapar_teclas)
 
@@ -1077,6 +1077,101 @@ class TesteJanelaDoRegistro(unittest.TestCase):
         self.assertFalse(janela_do_registro("Email - Fulano - Outlook", "Outlook Host"))
         self.assertFalse(janela_do_registro("SmartBox ", "TfrmSmartFlowInbox"))
         self.assertFalse(janela_do_registro("", "Qt6120QWindowIcon"))
+
+    def test_navegador_com_smarteam_no_titulo_nao_entra(self):
+        # Teste real de 2026-12-11: o Edge com a pagina do robo_smarteam.py no GitHub entrou no arquivo inteiro
+        titulo = "IMPLEMENTATION-BOT/ciclopn/robo_smarteam.py at main - Work - Microsoft Edge"
+        self.assertFalse(janela_do_registro(titulo, "Chrome_WidgetWin_1"))
+        self.assertFalse(janela_do_registro(titulo, "QualquerClasse", "msedge.exe"))
+        self.assertFalse(janela_do_registro("Error", "#32770", "outlook.exe"))
+        # programa desconhecido: so titulo/classe exatos do ciclo, nao o "smarteam" no meio do titulo
+        self.assertFalse(janela_do_registro("notas smarteam", "Janela", "outro.exe"))
+        self.assertTrue(janela_do_registro("Error", "#32770", "outro.exe"))
+        # CATIA e SmarTeam continuam entrando
+        self.assertTrue(janela_do_registro("ENOVIA SmarTeam", "TSmarTeamMainForm", "smarteam.exe"))
+        self.assertTrue(janela_do_registro("Configuration Manager", "TfrmSaveAsDialog", "cnext.exe"))
+        self.assertTrue(janela_do_registro("Janela do SmarTeam", "X", "cnext.exe"))
+
+    def test_janelas_de_carga(self):
+        self.assertTrue(janela_de_carga("Loading in progress"))
+        self.assertTrue(janela_de_carga("Copy File: CATIA Product"))
+        self.assertFalse(janela_de_carga("CATIA V5 - [P-501.CATProduct]"))
+        self.assertFalse(janela_de_carga("Configuration Manager"))
+
+
+class TesteEsperaCarregar(unittest.TestCase):
+    """Teste real de 2026-12-11: o robo abriu o menu SmarTeam com o CATIA ainda em "Loading in progress" (montagem
+    aberta pelo SmarTeam) e o "Save As..." nao estava no menu."""
+
+    def test_menu_so_depois_de_o_catia_terminar_de_carregar(self):
+        tela = TelaFalsa()
+        cargas = [["Copy File: CATIA Product"], ["Loading in progress"], ["Loading in progress"], []]
+        momentos = []
+
+        def carregando():
+            momentos.append(len([a for a in tela.acoes if a.startswith("menu")]))
+            return cargas.pop(0)
+
+        tela.carregando = carregando
+        anotacoes = []
+        final = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3", "ROBO_FOLGA_CARREGAR": "0"}),
+                     anotar=anotacoes.append).executar("P-501", "P-519", lambda: "ok")
+        self.assertEqual(final, "ok")
+        self.assertEqual(momentos[:4], [0, 0, 0, 0])            # nenhum menu enquanto carregava
+        self.assertEqual(tela.acoes[0], "menu SmarTeam > Save As...")
+        self.assertTrue(any("esperando o CATIA/SmarTeam terminar antes do Save As" in a and "Loading in progress" in a
+                            for a in anotacoes), anotacoes)
+        self.assertTrue(any("livres depois de" in a for a in anotacoes), anotacoes)
+
+    def test_carga_que_nao_acaba_para_sem_abrir_menu(self):
+        tela = TelaFalsa()
+        tela.carregando = lambda: ["Loading in progress"]
+        with self.assertRaisesRegex(ErroRobo, "nao terminou de carregar .*antes do Save As .*nada foi gravado"):
+            Robo(tela, Config({"ROBO_ESPERA_CARREGAR": "0"}), anotar=lambda t: None).executar("P-501", "P-519")
+        self.assertFalse(any(a.startswith("menu") for a in tela.acoes), tela.acoes)
+
+
+class TesteMenuDoCatia(unittest.TestCase):
+    """TelaPywinauto.menu_catia: espera o item, tenta de novo se o menu nao abriu, diz o que o menu tinha."""
+
+    def montar(self, itens_por_vez, abertos):
+        tela = TelaPywinauto.__new__(TelaPywinauto)
+        tela.espera_menu = 0
+        tela.cliques = []
+        tela._catia = lambda: SimpleNamespace(set_focus=lambda: None)
+        respostas = list(itens_por_vez)
+
+        def achar(fonte, nome, aberto):
+            if not aberto:
+                return "barra:" + nome
+            return respostas.pop(0) if respostas else None
+
+        tela._achar_item = achar
+        tela._itens_abertos = lambda: list(abertos[0])
+        tela._clique_de_mouse = lambda item, nome: tela.cliques.append(item)
+        return tela
+
+    def test_item_que_falta_diz_os_itens_do_menu_e_fecha_o_menu(self):
+        abertos = [["Save", "Life Cycle", "Open"]]
+        tela = self.montar([None], abertos)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            with self.assertRaisesRegex(ErroRobo, r"'Save As\.\.\.' nao encontrado .*itens no menu aberto: Save, "
+                                                  r"Life Cycle, Open"):
+                tela.menu_catia(["SmarTeam", "Save As..."])
+        self.assertEqual(tela.cliques, ["barra:SmarTeam", "barra:SmarTeam"])   # abriu e fechou (sem Esc)
+
+    def test_menu_que_nao_abriu_e_clicado_de_novo(self):
+        abertos = [[]]
+        tela = self.montar([None, "item:Save As"], abertos)
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            tela.menu_catia(["SmarTeam", "Save As..."])
+        self.assertEqual(tela.cliques, ["barra:SmarTeam", "barra:SmarTeam", "item:Save As"])
+
+    def test_menu_que_nunca_abre_para_dizendo_que_nao_abriu(self):
+        tela = self.montar([None, None], [[]])
+        with unittest.mock.patch("ciclopn.robo_smarteam.time.sleep"):
+            with self.assertRaisesRegex(ErroRobo, "nenhum menu aberto"):
+                tela.menu_catia(["SmarTeam", "Save As..."])
 
 
 class TesteTeclarNaJanela(unittest.TestCase):

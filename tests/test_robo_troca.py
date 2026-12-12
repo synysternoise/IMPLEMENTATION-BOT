@@ -1,5 +1,6 @@
 """Robo: troca do componente pelo SmarTeam (Replace Component > SmarTeam), com uma tela falsa (roda sem CATIA).
 Caminho tirado do espiao e das fotos do usuario de 2026-12-05. PNs ficticios."""
+import tempfile
 import unittest
 
 from ciclopn.config import Config
@@ -237,7 +238,11 @@ class TelaTroca(object):
 
 class TesteTrocaPeloSmarTeam(unittest.TestCase):
     def setUp(self):
-        self.config = Config({"ROBO_ESPERA_SEGUNDOS": "5", "ROBO_ESPERA_USUARIO": "6", "ROBO_ESPERA_REPLACE": "3"})
+        # Raiz propria por teste: a memoria do robo (linha da busca lembrada) de um teste nao vale para o outro
+        self._raiz = tempfile.TemporaryDirectory()
+        self.addCleanup(self._raiz.cleanup)
+        self.config = Config({"ROBO_ESPERA_SEGUNDOS": "5", "ROBO_ESPERA_USUARIO": "6", "ROBO_ESPERA_REPLACE": "3"},
+                             raiz=self._raiz.name)
         self.feitos = []
 
     def troca(self, classe="CATIA Part", documentos=1):
