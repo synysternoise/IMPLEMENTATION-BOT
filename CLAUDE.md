@@ -525,6 +525,10 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   Falhou: o ciclo pede ao usuario como antes. A CONFIRMAR no real: Find Object da barra abre o Search Editor; resultado
   em janela nova; Shift+F10 abre o menu da linha; nomes dos itens; a ficha ao lado e a da linha selecionada; opcao
   "Switch children to latest" da Copy File (o robo usa o padrao da janela).
+  Usuario (mesmo dia): a busca pelo PN pode trazer o 3D e o desenho (2D) do mesmo PN. O robo separa pelo titulo da
+  Copy File (outra classe: Cancel, nada copiado) e aprende o formato da ficha de cada classe (sequencia dos tipos de
+  campo, robo_memoria.json): da 2a vez pula o desenho sem abrir. So pula se ja conhecer um formato diferente para a
+  classe procurada (2D e 3D com a mesma ficha: confere sempre pela Copy File).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

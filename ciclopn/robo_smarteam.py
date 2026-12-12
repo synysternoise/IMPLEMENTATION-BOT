@@ -666,14 +666,10 @@ class Robo(object):
             self.tela.pausa(1)
         raise ErroRobo("depois do Run nao apareceu janela nova de resultado no SmarTeam em {:.0f} s".format(self.espera))
 
-    def _linha_certa(self, resultado, pn: str, rev: str) -> str:
+    def _linha_certa(self, campos: List, pn: str, rev: str) -> str:
         """"" se a ficha ao lado da lista (linha selecionada) for do PN, na revisao, Released e de documento CATIA;
         senao o que faltou."""
-        try:
-            valores = [(c.valor or "").strip() for c in self.tela.campos(resultado)]
-        except ErroRobo as e:
-            return "ficha da linha nao lida ({})".format(e)
-        maiusculos = {v.upper() for v in valores}
+        maiusculos = {(c.valor or "").strip().upper() for c in campos}
         faltam = []
         if pn.strip().upper() not in maiusculos:
             faltam.append("PN " + pn)
@@ -685,7 +681,47 @@ class Robo(object):
             faltam.append("versao do CATIA (documento CATIA)")
         return ", ".join(faltam)
 
+    @staticmethod
+    def _formato_da_ficha(campos: List) -> str:
+        """Formato da ficha ao lado da lista: a sequencia dos tipos de campo, sem os valores. Cada classe do SmarTeam
+        tem a sua ficha (espiao de 2026-12-11: a do CATIA Product e a do CATIA Part tem campos em ordem diferente), entao
+        o formato diz se a linha e o 3D ou o desenho do mesmo PN antes de abrir."""
+        import hashlib
+        texto = "|".join("{}:{}".format(c.tipo, c.classe) for c in campos)
+        return hashlib.md5(texto.encode("utf-8")).hexdigest()[:12]
+
+    def _classes_do_formato(self, formato: str) -> List[str]:
+        lido = self.memoria.ler("classe da ficha " + formato)
+        return [str(c) for c in lido] if isinstance(lido, list) else []
+
+    def _aprender_formato(self, formato: str, classe_lida: str) -> None:
+        """Guarda na memoria do robo a classe que a Copy File mostrou para esse formato de ficha. Formato visto com
+        mais de uma classe fica ambiguo: o robo volta a conferir pela Copy File."""
+        classes = self._classes_do_formato(formato)
+        if classe_lida and classe_lida not in classes:
+            self.memoria.gravar("classe da ficha " + formato, classes + [classe_lida])
+        formatos = self._formatos_da_classe(classe_lida)
+        if classe_lida and formato not in formatos:
+            self.memoria.gravar("formatos de ficha de " + classe_lida, formatos + [formato])
+
+    def _formatos_da_classe(self, classe: str) -> List[str]:
+        lido = self.memoria.ler("formatos de ficha de " + classe) if classe else None
+        return [str(f) for f in lido] if isinstance(lido, list) else []
+
+    def _pular_pela_memoria(self, formato: str, classe: str) -> str:
+        """Classe de outra linha pela memoria (pula sem abrir), ou "" (confere pela Copy File). So pula se o formato
+        so foi visto com outra classe E o robo ja conhece um formato diferente para a classe procurada: se o 3D e o 2D
+        tiverem a mesma ficha, nunca pula o 3D por engano."""
+        conhecidas = self._classes_do_formato(formato)
+        formatos = self._formatos_da_classe(classe)
+        if len(conhecidas) == 1 and conhecidas[0] != classe and formatos and formato not in formatos:
+            return conhecidas[0]
+        return ""
+
     def _abrir_da_lista(self, resultado, pn: str, rev: str, classe: str) -> None:
+        """Na busca pelo PN vem o 3D e o desenho (2D) do mesmo PN (usuario, 2026-12-11), as vezes PDFs. A linha certa
+        e a do PN, revisao e Released; o 3D e separado do desenho pelo formato da ficha (aprendido) ou, sem isso, pelo
+        titulo da Copy File ("Copy File: CATIA Drawing" leva Cancel, nada e copiado) e o formato fica aprendido."""
         n = int(self.config.get("ROBO_LINHAS_MAX", "10"))
         vistos = []
         for linha in range(n + 1):
@@ -693,21 +729,35 @@ class Robo(object):
                 if not self.tela.teclar_no_controle(resultado, "TTDMGrid", "{DOWN}"):
                     raise ErroRobo("o foco nao ficou na lista do resultado; nao desci")
                 self.tela.pausa(1)
-            falta = self._linha_certa(resultado, pn, rev)
+            try:
+                campos = self.tela.campos(resultado)
+            except ErroRobo as e:
+                vistos.append("linha {}: ficha nao lida ({})".format(linha + 1, e))
+                continue
+            falta = self._linha_certa(campos, pn, rev)
             if falta:
                 vistos.append("linha {}: falta {}".format(linha + 1, falta))
                 continue
-            if self._open_for(resultado, classe):
-                self._passo("{} rev {} aberto pelo SmarTeam (linha {} do resultado, Open For > read-only)".format(
-                    pn, rev, linha + 1))
+            formato = self._formato_da_ficha(campos)
+            outra = self._pular_pela_memoria(formato, classe)
+            if outra:
+                self._passo("linha {}: ficha de {} (formato conhecido), nao e {}; desco".format(
+                    linha + 1, outra, classe))
+                vistos.append("linha {}: {}".format(linha + 1, outra))
+                continue
+            lida = self._open_for(resultado, classe)
+            self._aprender_formato(formato, lida)
+            if lida == classe:
+                self._passo("{} rev {} ({}) aberto pelo SmarTeam (linha {} do resultado, Open For > read-only)".format(
+                    pn, rev, classe, linha + 1))
                 return
-            vistos.append("linha {}: Copy File de outra classe".format(linha + 1))
+            vistos.append("linha {}: {}".format(linha + 1, lida or "Copy File de outra classe"))
         raise ErroRobo("nenhuma linha do resultado e {} rev {} {} Released ({})".format(
             pn, rev, classe, "; ".join(vistos)))
 
-    def _open_for(self, resultado, classe: str) -> bool:
-        """Botao direito na linha selecionada -> File Operation > Open For > read-only -> Copy File. True = OK
-        clicado na Copy File da classe certa; False = Copy File de outra classe (Cancel)."""
+    def _open_for(self, resultado, classe: str) -> str:
+        """Botao direito na linha selecionada -> File Operation > Open For > read-only -> Copy File. Devolve a classe
+        do titulo da Copy File: = classe, OK clicado; outra, Cancel (nada copiado)."""
         if not self.tela.teclar_no_controle(resultado, "TTDMGrid", "+{F10}"):
             raise ErroRobo("o foco nao ficou na lista do resultado; nao abri o menu do botao direito")
         self.tela.menu_aberto(["File Operation", "Open For", "read"])
@@ -722,17 +772,18 @@ class Robo(object):
             raise ErroRobo("a janela Copy File nao ficou pronta (OK habilitado); deixada aberta para voce")
         titulo = " ".join((self._titulo_atual(copia) or "").split())
         self._registrar_janela(copia, "Copy File da abertura")
-        if titulo.upper() != "COPY FILE: " + classe.upper():
-            self._passo("janela {!r}: nao e {}; Cancel e vou para a proxima linha".format(titulo, classe))
+        lida = titulo.split(":", 1)[1].strip() if ":" in titulo else ""
+        if lida.upper() != classe.upper():
+            self._passo("janela {!r}: nao e {}; Cancel (nada copiado) e vou para a proxima linha".format(titulo, classe))
             self.tela.clicar(copia, "Cancel", por_mensagem=True)
             if self.tela.aberta(copia, 3):
                 raise ErroRobo("a janela {!r} nao fechou com Cancel; deixada aberta para voce".format(titulo))
-            return False
+            return lida
         self._passo("janela {!r}: OK (abre somente leitura no CATIA, como voce faz)".format(titulo))
         self.tela.clicar(copia, "OK", por_mensagem=True)
         for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_COPY_FILE", "300"))))):
             if not self.tela.aberta(copia, 1):
-                return True
+                return classe
         raise ErroRobo("a janela {!r} continua aberta depois do OK".format(titulo))
 
     # ------------------------------------------------------------ menu do CATIA

@@ -14,6 +14,22 @@ def painel(pn, rev="NC", estado="Released", catia="CATIAV5R27"):
             ControleTela("Edit", "TNewMaskEdit", rev), ControleTela("ComboBox", "SMTLookupCombo", estado)]
 
 
+def painel_2d(pn, rev="NC"):
+    """Ficha do desenho do mesmo PN: outra classe, outros campos (aqui um campo de folha a mais)."""
+    return painel(pn, rev) + [ControleTela("Edit", "TNewMaskEdit", "1")]
+
+
+class Memoria(object):
+    def __init__(self):
+        self.dados = {}
+
+    def ler(self, chave):
+        return self.dados.get(chave)
+
+    def gravar(self, chave, valor):
+        self.dados[chave] = valor
+
+
 class TelaAbrir(object):
     """linhas: [(classe da Copy File, painel)] na ordem da lista de resultado."""
 
@@ -85,8 +101,9 @@ class TelaAbrir(object):
 
 
 class TesteAbrirLiberado(unittest.TestCase):
-    def robo(self, tela):
-        robo = Robo(tela, Config({"ROBO_ESPERA_SEGUNDOS": "3", "ROBO_LINHAS_MAX": "4"}), anotar=self.textos.append)
+    def robo(self, tela, memoria=None):
+        robo = Robo(tela, Config({"ROBO_ESPERA_SEGUNDOS": "3", "ROBO_LINHAS_MAX": "4"}), anotar=self.textos.append,
+                    memoria=memoria if memoria is not None else Memoria())
         robo._buscar_no_editor = lambda pn: tela.acoes.append("busca " + pn)   # a busca ja tem os testes da troca
         return robo
 
@@ -94,7 +111,7 @@ class TesteAbrirLiberado(unittest.TestCase):
         self.textos = []
 
     def test_desenho_na_1a_linha_cancel_e_abre_o_product_da_2a(self):
-        tela = TelaAbrir([("CATIA Drawing", painel("M-1")), ("CATIA Product", painel("M-1"))])
+        tela = TelaAbrir([("CATIA Drawing", painel_2d("M-1")), ("CATIA Product", painel("M-1"))])
         self.robo(tela).abrir_liberado("M-1", "NC", "CATIA Product")
         a = tela.acoes
         self.assertEqual(a[:3], ["frente ENOVIA SmarTeam", "clicar tbarbtnFindObject_97 em ENOVIA SmarTeam",
@@ -104,6 +121,28 @@ class TesteAbrirLiberado(unittest.TestCase):
         self.assertEqual(a[-1], "clicar OK em Copy File: CATIA Product")
         self.assertEqual(a.count("menu File Operation > Open For > read"), 2)
         self.assertTrue(any("aberto pelo SmarTeam (linha 2" in t for t in self.textos), self.textos)
+
+    def test_2d_e_3d_do_mesmo_pn_a_2a_vez_reconhece_o_desenho_sem_abrir(self):
+        # Usuario (2026-12-11): na busca pelo PN pode vir o 3D e o desenho. A 1a vez a Copy File diz qual e qual; da 2a
+        # em diante o formato da ficha ja diz, sem abrir a Copy File do desenho.
+        memoria = Memoria()
+        linhas = [("CATIA Drawing", painel_2d("M-1")), ("CATIA Product", painel("M-1"))]
+        self.robo(TelaAbrir(linhas), memoria).abrir_liberado("M-1", "NC", "CATIA Product")
+        linhas = [("CATIA Drawing", painel_2d("M-7", "B")), ("CATIA Product", painel("M-7", "B"))]
+        tela = TelaAbrir(linhas)
+        self.robo(tela, memoria).abrir_liberado("M-7", "B", "CATIA Product")
+        self.assertEqual(tela.acoes.count("menu File Operation > Open For > read"), 1)
+        self.assertNotIn("clicar Cancel em Copy File: CATIA Drawing", tela.acoes)
+        self.assertEqual(tela.acoes[-1], "clicar OK em Copy File: CATIA Product")
+        self.assertTrue(any("ficha de CATIA Drawing (formato conhecido)" in t for t in self.textos), self.textos)
+
+    def test_formato_visto_com_duas_classes_volta_a_conferir_pela_copy_file(self):
+        memoria = Memoria()
+        self.robo(TelaAbrir([("CATIA Drawing", painel("M-1")), ("CATIA Product", painel("M-1"))]), memoria)             .abrir_liberado("M-1", "NC", "CATIA Product")
+        tela = TelaAbrir([("CATIA Drawing", painel("M-1")), ("CATIA Product", painel("M-1"))])
+        self.robo(tela, memoria).abrir_liberado("M-1", "NC", "CATIA Product")
+        self.assertIn("clicar Cancel em Copy File: CATIA Drawing", tela.acoes)   # ambiguo: nao pula pela memoria
+        self.assertEqual(tela.acoes[-1], "clicar OK em Copy File: CATIA Product")
 
     def test_linha_de_outra_revisao_ou_nao_liberada_nao_abre(self):
         tela = TelaAbrir([("CATIA Product", painel("M-1", rev="NC.03", estado="Checked In")),
