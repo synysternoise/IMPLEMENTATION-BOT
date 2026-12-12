@@ -95,9 +95,10 @@ INSTRUCOES = [
     "Verde = OK, vermelho = erro (o motivo fica na coluna ERRO), amarelo = parou para voce terminar na tela.",
     "Feche a planilha no Excel antes de rodar: o programa grava o resultado nela a cada montagem.",
     "",
-    "EXECUTAR: a cada montagem a janela mostra FALTA VOCE: abra a montagem pelo SmarTeam como voce faz a mao (botao",
-    "  direito > File Operation > Open For > read-only). O programa espera ela ficar na frente no CATIA e segue sozinho",
-    "  (Save As, Profile Card, trocas, check-in). Antes de rodar, feche o CATIA e abra de novo (sessao limpa).",
+    "EXECUTAR: o robo abre cada montagem pelo SmarTeam como voce faz (Find Object, Part Number, botao direito > File",
+    "  Operation > Open For > read-only) e segue sozinho (Save As, Profile Card, trocas, check-in). Se ele nao conseguir",
+    "  abrir, a janela mostra FALTA VOCE: abra voce do mesmo jeito e ele segue. Deixe o SmarTeam aberto. Antes de rodar,",
+    "  feche o CATIA e abra de novo (sessao limpa).",
 ]
 
 
@@ -358,6 +359,12 @@ class Planilha(object):
 Rodar = Callable[[Tarefa], Tuple[str, str, bool]]
 
 
+def robo_abre(config: Config) -> bool:
+    """ABRIR_LIBERADO=ROBO (padrao desde 2026-12-11): o robo abre o liberado pelo SmarTeam; USUARIO: o usuario abre e
+    o ciclo espera; ARQUIVO: jeito antigo (copia para o Work)."""
+    return (config.get("ABRIR_LIBERADO", "ROBO") or "ROBO").strip().upper() == "ROBO"
+
+
 def executar_lote(planilha: Planilha, rodar: Rodar, anotar: Callable[[str], None] = print,
                   refazer: bool = False, relatorios: Optional[Path] = None) -> Dict[str, int]:
     """Roda as montagens na ordem, grava o resultado de cada uma na planilha e pula as que dao erro.
@@ -491,6 +498,11 @@ class RodarNoCiclo(object):
         from .robo_smarteam import janelas_pendentes
         return janelas_pendentes()
 
+    def abrir_liberado(self, doc) -> None:
+        """O robo abre o liberado pelo SmarTeam (Open For > read-only); erro = o ciclo pede ao usuario."""
+        from .robo_smarteam import abrir_liberado, classe_do_arquivo
+        abrir_liberado(self.config, doc.pn, doc.rev, classe_do_arquivo(doc.arquivo), anotar=self.anotar)
+
     def robo(self, pn_antigo: str, pn_novo: str, conferir, checkin_feito=None, trocas=None, depois_do_save_as=None,
              vigiar=None, drawing_code: str = "", drawing_code_afetado: Optional[str] = None,
              pn_do_arquivo: str = "", posicoes=None, project_code: str = "") -> str:
@@ -612,6 +624,8 @@ class RodarNoCiclo(object):
             return ERRO, "nao comecei: " + falta_drawing, True
         ciclo = Ciclo(self.config, smarteam, self.catia(), crf_itens=None, so_3d=True, trocas_manuais=tarefa.trocas,
                       trocas_pelo_robo=robo)
+        if robo and self._robo is None and robo_abre(self.config):
+            ciclo.abrir_pelo_robo = self.abrir_liberado
         resultado = ciclo.executar(pedido, ensaio=self.ensaio, preparar=robo)
         for passo in resultado.passos:
             self.anotar("    " + passo)

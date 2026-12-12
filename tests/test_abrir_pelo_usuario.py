@@ -220,3 +220,36 @@ class TesteLote(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TesteAbrirPeloRobo(Base):
+    """Pedido do usuario (2026-12-11): o robo abre o liberado pelo SmarTeam sozinho. Se ele nao conseguir, o ciclo pede
+    ao usuario e espera, como antes."""
+
+    def test_robo_abre_e_o_ciclo_segue_sem_pedir_ao_usuario(self):
+        caminho = self.arquivo("M-1.CATProduct", "M-1")
+        ciclo = self.ciclo()
+        pedidos = []
+        ciclo.abrir_pelo_robo = lambda doc: pedidos.append((doc.pn, doc.rev)) or self.catia.abrir(caminho)
+        with self.assertLogs("ciclopn", level="INFO") as logs:
+            r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertEqual([p for p, _ in pedidos], ["M-1"])
+        self.assertFalse(any("FALTA VOCE" in l for l in logs.output), logs.output)
+        self.assertIn("abrindo M-1", " | ".join(r.passos))
+        self.assertIs(r.documento_aberto, self.catia.abertos[0])
+
+    def test_robo_que_falha_passa_para_o_usuario(self):
+        caminho = self.arquivo("M-1.CATProduct", "M-1")
+        ciclo = self.ciclo(usuario=[(2, caminho)])
+
+        def falha(doc):
+            raise RuntimeError("botao Find Object nao encontrado")
+
+        ciclo.abrir_pelo_robo = falha
+        with self.assertLogs("ciclopn", level="WARNING") as logs:
+            r = ciclo.executar(PedidoMudanca("M-1", "M-2", REIDENTIFICACAO), preparar=True)
+        self.assertTrue(r.sucesso, r.erro)
+        self.assertIn("o robo nao abriu M-1 pelo SmarTeam (botao Find Object nao encontrado); fica com voce",
+                      " | ".join(r.passos))
+        self.assertTrue(any("FALTA VOCE: no SmarTeam, abra M-1" in l for l in logs.output))

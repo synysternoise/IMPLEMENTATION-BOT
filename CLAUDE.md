@@ -513,6 +513,18 @@ Se não conseguir abrir o plano por aqui, peça ao usuário para colar a parte q
   que o menu tinha. robo_falha.txt: o Edge com a pagina do robo_smarteam.py entrou pelo "smarteam" do titulo; agora
   janela de navegador/Teams/Outlook (processo ou classe) nunca entra. Testes nao usam mais a raiz real (C:\CicloPN):
   liam e gravavam a memoria do robo de verdade (robo_memoria.json).
+  **Lote real seguinte (2026-12-11, fotos):** Save As, troca e posicao OK; no check-in, com a "SmarTeam Save" na tela,
+  o CATIA abriu a caixa "Save" ("Some links or properties of the following read only document(s) are modified: <so
+  componentes e pecas de norma> ... no risk/impact ... continue?") e a gravacao parou; o usuario clicou OK nela e no
+  Check In. Agora o robo clica OK nessa caixa so com o texto reconhecido, sem PN da montagem na lista e com a vigia do
+  liberado (senao para sem clicar), e sai da espera da gravacao quando a janela do Check In abre.
+  **Robo abre o liberado (pedido do usuario, mesmo dia):** ABRIR_LIBERADO=ROBO (padrao; USUARIO = so o usuario):
+  SmarTeam > Find Object (tbarbtnFindObject) > busca All Documents > Part Number > Run > janela nova de resultado
+  (THostMDIChild "Documents") > linha cuja ficha ao lado tem PN, revisao, Released e CATIAV5 > Shift+F10 com o foco
+  conferido na lista > File Operation > Open For > read... > "Copy File: <classe>" (outra classe: Cancel e desce) > OK.
+  Falhou: o ciclo pede ao usuario como antes. A CONFIRMAR no real: Find Object da barra abre o Search Editor; resultado
+  em janela nova; Shift+F10 abre o menu da linha; nomes dos itens; a ficha ao lado e a da linha selecionada; opcao
+  "Switch children to latest" da Copy File (o robo usa o padrao da janela).
   Arquivos abertos pelo SmarTeam ficam em `%USERPROFILE%\SmarTeam\Work\<PN>.<ext>` (sem a revisão no
   nome do arquivo). O usuário trabalha com o CATIA carregado (centenas de documentos na sessão).
 - **Preencher a CRF** (Description e Drawing Code do SmarTeam) virou ferramenta separada em 2026-11-29:

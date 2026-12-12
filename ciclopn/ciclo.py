@@ -24,7 +24,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .catia.base import Catia, ForaDoLugar, posicao_confere
 from .config import Config
@@ -100,6 +100,9 @@ class Ciclo:
         reconhece o componente e tenta cria-lo de novo ("part number already exists", testes 10 e 11 reais)."""
         self.config = config
         self.trocas_pelo_robo = trocas_pelo_robo
+        # abrir_pelo_robo(doc3d): o robo abre o liberado pelo SmarTeam (Open For > read-only), como o usuario (pedido de
+        # 2026-12-11). None ou erro: o ciclo pede a abertura ao usuario e espera, como antes.
+        self.abrir_pelo_robo: Optional[Callable[[Documento], None]] = None
         self.so_3d = so_3d
         self.trocas_manuais = {k.strip().upper(): v.strip() for k, v in (trocas_manuais or {}).items()}
         self.trocas_da_descricao: Dict[str, Tuple[Dict[str, str], int]] = {}   # montagem -> (X -> Y, linha)
@@ -537,10 +540,23 @@ class Ciclo:
             self._passo("{} ja estava aberta e na frente no CATIA ({}), somente leitura; titulo: {}".format(
                 doc3d.pn, self.catia.caminho_do_documento(ja_na_frente), self.catia.legenda() or "(nao lido)"))
             return ja_na_frente
-        log.warning("CICLO | FALTA VOCE: no SmarTeam, abra %s rev %s como voce faz a mao: botao direito > File Operation "
-                    "> Open For > read-only. Eu espero ate %.0f min e sigo sozinho quando ela estiver na frente no "
-                    "CATIA (nao mexa em nada dela)", doc3d.pn, doc3d.rev, limite / 60)
-        espiao, fechar_espiao = self._espiao_da_abertura()
+        pelo_robo = False
+        if self.abrir_pelo_robo is not None:
+            self._passo("abrindo {} rev {} pelo SmarTeam (Open For > read-only), como voce faz".format(
+                doc3d.pn, doc3d.rev))
+            try:
+                self.abrir_pelo_robo(doc3d)
+                pelo_robo = True
+            except Exception as e:
+                self._passo("o robo nao abriu {} pelo SmarTeam ({}); fica com voce".format(doc3d.pn, e))
+        if pelo_robo:
+            log.info("CICLO | esperando %s aparecer na frente no CATIA (aberta pelo robo, ate %.0f min)", doc3d.pn,
+                     limite / 60)
+        else:
+            log.warning("CICLO | FALTA VOCE: no SmarTeam, abra %s rev %s como voce faz a mao: botao direito > File "
+                        "Operation > Open For > read-only. Eu espero ate %.0f min e sigo sozinho quando ela estiver na "
+                        "frente no CATIA (nao mexa em nada dela)", doc3d.pn, doc3d.rev, limite / 60)
+        espiao, fechar_espiao = self._espiao_da_abertura() if not pelo_robo else (None, lambda: None)
         inicio = proximo_aviso = self.relogio()
         try:
             while True:
@@ -559,8 +575,12 @@ class Ciclo:
                                       "foi feito. Lote parado".format(doc3d.pn, limite))
                 if agora >= proximo_aviso + 60:
                     proximo_aviso = agora
-                    log.warning("CICLO | FALTA VOCE: ainda esperando %s aberta pelo SmarTeam (Open For > read-only), "
-                                "%.0f s de %.0f", doc3d.pn, agora - inicio, limite)
+                    if pelo_robo:
+                        log.info("CICLO | %s aberta pelo robo: esperando o CATIA mostrar, %.0f s de %.0f", doc3d.pn,
+                                 agora - inicio, limite)
+                    else:
+                        log.warning("CICLO | FALTA VOCE: ainda esperando %s aberta pelo SmarTeam (Open For > "
+                                    "read-only), %.0f s de %.0f", doc3d.pn, agora - inicio, limite)
                 self.dormir(intervalo)
         finally:
             fechar_espiao()

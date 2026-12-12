@@ -331,6 +331,10 @@ class Robo(object):
     def _buscar_pn(self, dialogo, pn: str) -> None:
         self._passo("Replace a Component: Find Object")
         self.tela.clicar(dialogo, "Find Object", por_mensagem=True)
+        self._buscar_no_editor(pn)
+
+    def _buscar_no_editor(self, pn: str) -> None:
+        """Search Editor (aberto pelo Find Object) -> busca All Documents -> Part Number -> Run."""
         editor = self.tela.esperar(classe="TfrmSearchEditor", titulo="Search Editor", segundos=self.espera)
         busca = self._abrir_busca(editor)
         edits = [c for c in self.tela.campos(busca)
@@ -625,6 +629,112 @@ class Robo(object):
             if self.tela.tem(janela, botao) and self.tela.aberta(janela, 0.5):
                 raise
 
+    # ------------------------------------------------------------ abrir o liberado pelo SmarTeam
+
+    def abrir_liberado(self, pn: str, rev: str, classe: str) -> None:
+        """Abre o liberado como o usuario faz (pedido de 2026-12-11; espiao da abertura do mesmo dia): no SmarTeam, Find
+        Object -> Search Editor -> All Documents -> Part Number -> Run -> janela de resultado ("Documents") -> linha do
+        documento (a ficha ao lado mostra o PN, a revisao e "Released") -> botao direito (Shift+F10 com o foco conferido
+        na lista) -> File Operation > Open For > read-only -> janela "Copy File: <classe>" -> OK. Linha que nao e a
+        certa: desce (ate ROBO_LINHAS_MAX). Copy File de outra classe (ex.: o desenho do mesmo PN): Cancel e desce.
+        Nada e gravado no banco: e a abertura somente leitura do usuario. Qualquer passo que falhar: ErroRobo (o ciclo
+        pede a abertura ao usuario, como antes)."""
+        if not classe:
+            raise ErroRobo("classe do documento desconhecida: nao sei qual linha abrir")
+        principal = self.tela.esperar(classe="TSmarTeamMainForm", segundos=10, obrigatoria=False)
+        if principal is None:
+            raise ErroRobo("a janela principal do SmarTeam nao esta aberta")
+        self.tela.trazer_para_frente(principal)
+        botao = self.tela.nome_que_comeca(principal, "tbarbtnFindObject")
+        if not botao:
+            raise ErroRobo("botao Find Object (tbarbtnFindObject) nao encontrado na barra do SmarTeam")
+        antes = set(self.tela.resultados(principal))
+        self._passo("SmarTeam: Find Object para abrir {} rev {} ({}), como voce faz".format(pn, rev, classe))
+        self.tela.clicar(principal, botao, por_mensagem=True)
+        self._buscar_no_editor(pn)
+        resultado = self._janela_de_resultado(principal, antes)
+        self._abrir_da_lista(resultado, pn, rev, classe)
+
+    def _janela_de_resultado(self, principal, antes: set):
+        """Janela de resultado da busca: a filha nova da area de trabalho do SmarTeam depois do Run."""
+        for _ in range(max(1, int(self.espera))):
+            novas = [h for h in self.tela.resultados(principal) if h not in antes]
+            if novas:
+                janela = self.tela.janela_de_resultado(novas[-1])
+                self._passo("resultado da busca: janela {!r}".format(janela.titulo))
+                return janela
+            self.tela.pausa(1)
+        raise ErroRobo("depois do Run nao apareceu janela nova de resultado no SmarTeam em {:.0f} s".format(self.espera))
+
+    def _linha_certa(self, resultado, pn: str, rev: str) -> str:
+        """"" se a ficha ao lado da lista (linha selecionada) for do PN, na revisao, Released e de documento CATIA;
+        senao o que faltou."""
+        try:
+            valores = [(c.valor or "").strip() for c in self.tela.campos(resultado)]
+        except ErroRobo as e:
+            return "ficha da linha nao lida ({})".format(e)
+        maiusculos = {v.upper() for v in valores}
+        faltam = []
+        if pn.strip().upper() not in maiusculos:
+            faltam.append("PN " + pn)
+        if rev and rev.strip().upper() not in maiusculos:
+            faltam.append("revisao " + rev)
+        if "RELEASED" not in maiusculos:
+            faltam.append("State Released")
+        if not any(v.startswith("CATIAV5") for v in maiusculos):
+            faltam.append("versao do CATIA (documento CATIA)")
+        return ", ".join(faltam)
+
+    def _abrir_da_lista(self, resultado, pn: str, rev: str, classe: str) -> None:
+        n = int(self.config.get("ROBO_LINHAS_MAX", "10"))
+        vistos = []
+        for linha in range(n + 1):
+            if linha:
+                if not self.tela.teclar_no_controle(resultado, "TTDMGrid", "{DOWN}"):
+                    raise ErroRobo("o foco nao ficou na lista do resultado; nao desci")
+                self.tela.pausa(1)
+            falta = self._linha_certa(resultado, pn, rev)
+            if falta:
+                vistos.append("linha {}: falta {}".format(linha + 1, falta))
+                continue
+            if self._open_for(resultado, classe):
+                self._passo("{} rev {} aberto pelo SmarTeam (linha {} do resultado, Open For > read-only)".format(
+                    pn, rev, linha + 1))
+                return
+            vistos.append("linha {}: Copy File de outra classe".format(linha + 1))
+        raise ErroRobo("nenhuma linha do resultado e {} rev {} {} Released ({})".format(
+            pn, rev, classe, "; ".join(vistos)))
+
+    def _open_for(self, resultado, classe: str) -> bool:
+        """Botao direito na linha selecionada -> File Operation > Open For > read-only -> Copy File. True = OK
+        clicado na Copy File da classe certa; False = Copy File de outra classe (Cancel)."""
+        if not self.tela.teclar_no_controle(resultado, "TTDMGrid", "+{F10}"):
+            raise ErroRobo("o foco nao ficou na lista do resultado; nao abri o menu do botao direito")
+        self.tela.menu_aberto(["File Operation", "Open For", "read"])
+        copia = self.tela.esperar(titulo_comeca="Copy File", segundos=self.espera)
+        # A Copy File abre procurando os filhos (FrmSplashMovie "Search Children for object ...") com OK desabilitado.
+        for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_COPY_FILE", "300"))))):
+            if self.tela.tem(copia, "OK") and self._habilitado(copia, "OK") and \
+                    self.tela.esperar(ident="FrmSplashMovie", segundos=0.1, obrigatoria=False) is None:
+                break
+            self.tela.pausa(1)
+        else:
+            raise ErroRobo("a janela Copy File nao ficou pronta (OK habilitado); deixada aberta para voce")
+        titulo = " ".join((self._titulo_atual(copia) or "").split())
+        self._registrar_janela(copia, "Copy File da abertura")
+        if titulo.upper() != "COPY FILE: " + classe.upper():
+            self._passo("janela {!r}: nao e {}; Cancel e vou para a proxima linha".format(titulo, classe))
+            self.tela.clicar(copia, "Cancel", por_mensagem=True)
+            if self.tela.aberta(copia, 3):
+                raise ErroRobo("a janela {!r} nao fechou com Cancel; deixada aberta para voce".format(titulo))
+            return False
+        self._passo("janela {!r}: OK (abre somente leitura no CATIA, como voce faz)".format(titulo))
+        self.tela.clicar(copia, "OK", por_mensagem=True)
+        for _ in range(max(1, int(float(self.config.get("ROBO_ESPERA_COPY_FILE", "300"))))):
+            if not self.tela.aberta(copia, 1):
+                return True
+        raise ErroRobo("a janela {!r} continua aberta depois do OK".format(titulo))
+
     # ------------------------------------------------------------ menu do CATIA
 
     def _menu_catia(self, caminho: List[str], momento: str) -> None:
@@ -778,6 +888,16 @@ class Robo(object):
         for volta in range(max(1, int(limite / 2))):   # cada volta leva uns 2 s (duas consultas e uma pausa)
             self._relatorio_de_operacoes("na gravacao do " + momento, continuar=False)
             self._save_interrompido(momento)
+            if self._aviso_de_somente_leitura(momento):
+                quieto = 0
+                continue
+            if momento == "check-in" and self.tela.esperar(titulo_comeca="Check In", segundos=0.3,
+                                                          obrigatoria=False) is not None:
+                # Teste real de 2026-12-11: a janela do Check In abriu com a "SmarTeam Save" ainda na tela e o robo
+                # ficou esperando a gravacao (o usuario clicou OK a mao). A janela do Check In = a gravacao acabou.
+                log.info("ROBO | tempo: gravacao do %s %.1f s; janela do Check In aberta (sigo para ela)", momento,
+                         time.monotonic() - inicio)
+                return
             caixa = self.tela.esperar(titulo="Error", segundos=0.5, obrigatoria=False)
             if caixa is not None:
                 self._caixa_na_gravacao(caixa)
@@ -803,6 +923,50 @@ class Robo(object):
             self.tela.pausa(1)
         raise ErroRobo("a gravacao do SmarTeam ({}, janela SmarTeam Save) nao terminou em {:.0f} s (ROBO_ESPERA_"
                        "GRAVACAO)".format(momento, limite))
+
+    def _aviso_de_somente_leitura(self, momento: str) -> bool:
+        """Caixa "Save" do CATIA no meio da gravacao do SmarTeam (foto do teste real de 2026-12-11, no check-in):
+        "Some links or properties of the following read only document(s) are modified: <componentes> ... there will be
+        no risk/impact of going on with the save operation ... Do you want to continue?" (OK/Cancel). A gravacao fica
+        parada nela; o usuario clica OK. O robo clica OK so se: o texto for esse (somente leitura + modificado), nenhum
+        PN da montagem (afetado, novo, o do arquivo) estiver na lista, e a arvore do liberado estiver vigiada (vigiar;
+        ROBO_AVISO_SAVE_AS=CANCEL desliga). Senao para sem clicar, com a caixa aberta para o usuario. True = tratou."""
+        aviso = self.tela.esperar(titulo="Save", segundos=0.3, obrigatoria=False)
+        if aviso is None:
+            return False
+        try:
+            texto = " ".join(t for t in self.tela.textos(aviso) if t and t.strip())
+        except Exception as e:
+            texto = ""
+            log.info("ROBO | texto da caixa Save nao lido: %s", e)
+        self._registrar_janela(aviso, "caixa Save do CATIA na gravacao do " + momento)
+        simples = " ".join(texto.lower().split())
+        da_montagem = sorted(p for p in self.pns_da_montagem
+                             if re.search(r"(?<![A-Z0-9-])" + re.escape(p) + r"(?![A-Z0-9-])", texto.upper()))
+        if "read only" not in simples or "modified" not in simples:
+            motivo = "texto que nao reconheco ({!r})".format(texto[:300] or "nao lido")
+        elif da_montagem:
+            motivo = "a lista tem o PN da montagem ({})".format(", ".join(da_montagem))
+        elif not self._ok_no_aviso_do_save_as():
+            motivo = "sem a vigia da arvore do liberado (ou ROBO_AVISO_SAVE_AS=CANCEL)"
+        elif not self.tela.tem(aviso, "OK"):
+            motivo = "sem botao OK"
+        else:
+            motivo = ""
+        if motivo:
+            raise ErroRobo("o CATIA perguntou na gravacao do {} se continua com documentos somente leitura modificados: "
+                           "{}. Nao cliquei; a caixa ficou aberta para voce".format(momento, motivo))
+        self._aviso_save_vezes = getattr(self, "_aviso_save_vezes", 0) + 1
+        if self._aviso_save_vezes > 3:
+            raise ErroRobo("a caixa Save do CATIA voltou {} vezes na gravacao do {}; parei sem clicar".format(
+                self._aviso_save_vezes, momento))
+        self.avisos.append("caixa Save do CATIA na gravacao do {} (componentes somente leitura com links/propriedades "
+                           "modificados): OK".format(momento))
+        self._passo("caixa Save do CATIA na gravacao do {}: componentes somente leitura com links/propriedades "
+                    "modificados (nao a montagem); OK, como voce faz; a arvore do liberado e conferida depois".format(
+                        momento))
+        self._clicar_ate_fechar(aviso, "OK")
+        return True
 
     def _caixa_na_gravacao(self, caixa) -> None:
         """Caixa "Error" no meio da gravacao do SmarTeam (Save As ou check-in): controles no log; "already exists" de
@@ -1220,7 +1384,8 @@ class Robo(object):
             if janela is not None:
                 return janela
             caixa = self.tela.esperar(titulo="Error", segundos=0.3, obrigatoria=False)
-            if caixa is not None or self._gravando():
+            salvar = caixa is None and self._aviso_de_somente_leitura("check-in")
+            if caixa is not None or salvar or self._gravando():
                 self._passo("o check-in comecou gravando no SmarTeam (janela SmarTeam Save); espero a gravacao "
                             "terminar e a janela do Check In abrir")
                 if caixa is not None:
@@ -1313,6 +1478,7 @@ class Robo(object):
         A arvore do liberado e vigiada depois do Save As e depois do check-in."""
         self.pns_da_montagem = {p.strip().upper() for p in (pn_antigo, pn_novo, self.pn_do_arquivo) if p.strip()}
         self.recriar_pendentes = set()
+        self._aviso_save_vezes = 0
         # "ROBO | tempo: <etapa>" no log de cada etapa (pedido do usuario, 2026-12-08: acompanhar os tempos); so log.
         with self._tempo("Save As (menu ate clicar Save)"):
             self.save_as(pn_novo)
@@ -1523,22 +1689,76 @@ class TelaPywinauto(object):
             time.sleep(0.8)
         return atual
 
-    def _esperar_item(self, nome: str):
+    def menu_aberto(self, caminho: List[str]) -> None:
+        """Menu de botao direito ja aberto (SmarTeam): clica item a item (nome igual ou comecando com o texto, sem
+        maiuscula). Sem o item: fecha o menu (Esc so com o menu aberto, que fica com o teclado) e para com os itens."""
+        for nome in caminho:
+            item = self._esperar_item(nome, com_catia=False)
+            if item is None:
+                vistos = self._itens_abertos(com_catia=False)
+                for _ in range(3):
+                    if not self._itens_abertos(com_catia=False):
+                        break
+                    self._teclar("{ESC}")
+                    time.sleep(0.5)
+                raise ErroRobo("menu do botao direito: item '{}' nao encontrado ({}); {}".format(
+                    nome, " > ".join(caminho), "itens: " + ", ".join(vistos) if vistos else "nenhum menu aberto"))
+            self._clique_de_mouse(item, "menu '{}'".format(nome))
+            time.sleep(0.8)
+
+    def nome_que_comeca(self, janela, prefixo: str) -> str:
+        for el in janela.wrapper.descendants():
+            nome = str(el.element_info.name or "")
+            if nome.startswith(prefixo):
+                return nome
+        return ""
+
+    def trazer_para_frente(self, janela) -> None:
+        try:
+            janela.wrapper.set_focus()
+            time.sleep(0.5)
+        except Exception as e:
+            log.info("ROBO | nao trouxe %r para a frente: %s", janela.titulo, e)
+
+    def resultados(self, principal) -> List[int]:
+        """Handles das janelas filhas da area de trabalho do SmarTeam (THostMDIChild): resultados de busca, fichas."""
+        import win32gui  # type: ignore
+        hwnd = int(principal.wrapper.element_info.handle or 0)
+        achadas: List[int] = []
+
+        def ver(h, _):
+            if win32gui.GetClassName(h) == "THostMDIChild":
+                achadas.append(h)
+            return True
+
+        if hwnd:
+            try:
+                win32gui.EnumChildWindows(hwnd, ver, None)
+            except Exception:
+                pass
+        return achadas
+
+    def janela_de_resultado(self, hwnd: int):
+        import win32gui  # type: ignore
+        return JanelaTela(win32gui.GetWindowText(hwnd), self.desktop.window(handle=hwnd).wrapper_object())
+
+    def _esperar_item(self, nome: str, com_catia: bool = True):
         fim = time.monotonic() + self.espera_menu
         while True:
-            item = self._achar_item(None, nome, True)
+            item = self._achar_item(None, nome, True, com_catia)
             if item is not None or time.monotonic() >= fim:
                 return item
             time.sleep(0.5)
 
-    def _itens_abertos(self) -> List[str]:
+    def _itens_abertos(self, com_catia: bool = True) -> List[str]:
         """Nomes dos itens dos menus abertos agora (janelas de menu #32768 e menus do CATIA fora da barra)."""
         nomes: List[str] = []
         fontes = [w for w in self.desktop.windows(visible_only=True) if w.element_info.class_name == "#32768"]
-        try:
-            fontes.append(self._catia())
-        except ErroRobo:
-            pass
+        if com_catia:
+            try:
+                fontes.append(self._catia())
+            except ErroRobo:
+                pass
         for fonte in fontes:
             try:
                 itens = fonte.descendants(control_type="MenuItem")
@@ -1566,11 +1786,11 @@ class TelaPywinauto(object):
         except Exception as e:
             log.info("ROBO | nao fechei o menu aberto: %s", e)
 
-    def _achar_item(self, catia, nome: str, em_menu_aberto: bool):
+    def _achar_item(self, catia, nome: str, em_menu_aberto: bool, com_catia: bool = True):
         alvo = nome.replace("...", "").strip().lower()
         fontes = [catia] if catia is not None else [w for w in self.desktop.windows(visible_only=True)
                                                     if w.element_info.class_name == "#32768"]
-        if catia is None:
+        if catia is None and com_catia:
             fontes.append(self._catia())
         for fonte in fontes:
             try:
@@ -2228,6 +2448,12 @@ def executar(config: Config, pn_antigo: str, pn_novo: str, conferir=None, tela=N
                 depois_do_save_as=depois_do_save_as, vigiar=vigiar, drawing_code=drawing_code,
                 drawing_code_afetado=drawing_code_afetado, pn_do_arquivo=pn_do_arquivo, posicoes=posicoes,
                 project_code=project_code).executar(pn_antigo, pn_novo, conferir, trocas)
+
+
+def abrir_liberado(config: Config, pn: str, rev: str, classe: str, tela=None,
+                   anotar: Callable[[str], None] = print) -> None:
+    """O robo abre o liberado pelo SmarTeam (Open For > read-only), como o usuario. Erro = o ciclo pede ao usuario."""
+    Robo(tela or TelaPywinauto(), config, anotar).abrir_liberado(pn, rev, classe)
 
 
 def janelas_pendentes(tela=None) -> List[str]:

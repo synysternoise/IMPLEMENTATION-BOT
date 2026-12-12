@@ -32,6 +32,7 @@ class TelaFalsa(object):
                  pn_na_ficha_componente=None, save_interrompido=0, gravacao_no_check_in=None):
         # (consultas da janela SmarTeam Save, caixas Error) que o menu Check In dispara antes da janela do Check In
         self.gravacao_no_check_in = gravacao_no_check_in
+        self.save_no_check_in = None   # texto da caixa "Save" do CATIA no meio da gravacao do check-in (2026-12-11)
         self.save_interrompido = save_interrompido   # consultas ate a janela "SmarTeam Save Interrupted" aparecer (0: nunca)
         # Fichas de componente que o SmarTeam abre depois do OK na caixa "already exists: <componente>" (2026-12-08)
         self.fichas_componente = []
@@ -104,6 +105,9 @@ class TelaFalsa(object):
             if self.aviso_catia:
                 self.aviso_catia = False
                 return JanelaTela("Save")
+            if self.save_no_check_in and "menu SmarTeam > Life Cycle > Check In" in self.acoes:
+                texto, self.save_no_check_in = self.save_no_check_in, None
+                return JanelaTela("Save", texto)
             return None
         if ident == "ErrorForm":
             if self.erros:
@@ -1099,6 +1103,52 @@ class TesteJanelaDoRegistro(unittest.TestCase):
         self.assertFalse(janela_de_carga("Configuration Manager"))
 
 
+SAVE_DO_CHECK_IN = ("Some links or properties of the following read only document(s) are modified: P-11 "
+                    "STDCATPART-000001 NC P-12 CATPRT-000002 A there will be no risk/impact of going on with the save "
+                    "operation,(but potential Check out on the fly later) . Do you want to continue?")
+
+
+class TesteSaveNoCheckIn(unittest.TestCase):
+    """Teste real de 2026-12-11 (foto): no check-in, com a "SmarTeam Save" na tela, o CATIA perguntou se continua com
+    componentes somente leitura modificados; a gravacao parou ali e o usuario clicou OK a mao."""
+
+    def rodar(self, tela, vigiar=lambda: ""):
+        anotacoes = []
+        robo = Robo(tela, Config({"ROBO_ESPERA_USUARIO": "3"}), anotar=anotacoes.append, vigiar=vigiar)
+        return robo.executar("P-501", "P-519", lambda: "P-519 rev NC.00"), anotacoes
+
+    def test_ok_na_caixa_e_segue_com_o_check_in(self):
+        tela = TelaFalsa(gravacao_no_check_in=(3, []))
+        tela.save_no_check_in = SAVE_DO_CHECK_IN
+        final, anotacoes = self.rodar(tela)
+        self.assertTrue(final.startswith("P-519 rev NC.00"), final)
+        self.assertIn("caixa Save do CATIA na gravacao do check-in", final)
+        a = tela.acoes
+        self.assertLess(a.index("clicar OK em Save"), a.index("clicar OK em Check In"))
+        self.assertIn("Save", tela.descritas)   # controles da caixa no log
+
+    def test_caixa_que_lista_a_montagem_para_sem_clicar(self):
+        tela = TelaFalsa(gravacao_no_check_in=(3, []))
+        tela.save_no_check_in = SAVE_DO_CHECK_IN.replace("P-12 CATPRT", "P-501 CATPRD")
+        with self.assertRaisesRegex(ErroRobo, r"a lista tem o PN da montagem \(P-501\).*Nao cliquei"):
+            self.rodar(tela)
+        self.assertNotIn("clicar OK em Save", tela.acoes)
+
+    def test_sem_vigia_do_liberado_para_sem_clicar(self):
+        tela = TelaFalsa(gravacao_no_check_in=(3, []))
+        tela.save_no_check_in = SAVE_DO_CHECK_IN
+        with self.assertRaisesRegex(ErroRobo, "sem a vigia"):
+            self.rodar(tela, vigiar=None)
+        self.assertNotIn("clicar OK em Save", tela.acoes)
+
+    def test_texto_desconhecido_para_sem_clicar(self):
+        tela = TelaFalsa(gravacao_no_check_in=(3, []))
+        tela.save_no_check_in = "Do you want to save the changes?"
+        with self.assertRaisesRegex(ErroRobo, "texto que nao reconheco"):
+            self.rodar(tela)
+        self.assertNotIn("clicar OK em Save", tela.acoes)
+
+
 class TesteEsperaCarregar(unittest.TestCase):
     """Teste real de 2026-12-11: o robo abriu o menu SmarTeam com o CATIA ainda em "Loading in progress" (montagem
     aberta pelo SmarTeam) e o "Save As..." nao estava no menu."""
@@ -1141,13 +1191,13 @@ class TesteMenuDoCatia(unittest.TestCase):
         tela._catia = lambda: SimpleNamespace(set_focus=lambda: None)
         respostas = list(itens_por_vez)
 
-        def achar(fonte, nome, aberto):
+        def achar(fonte, nome, aberto, com_catia=True):
             if not aberto:
                 return "barra:" + nome
             return respostas.pop(0) if respostas else None
 
         tela._achar_item = achar
-        tela._itens_abertos = lambda: list(abertos[0])
+        tela._itens_abertos = lambda com_catia=True: list(abertos[0])
         tela._clique_de_mouse = lambda item, nome: tela.cliques.append(item)
         return tela
 

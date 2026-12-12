@@ -223,6 +223,11 @@ def _executar(args, config: Config) -> int:
             return 1
         ciclo = Ciclo(config, smarteam, catia, crf_itens=itens, so_3d=so_3d, trocas_manuais=trocas,
                       trocas_pelo_robo=args.robo and args.preparar and args.real)
+        if args.robo and args.preparar and args.real and not args.ensaio:
+            from .lote import robo_abre
+            if robo_abre(config):
+                from .robo_smarteam import abrir_liberado, classe_do_arquivo
+                ciclo.abrir_pelo_robo = lambda doc: abrir_liberado(config, doc.pn, doc.rev, classe_do_arquivo(doc.arquivo))
         resultado = ciclo.executar(pedido, ensaio=args.ensaio, preparar=args.preparar)
         for passo in resultado.passos:
             print("  " + passo)
